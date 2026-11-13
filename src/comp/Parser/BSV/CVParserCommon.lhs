@@ -1198,6 +1198,7 @@ THE IMPERATIVE STATEMENT CONVERSION MONAD
 >     issProperties :: [PropertyInfo], -- properties declared in this block
 >     issFile :: String,               -- the file (package) name containing current assertion
 >     issLine :: Int,                  -- the line number of the current assertion
+>     issAssertPos :: Position,        -- the position of the current assertion
 >     issAssertNum :: Int,             --A unique number to act as assertion identifier
 >     issAssertSubNum :: Int,          --A unique number per assertion
 >     issAssertDecls :: [[ImperativeStatement]], --Assertion bind stack
@@ -1209,7 +1210,7 @@ THE IMPERATIVE STATEMENT CONVERSION MONAD
 
 > instance Show ISConvState where
 >   show (ISConvState fnm decls asgns pt seqs props
->             afile aline anum asub assdecls _ _ _ warns) =
+>             afile aline _ anum asub assdecls _ _ _ warns) =
 >     (show fnm) ++ (unlines (map show decls)) ++ (unlines (map show asgns)) ++
 >     (show pt) ++ (unlines (map show seqs)) ++ (unlines (map show props )) ++
 >     (show afile) ++ (show aline) ++
@@ -1228,6 +1229,7 @@ THE IMPERATIVE STATEMENT CONVERSION MONAD
 >                            issPassThrough = passThroughAssertions f,
 >                            issFile = "",
 >                            issLine = 0,
+>                            issAssertPos = noPosition,
 >                            issAssertNum = 0,
 >                            issAssertSubNum = 0,
 >                            issAssertDecls = [[]],
