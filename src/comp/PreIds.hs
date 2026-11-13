@@ -482,16 +482,24 @@ idPrimSplitFst = prelude_id_no fsPrimSplitFst
 idPrimSplitSnd = prelude_id_no fsPrimSplitSnd
 
 id_x, id_y, id_fun, id_forallb :: Id
-id_x   = setBadId $ mk_no fs_x
-id_y   = setBadId $ mk_no fs_y
+id_x   = id_xAt noPosition
+id_y   = id_yAt noPosition
 id_fun = setBadId $ mk_no fs_fun
 id_forallb = setBadId $ mk_no fs_forallb
 
+id_xAt, id_yAt :: Position -> Id
+id_xAt pos = setBadId $ mkId pos fs_x
+id_yAt pos = setBadId $ mkId pos fs_y
+
 tmpVarIds, tmpVarXIds, tmpVarYIds, tmpVarSIds :: [Id]
 tmpVarIds = map (enumId "a" noPosition) [1000..]
-tmpVarXIds = map (enumId "x" noPosition) [1000000..]
-tmpVarYIds = map (enumId "y" noPosition) [2000000..]
+tmpVarXIds = tmpVarXIdsAt noPosition
+tmpVarYIds = tmpVarYIdsAt noPosition
 tmpVarSIds = map (enumId "s" noPosition) [3000000..]
+
+tmpVarXIdsAt, tmpVarYIdsAt :: Position -> [Id]
+tmpVarXIdsAt pos = map (enumId "x" pos) [1000000..]
+tmpVarYIdsAt pos = map (enumId "y" pos) [2000000..]
 tmpTyNumIds, tmpTyVarIds :: [Id]
 tmpTyNumIds = map (enumId "tnum" noPosition) [4000000..]
 tmpTyVarIds = map (enumId "v" noPosition) [100..]
@@ -583,6 +591,25 @@ idRulesAt, idConstAllBitsSetAt, idConstAllBitsUnsetAt :: Position -> Id
 idRulesAt pos = prelude_id pos fsRules
 idConstAllBitsSetAt pos = prelude_id pos fsConstAllBitsSet
 idConstAllBitsUnsetAt pos = prelude_id pos fsConstAllBitsUnset
+idFalseAt, idPackAt, idPrimSplitAt, idPrimTruncAt, idPrimOrdAt, idPrimChrAt :: Position -> Id
+idFalseAt pos = prelude_id pos fsFalse
+idPackAt pos = prelude_id pos fsPack
+idPrimSplitAt pos = prelude_id pos fsPrimSplit
+idPrimTruncAt pos = prelude_id pos fsPrimTrunc
+idPrimOrdAt pos = prelude_id pos fsPrimOrd
+idPrimChrAt pos = prelude_id pos fsPrimChr
+idfshowAt, idFormatAt, idMaxBoundAt, idMinBoundAt, id_defaultValueAt, idBuildUndefAt :: Position -> Id
+idfshowAt pos = prelude_id pos fsfshow
+idFormatAt pos = prelude_id pos fsFormat
+idMaxBoundAt pos = prelude_id pos fsMaxBound
+idMinBoundAt pos = prelude_id pos fsMinBound
+id_defaultValueAt pos = prelude_id pos fs_defaultValue
+idBuildUndefAt pos = prelude_id pos fsBuildUndef
+idConcAt, idConcPrimAt, idConcPolyAt, idMetaAt :: Position -> Id
+idConcAt pos = prelude_id pos fsConc
+idConcPrimAt pos = prelude_id pos fsConcPrim
+idConcPolyAt pos = prelude_id pos fsConcPoly
+idMetaAt pos = prelude_id pos fsMeta
 
 -- | List declaration desugaring
 idListAt :: Position -> Id

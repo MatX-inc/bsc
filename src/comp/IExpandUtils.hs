@@ -2469,8 +2469,12 @@ extendHeap = do s <- get
                 mapM_ copycell ((uncurry enumFromTo) (bounds oldheap))
 -}
 
+-- A name written in the standard library is replaced by one inferred from
+-- the expression.  A bad name was made up by the compiler, so it is kept
+-- also when its position is in the library.
 improveCellName :: HExpr -> Maybe Id -> G (Maybe Id)
 improveCellName _ mi@(Just i)
+  | isBadId i = return mi
   | not $ isPreludePosition $ getPosition i = return mi
 improveCellName e _ = inferName e
 
