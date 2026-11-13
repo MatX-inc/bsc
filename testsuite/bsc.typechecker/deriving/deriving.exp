@@ -18,6 +18,10 @@ compile_fail_error NoDerive2.bs T0032
 # proviso handling should fix that
 compare_file NoDerive2.bs.bsc-out
 
+# errors in a derived instance note the deriving clause they come from
+compile_fail_error DerivedInstanceNote.bs T0031
+compare_file DerivedInstanceNote.bs.bsc-out
+
 
 # --------------------
 # test for correct creation of derived instances

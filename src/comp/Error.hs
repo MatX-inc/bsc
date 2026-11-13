@@ -1228,6 +1228,12 @@ data ErrMsg =
         -- XXX these should contain the type of the constructor
         | EConMismatchNumArgs  String{-String-}      Integer Integer
         | EPartialConMismatchNumArgs  String String{-String-}Integer Integer Integer
+
+        -- | An error inside an instance created by a deriving clause:
+        -- the class, the type, the position of the class in the deriving
+        -- clause (Nothing when the error is already reported there), and
+        -- the underlying error (whose tag is kept)
+        | EInDerivedInstance String String (Maybe Position) ErrMsg
         deriving (Eq,Show)
 
 instance PPrint ErrMsg where
@@ -4677,6 +4683,16 @@ getErrorText (EConflictFreeRulesFail (r1, r2) o (m1, m2)) =
     s2par ("Conflict-free rules " ++ r1 ++ " and " ++ r2 ++
            " called conflicting methods " ++ m1 ++ " and " ++ m2 ++
            " of module instance " ++ o ++ "."))
+
+getErrorText (EInDerivedInstance cls ty mpos e) =
+    let (tag, short_text, long_text) = getErrorText e
+        requested = case mpos of
+                      Just pos -> ", requested at " ++ prPosition pos
+                      Nothing -> ""
+    in  (tag, short_text,
+         long_text $$
+         s2par ("In the instance of " ++ ishow cls ++ " derived for " ++
+                ishow ty ++ requested ++ "."))
 
 -- -----
 

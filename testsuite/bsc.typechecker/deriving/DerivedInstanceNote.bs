@@ -1,0 +1,11 @@
+package DerivedInstanceNote where
+
+-- Foo has no Eq instance, so the Eq instance derived for Bar does not
+-- typecheck.  The errors should note that they are in that derived
+-- instance and point at the Eq in its deriving clause.
+
+struct Foo = {}
+
+struct Bar = {
+    a :: Foo
+} deriving (Eq)

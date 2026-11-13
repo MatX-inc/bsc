@@ -1,6 +1,6 @@
-module Deriving(derive) where
+module Deriving(derive, derivedInstances, addDerivedInstanceNote) where
 
-import Data.List(intercalate)
+import Data.List(intercalate, find)
 import Util(log2, checkEither, headOrErr, lastOrErr, unconsOrErr, fromJustOrErr)
 import Error(internalError, EMsg, ErrMsg(..), ErrorHandle, bsError)
 import Flags(Flags)
@@ -1103,5 +1103,50 @@ getViaTC _ = Nothing
 
 getViaDerivs :: [CDeriving] -> [(CTypeclass, Id)]
 getViaDerivs = mapMaybe getViaTC
+
+-- -------------------------
+
+-- | The instances that the deriving clauses in a package ask for, as
+-- (qualified class, qualified type name, position of the class in the
+-- clause).  A stock class is the one 'derive' makes an instance of.
+-- Classes added by 'addAutoDerivs' are not included.
+derivedInstances :: SymTab -> Id -> [CDefn] -> [(Id, Id, Position)]
+derivedInstances r packageid ds =
+    [ (cls, qualId packageid (iKName ik), getPosition ci)
+    | (ik, derivs) <- mapMaybe declDerivs ds
+    , (ci, cls) <- [ (ci, cls) | CTypeclass ci <- getStockDerivs derivs
+                               , Just cls <- [find (qualEq ci) stockClasses] ] ++
+                   [ (ci, qualClassId r ci) | (CTypeclass ci, _) <- getViaDerivs derivs ] ]
+  where declDerivs d@(Cdata {}) = Just (cd_name d, cd_derivings d)
+        declDerivs (Cstruct _ _ ik _ _ derivs) = Just (ik, derivs)
+        declDerivs _ = Nothing
+        stockClasses = [idEq, idBits, idBounded, idDefaultValue, idFShow, idGeneric]
+
+qualClassId :: SymTab -> Id -> Id
+qualClassId r i = case findSClass r (CTypeclass i) of
+                    Just c -> typeclassId (name c)
+                    Nothing -> i
+
+qualTypeId :: SymTab -> Id -> Id
+qualTypeId r i = case findType r i of
+                   Just (TypeInfo { ti_qual_id = Just qi }) -> qi
+                   _ -> i
+
+-- | If the instance with this head was created by a deriving clause
+-- (see 'derivedInstances'), add a note to each error saying so, which
+-- points at the class in that clause (unless the error is already
+-- reported at that position).  The generated code has no source
+-- positions of its own, so without the note an error in it can show up
+-- with an unknown position and no hint of where it came from.
+addDerivedInstanceNote :: SymTab -> [(Id, Id, Position)] -> CType -> [EMsg] -> [EMsg]
+addDerivedInstanceNote r derived inst_head emsgs = fromMaybe emsgs $ do
+    (TCon (TyCon cls _ _), arg : _) <- Just (splitTAp inst_head)
+    (TCon (TyCon ty _ _), _) <- Just (splitTAp arg)
+    let cls' = qualClassId r cls
+        ty' = qualTypeId r ty
+    (_, _, pos) <- find (\ (c, t, _) -> c == cls' && t == ty') derived
+    let mpos p = if p == pos then Nothing else Just pos
+    return [ (p, EInDerivedInstance (pfpString cls) (pfpString ty) (mpos p) e)
+           | (p, e) <- emsgs ]
 
 -- -------------------------
