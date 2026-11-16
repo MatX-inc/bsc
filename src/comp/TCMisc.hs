@@ -1284,7 +1284,7 @@ rmPatLit (CPAs i p) = do
 rmPatLit p@(CPAny {}) = return (p, [])
 rmPatLit (CPLit (CLiteral p l)) = do
     v <- newVar p "rmPatLit"
-    return (CPVar v, [CQFilter (cVApply idEqual [CVar v, CLit (CLiteral p l)])])
+    return (CPVar v, [CQFilter (cVApply (idEqualAt p) [CVar v, CLit (CLiteral p l)])])
 rmPatLit (CPMixedLit pos base ps) = do
     -- only binary, hex and octal are legal
     let bitwidth = log2 base
@@ -1300,7 +1300,7 @@ rmPatLit (CPMixedLit pos base ps) = do
                 hi = mkUnsizedLit (idx + bitsize - 1)
                 extract_expr = CSub2 (CVar v) hi lo
                 val_expr = mkLit bitsize val
-                q = CQFilter (cVApply idEqual [extract_expr, val_expr])
+                q = CQFilter (cVApply (idEqualAt pos) [extract_expr, val_expr])
             in  (idx + bitsize, q:quals)
         (_, quals) = foldr foldfunc (0,[]) ps
     return (CPVar v, quals)

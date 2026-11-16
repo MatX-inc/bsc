@@ -3369,7 +3369,7 @@ The same, but reads an output port name instead of a type
 >                            ((v,_):_) -> return v
 >                            _ -> fail "array dimension lost"
 >                   -- XXX this doesn't check the size of the inner arrays
->                   let arrchk = cVApply idFmap $
+>                   let arrchk = cVApply (idFmapAt e_pos) $
 >                                  [cVApply (idPrimArrayCheckAt pos) [posLiteral e_pos, dim],
 >                                   expr]
 >                   return $ ISBind pos bindprops (Right var) arrchk

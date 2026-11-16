@@ -428,10 +428,11 @@ idPrimSplitSnd = prelude_id_no fsPrimSplitSnd
 
 id_x, id_fun :: Id
 id_x   = id_xAt noPosition
-id_fun = setBadId $ mk_no fs_fun
+id_fun = id_funAt noPosition
 
-id_xAt, id_yAt :: Position -> Id
+id_xAt, id_yAt, id_funAt :: Position -> Id
 id_xAt pos = setBadId $ mkId pos fs_x
+id_funAt pos = setBadId $ mkId pos fs_fun
 id_yAt pos = setBadId $ mkId pos fs_y
 
 tmpVarIds :: [Id]
@@ -566,6 +567,19 @@ idInvalidAt pos = prelude_id pos fsInvalid
 idToVectorAt pos = mkQId pos fsVector fsToVector
 idToListNAt pos = mkQId pos fsListN fsToListN
 idFromActionValue_At pos = prelude_id pos fsFromActionValue_
+idMfixAt, idPrimPairAt, idPrimFstAt, idPrimSndAt, idLeftAt, idRightAt :: Position -> Id
+idMfixAt pos = prelude_id pos fsMfix
+idPrimPairAt pos = prelude_id pos fsPrimPair
+idPrimFstAt pos = prelude_id pos fsPrimFst
+idPrimSndAt pos = prelude_id pos fsPrimSnd
+idLeftAt pos = prelude_id pos fsLeft
+idRightAt pos = prelude_id pos fsRight
+idPrimPoisonedDefAt, idRawUndefAt, idFmapAt, idSVAAt, idPolyWrapFieldAt :: Position -> Id
+idPrimPoisonedDefAt pos = prelude_id pos fsPrimPoisonedDef
+idRawUndefAt pos = prelude_id pos fsRawUndef
+idFmapAt pos = prelude_id pos fsFmap
+idSVAAt pos = prelude_id pos fsSVA
+idPolyWrapFieldAt pos = mkId pos fsPolyWrapField
 
 -- array declaration desugaring
 idPrimArrayAt, idPrimArrayNewAt, idPrimArrayNewUAt :: Position -> Id

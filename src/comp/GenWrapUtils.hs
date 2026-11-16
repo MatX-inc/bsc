@@ -103,7 +103,7 @@ mkTypeProxyExpr ty = CHasType (CAny (getPosition ty) UNotUsed) $ CQType [] ty
 -- is lost.
 mkStrArgProxyExpr :: Position -> CType -> CExpr
 mkStrArgProxyExpr pos ty =
-    let e = cVApply idRawUndef [posLiteral pos, numLiteralAt pos (0 :: Integer)]
+    let e = cVApply (idRawUndefAt pos) [posLiteral pos, numLiteralAt pos (0 :: Integer)]
     in  CHasType e (CQType [] ty)
 
 

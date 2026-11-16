@@ -1929,7 +1929,7 @@ Extract each type of statement, making sure to preserve the order
 >                    methods'
 >                    vsi
 >                    (VPathInfo paths)
->            mod' = cVApply idLiftModule [mod]
+>            mod' = cVApply (idLiftModuleAt pos) [mod]
 >            ifc = Cinterface pos Nothing ((methodClauses methods)++(ifcClauses ifcs))
 >        -- (*A*) Note: this next expression is recognised by GenWrap and the
 >        -- interface type itype is replaced there.  See comment (*A*) in GenWrap.hs.
@@ -2061,7 +2061,7 @@ to uniquify them.
 > convImperativeStmtsToStmtSeq exp@(ISBind pos pprops (Right var) expr@(CApply func@(CVar funcId) arg_list) : rest)
 >     | funcId == (idCallServer noPosition) =
 >     do let ps = posToString pos
->        let added_args = [(CApply (CVar idAsIfc) [(CVar var)]), ps]
+>        let added_args = [(CApply (CVar (idAsIfcAt (getPosition var))) [(CVar var)]), ps]
 >        let new_args   = arg_list ++ added_args
 >        let expr' = (CApply func new_args)
 >        convImperativeStmtsToStmtSeq (ISNakedExpr pos expr' : rest)
@@ -2071,7 +2071,7 @@ to uniquify them.
 >     | funcId == (idCallServer noPosition) =
 >     do let ps = posToString pos
 >        -- XXX we can't use PrimUpdatable, so we just pass the interface
->        let added_args = [(CApply (CVar idAsIfc) [struct]), ps]
+>        let added_args = [(CApply (CVar (idAsIfcAt (getPosition struct))) [struct]), ps]
 >        let new_args   = arg_list ++ added_args
 >        let expr' = (CApply func new_args)
 >        convImperativeStmtsToStmtSeq (ISNakedExpr pos expr' : rest)
@@ -2227,7 +2227,7 @@ to uniquify them.
 > convImperativeStmtsToStmtSeq (ISLabel pos id : rest) =
 >     do remainder <- convImperativeStmtsToStmtSeq rest
 >        let ps = posToString pos
->        return ((CCon (idSLabel pos) [ps, (stringLiteralAt (getIdPosition id) (getIdString id)), (CCon idFalse []), (CCon (idNothing pos) [])]) : remainder)
+>        return ((CCon (idSLabel pos) [ps, (stringLiteralAt (getIdPosition id) (getIdString id)), (CCon (idFalseAt pos) []), (CCon (idNothing pos) [])]) : remainder)
 
 > convImperativeStmtsToStmtSeq (ISNamed pos id stmts : rest) =
 >     do pushState

@@ -14,9 +14,9 @@ package ExpSizeOf_FieldSyn_Unbound_NoCtx where
 -- polymorphic field, and the Generic instance's from/to methods, each bind
 -- the field and so introduce the unsatisfiable Bits proviso.  That yields
 -- four identical errors, deduplicated (by the nub in TypeCheck.tiDefns) to
--- two distinct texts: the bindings of the wrapper's generated field id have
--- no source position ("Unknown position"), while Generic's 'to' constructs
--- the struct with the source 'sfield' id and so carries its position.
+-- two distinct texts: the bindings of the wrapper's generated field id are
+-- positioned at the struct, while Generic's 'to' constructs the struct with
+-- the source 'sfield' id and so carries its position.
 
 type T t = UInt (S t)
 type S t = SizeOf t

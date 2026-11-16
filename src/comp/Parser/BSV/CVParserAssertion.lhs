@@ -1158,7 +1158,7 @@ This is the "backend" which causes assertions to be passed through to the genera
 > consAssertion :: Position -> String -> Id -> SVA_CORE_PROP -> CExpr
 > consAssertion pos idstr idb p =
 >     let (s, es) = ppProp p []
->     in (CTaskApply (CVar idSVA)
+>     in (CTaskApply (CVar (idSVAAt pos))
 >         ((CLit (CLiteral pos (LString idstr))):
 >          (CLit (CLiteral pos (LString s))) :
 >          reverse((boolParam pos (CVar idb)):es)))

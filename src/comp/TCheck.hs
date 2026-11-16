@@ -399,7 +399,7 @@ tiExpr as td (CApply (CVar f) [exp]) | f `qualEq` idAsIfc =
 tiExpr as td exp@(CApply f@(CVar gn) es@[(CVar i)]) | gn `qualEq` idPrimGetName = do
   unifyNoEq "primGetName" exp tName td
   -- need to make sure to qualify the primitive identifier for IConv
-  return ([], (CApply (CVar idPrimGetName) es))
+  return ([], (CApply (CVar (idPrimGetNameAt (getPosition f))) es))
 
 tiExpr as td exp@(CApply f@(CVar vo) [e@(CHasType _ t)]) | vo == idValueOf = do
     let vs = nub (tv t)
@@ -901,7 +901,7 @@ tiExpr as td exp@(CForeignFuncC link_id wrap_cqt) = do
         mkArg (t,i) | isPrimArg t = return ([], t, CVar i)
         mkArg (t,i) = do (ctxs, prim_sz) <- findBitSize t
                          let prim_t = TAp tBit prim_sz
-                             cexpr = cVApply idPack [CVar i]
+                             cexpr = cVApply (idPackAt pos) [CVar i]
                          return (ctxs, prim_t, cexpr)
 
         -- determine the result wrapper based on the return type.
@@ -915,7 +915,7 @@ tiExpr as td exp@(CForeignFuncC link_id wrap_cqt) = do
                 then return ([], resType, \e -> e)
                 -- convert ActionValue types
                 else if (isTypeActionValue resType)
-                then do let cexpr = \e -> cVApply idFromActionValue_ [e]
+                then do let cexpr = \e -> cVApply (idFromActionValue_At pos) [e]
                             av_arg = getActionValueArg resType
                         when (isTypeString av_arg) $
                             err (getPosition pos, EForeignFuncStringRes)
@@ -923,7 +923,7 @@ tiExpr as td exp@(CForeignFuncC link_id wrap_cqt) = do
                         let prim_t = TAp tActionValue_ $ TAp tBit prim_sz
                         return (ctxs, prim_t, cexpr)
                 -- anything else must be bitifiable
-                else do let cexpr = \e -> cVApply idUnpack [e]
+                else do let cexpr = \e -> cVApply (idUnpackAt pos) [e]
                         (ctxs, prim_sz) <- findBitSize resType
                         let prim_t = TAp tBit prim_sz
                         return (ctxs, prim_t, cexpr)
@@ -1891,7 +1891,7 @@ recStmts ss = do
             ss' = init ss ++ [CSBind (CPVar r) re, CSExpr (cVApply (idReturn pos) [mkTuple pos (map CVar ids)])]
             ptup = pMkTuple pos (map CPVar ids)
             lame = CLam tid (Cletrec [CLMatch ptup (CVar tid)] (Cdo False ss'))
-            rss = [CSBind (CPVar nid) (cVApply idMfix [lame]), CSExpr (cVApply (idReturn pos) [CSelect (CVar nid) idPrimFst])]
+            rss = [CSBind (CPVar nid) (cVApply (idMfixAt pos) [lame]), CSExpr (cVApply (idReturn pos) [CSelect (CVar nid) (idPrimFstAt pos)])]
 --        trace (ppReadable (S.toList vs, ls)) $ return ()
 --        trace (ppReadable rss) $ return ()
         return rss

@@ -55,8 +55,10 @@ mkImpliedInst p' p = Inst r [] ([pp'] :=> p) (Just idPrelude)
   where pp' = mkPredWithPositions [] p'
         instTy = predToType p
         ty = predToType p' `fn` instTy
-        def = CDefT id_fun [] (CQType [] ty) [CClause [CPAny (getPosition instTy)] [] (mkNumInstBody instTy)]
-        r = Cletseq [CLValueSign def []] (CVar id_fun)
+        pos = getPosition instTy
+        f = id_funAt pos
+        def = CDefT f [] (CQType [] ty) [CClause [CPAny pos] [] (mkNumInstBody instTy)]
+        r = Cletseq [CLValueSign def []] (CVar f)
 
 -- the DVS are the type variables in the concrete type of a type signature
 -- (i.e.  without provisos)

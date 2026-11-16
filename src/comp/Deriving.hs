@@ -8,11 +8,11 @@ import Position
 import Id
 import PreIds(
               -- identifiers
-              tmpTyVarIds, tmpVarXIdsAt, tmpVarYIdsAt, id_xAt, id_yAt, idPolyWrapField,
+              tmpTyVarIds, tmpVarXIdsAt, tmpVarYIdsAt, id_xAt, id_yAt, idPolyWrapFieldAt,
               -- internal type constructors
-              idId, idPrimPair, idArrow, idFmt,
+              idId, idPrimPairAt, idArrow, idFmt,
               -- internal type fields
-              idPrimFst, idPrimSnd,
+              idPrimFstAt, idPrimSndAt,
               -- type constructors
               idBit, idAdd, idMax,
               idConc, idConcPrim, idConcPoly, idMeta,
@@ -462,13 +462,13 @@ doSBits dpos ti vs fields = Cinstance (CQType ctx (cTApplys (cTCon idBits) [aty,
                           mkBind o [] = id
                           mkBind o (x:xs) =
                                 monoDef x (cVApply (idPrimSplitAt dpos) [o]) .
-                                mkBind (CSelectTT idPrimPair (CVar x) idPrimSnd) xs
+                                mkBind (CSelectTT (idPrimPairAt dpos) (CVar x) (idPrimSndAt dpos)) xs
                           mkExp [field] y _ =
                               [(cf_name field, cVApply (idUnpackAt dpos)
-                                [CSelectTT idPrimPair (CVar y) idPrimSnd])]
+                                [CSelectTT (idPrimPairAt dpos) (CVar y) (idPrimSndAt dpos)])]
                           mkExp (field:fields) y (x:xs) =
                               (cf_name field, cVApply (idUnpackAt dpos)
-                               [CSelectTT idPrimPair (CVar x) idPrimFst]) :
+                               [CSelectTT (idPrimPairAt dpos) (CVar x) (idPrimFstAt dpos)]) :
                               mkExp fields x xs
                           mkExp _ _ _ = internalError "Deriving.doSBits.ukb.mkExp: [] _ _ or _ _ []"
                           err = internalError "Deriving.doSBits.ukb.mkExp: no var"
@@ -623,7 +623,7 @@ doDBits dpos type_name type_vars original_tags tags =
              | otherwise = [CClause [CPVar x] []
                             (monoDef y (cVApply (idPrimSplitAt dpos) [vx]) $
                              Ccase dpos
-                                   (hasSz (CSelectTT idPrimPair vy idPrimFst)
+                                   (hasSz (CSelectTT (idPrimPairAt dpos) vy (idPrimFstAt dpos))
                                     num_tag_bits_ctype)
                                    (map mkUn tags))]
         mkUn tag =
@@ -633,7 +633,7 @@ doDBits dpos type_name type_vars original_tags tags =
                        cca_consequent = (CCon1 type_name (getCISName tag)
                                          unBody) }
         unBody = cVApply (idUnpackAt dpos) [cVApply (idPrimTruncAt dpos)
-                                            [CSelectTT idPrimPair vy idPrimSnd]]
+                                            [CSelectTT (idPrimPairAt dpos) vy (idPrimSndAt dpos)]]
         x = id_xAt dpos
         y = id_yAt dpos
         vx = CVar x
@@ -911,7 +911,7 @@ mkGenericInstance r packageid dpos i vs isData summands =
                  then CCon concPoly
                   [CStruct (Just True)
                     (genericRepWrapName dpos i isData cn fn)
-                    [(idPolyWrapField, CSelect (CVar x) fn)]]
+                    [(idPolyWrapFieldAt dpos, CSelect (CVar x) fn)]]
                  else CCon conc [if isJust mfns || length ftys > 1
                                  then CSelect (CVar x) fn
                                  else CVar x]]
@@ -929,7 +929,7 @@ mkGenericInstance r packageid dpos i vs isData summands =
                | (j, fty) <- zip [1..] ftys]]]] [] $
             let args = [
                   if fieldHigherRank fty
-                  then CSelect (CVar $ mkId dpos $ mkFString $ "a" ++ show j) idPolyWrapField
+                  then CSelect (CVar $ mkId dpos $ mkFString $ "a" ++ show j) (idPolyWrapFieldAt dpos)
                   else CVar $ mkId dpos $ mkFString $ "a" ++ show (j :: Int)
                   | (j, fty) <- zip [1..] ftys]
             in case mfns of
@@ -962,17 +962,17 @@ mkGenericRepWrap r pos tid isData cid fid ty_vars fty =
       Cinstance (CQType [] (TAp (cTCon idClsUninitialized) (cTApplys (cTCon i) ty_vars)))
         [CLValue (idMakeUninitializedNQ pos)
           [CClause [CPVar x, CPVar y] []
-            (CStruct (Just True) i [(idPolyWrapField, CApply (CVar (idPrimUninitializedAt pos)) [CVar x, CVar y])])] []],
+            (CStruct (Just True) i [(idPolyWrapFieldAt pos, CApply (CVar (idPrimUninitializedAt pos)) [CVar x, CVar y])])] []],
       Cinstance (CQType [] (TAp (cTCon idUndefined) (cTApplys (cTCon i) ty_vars)))
         [CLValue (idMakeUndefinedNQ pos)
           [CClause [CPVar x, CPVar y] []
-            (CStruct (Just True) i [(idPolyWrapField, CApply (CVar (idBuildUndefAt pos)) [CVar x, CVar y])])] []]]]
+            (CStruct (Just True) i [(idPolyWrapFieldAt pos, CApply (CVar (idBuildUndefAt pos)) [CVar x, CVar y])])] []]]]
   where i = genericRepWrapName pos tid isData cid fid
         x = id_xAt pos
         y = id_yAt pos
         vs = map (getTyVarId . head . tv) ty_vars
         fields =
-          [CField {cf_name = idPolyWrapField,
+          [CField {cf_name = idPolyWrapFieldAt pos,
                    cf_pragmas = Nothing,
                    cf_type = fty,
                    cf_default = [],
