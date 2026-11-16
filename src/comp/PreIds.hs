@@ -455,6 +455,10 @@ idExposeCurrentClock, idExposeCurrentReset :: Id
 idExposeCurrentClock = prelude_id_no fsExposeCurrentClock
 idExposeCurrentReset = prelude_id_no fsExposeCurrentReset
 
+idExposeCurrentClockAt, idExposeCurrentResetAt :: Position -> Id
+idExposeCurrentClockAt pos = prelude_id pos fsExposeCurrentClock
+idExposeCurrentResetAt pos = prelude_id pos fsExposeCurrentReset
+
 idNoClock, idNoReset, idPrimReplaceClockGate :: Id
 -- needed for noClock constant in ISyntax
 idNoClock = prelude_id_no fsNoClock
@@ -466,6 +470,10 @@ idPrimReplaceClockGate = prelude_id_no fsPrimReplaceClockGate
 idClk, idRst :: Id
 idClk = mk_no fsClk -- position?
 idRst = mk_no fsRst -- position?
+
+idClkAt, idRstAt :: Position -> Id
+idClkAt pos = mkId pos fsClk
+idRstAt pos = mkId pos fsRst
 
 idCLK, idCLK_GATE :: Id
 idCLK = mk_no fsCLK
@@ -481,9 +489,8 @@ idPrimSplitFst, idPrimSplitSnd :: Id
 idPrimSplitFst = prelude_id_no fsPrimSplitFst
 idPrimSplitSnd = prelude_id_no fsPrimSplitSnd
 
-id_x, id_y, id_fun, id_forallb :: Id
+id_x, id_fun, id_forallb :: Id
 id_x   = id_xAt noPosition
-id_y   = id_yAt noPosition
 id_fun = setBadId $ mk_no fs_fun
 id_forallb = setBadId $ mk_no fs_forallb
 
@@ -491,11 +498,8 @@ id_xAt, id_yAt :: Position -> Id
 id_xAt pos = setBadId $ mkId pos fs_x
 id_yAt pos = setBadId $ mkId pos fs_y
 
-tmpVarIds, tmpVarXIds, tmpVarYIds, tmpVarSIds :: [Id]
+tmpVarIds :: [Id]
 tmpVarIds = tmpVarIdsAt noPosition
-tmpVarXIds = tmpVarXIdsAt noPosition
-tmpVarYIds = tmpVarYIdsAt noPosition
-tmpVarSIds = map (enumId "s" noPosition) [3000000..]
 
 tmpVarIdsAt, tmpVarXIdsAt, tmpVarYIdsAt :: Position -> [Id]
 tmpVarIdsAt pos = map (enumId "a" pos) [1000..]
@@ -644,12 +648,10 @@ idPrimArrayInitializeAt pos = prelude_id pos fsPrimArrayInitialize
 idPrimArrayCheckAt pos = prelude_id pos fsPrimArrayCheck
 
 -- | List identifiers for catching type errors on lists
-idList, idListN, idVector, idToVector, idToListN, idPrimArray :: Id
+idList, idListN, idVector, idPrimArray :: Id
 idList = prelude_id_no fsList  -- there is no List::List
 idListN = mkQId noPosition fsListN fsListN  -- not yet moved to Prelude
 idVector = mkQId noPosition fsVector fsVector  -- but renamed to Vector
-idToVector = mkQId noPosition fsVector fsToVector
-idToListN  = mkQId noPosition fsListN fsToListN
 idPrimArray = prelude_id_no fsPrimArray
 
 -- system task ids

@@ -542,7 +542,7 @@ getDef generating ds (i, pps) =
             do
               t_ext <- expandSynSym t
               let ext = (CQType ctx t_ext)
-              let vts = getDefArgs e t_ext
+              let vts = getDefArgs (getPosition defid) e t_ext
               vtis <- mapM expandArg vts
               -- attributes for the default clock/reset apply to arguments
               -- designated with the default_clock/default_reset attributes

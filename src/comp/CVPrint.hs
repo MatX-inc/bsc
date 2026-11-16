@@ -32,7 +32,6 @@ module CVPrint (
         CPOp(..),
         CFixity(..),
         leftCon,
-        anyExpr,
         noType,
         iKName,
         impName,

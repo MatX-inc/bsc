@@ -2861,7 +2861,7 @@ Parse a pattern and return it
 >              return [ISBVI pos (BVI_default_clock (fromJust mid))])
 >         <|>
 >          (do let defci id = (id, Just (V.VName "CLK", Right (V.VName "CLK_GATE")))
->                  defexp = (CVar idExposeCurrentClock, True)
+>                  defexp = (CVar (idExposeCurrentClockAt pos), True)
 >              ci <- option defci (pInputClockInfAwaitingId)
 >              (e,b) <- option defexp pVExpr
 >              pSemi
@@ -2884,7 +2884,7 @@ Parse a pattern and return it
 >              return [ISBVI pos (BVI_default_reset (fromJust mid))])
 >         <|>
 >          (do let defri id = (id, (Nothing, Nothing))
->                  defexp = (CVar idExposeCurrentReset, True)
+>                  defexp = (CVar (idExposeCurrentResetAt pos), True)
 >              ri <- option defri (pResetInfAwaitingId)
 >              (e,b) <- option defexp pVExpr
 >              pSemi

@@ -70,10 +70,10 @@ dropGenSuffixId i =
 
 -- ====================
 
-getDefArgs :: [CClause] -> CType -> [(Id, CType)]
-getDefArgs dcls t =
+getDefArgs :: Position -> [CClause] -> CType -> [(Id, CType)]
+getDefArgs pos dcls t =
    let (ts, _) = getArrows t
-       vs = take (length ts) tmpVarIds
+       vs = take (length ts) (tmpVarIdsAt pos)
        -- preserve function/module argument names, if possible
        guessArgName (CPVar li, _) = li
        guessArgName (_      , lv) = lv

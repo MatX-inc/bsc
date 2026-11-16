@@ -51,9 +51,7 @@ module CSyntax(
         cTCon,
         cTVar,
         leftCon,
-        anyExpr,
         anyExprAt,
-        anyTExpr,
         noType,
         cTApply,
         cLetSeq,
@@ -506,14 +504,15 @@ xClassicModuleVerilog :: CExpr -> [(String, CExpr)] ->
                          CExpr
 xClassicModuleVerilog m params clocks resets ports methodinfo schedinfo pathinfo =
     -- get the current clock and reset and connect them to the imported module
-    Cmodule (getPosition m)
+    Cmodule pos
             (clock_stmt ++
              reset_stmt ++
              [CMStmt (CSExpr Nothing
                      (xCmoduleVerilog m True -- it's a user import
                           (WireInfo clock_info reset_info arg_info)
                           args methodinfo' schedinfo pathinfo))])
-  where param_ais   = map (Param . VName . fst) params
+  where pos         = getPosition m
+        param_ais   = map (Param . VName . fst) params
         param_args  = map snd params
         port_clock  = case clock_names of
                         []         -> Nothing
@@ -529,11 +528,12 @@ xClassicModuleVerilog m params clocks resets ports methodinfo schedinfo pathinfo
         clock_stmt  =
             if (null clocks)
             then []
-            else [CMStmt (bindVarT idClk tClock (CVar idExposeCurrentClock))]
-        clock_exp   = CVar idClk
+            else [CMStmt (bindVarT (idClkAt pos) tClock
+                                   (CVar (idExposeCurrentClockAt pos)))]
+        clock_exp   = CVar (idClkAt pos)
         -- only one Bluespec clock in Classic
         clock_args  = map (const clock_exp) clocks
-        clock_names = map (addIdSuffix idClk) [1..(genericLength clocks)]
+        clock_names = map (addIdSuffix (idClkAt pos)) [1..(genericLength clocks)]
         clock_ais   = map ClockArg clock_names
         default_clk = listToMaybe clock_names -- Nothing if no clocks
         -- a single actual clock - no gating ancestors or siblings
@@ -546,11 +546,12 @@ xClassicModuleVerilog m params clocks resets ports methodinfo schedinfo pathinfo
         reset_stmt  =
             if (null resets)
             then []
-            else [CMStmt (bindVarT idRst tReset (CVar idExposeCurrentReset))]
-        reset_exp   = CVar idRst
+            else [CMStmt (bindVarT (idRstAt pos) tReset
+                                   (CVar (idExposeCurrentResetAt pos)))]
+        reset_exp   = CVar (idRstAt pos)
         -- only one Bluespec reset in Classic
         reset_args  = map (const reset_exp) resets
-        reset_names = map (addIdSuffix idRst) [1..(genericLength resets)]
+        reset_names = map (addIdSuffix (idRstAt pos)) [1..(genericLength resets)]
         reset_ais   = map ResetArg reset_names
         -- Classic modules should have resets synchronized with their clock (if any)
         reset_info  =
@@ -581,22 +582,25 @@ xWrapperModuleVerilog True pps m wireinfo args fields schedinfo pathinfo =
     -- it's a foreign function, which needs to clock or reset
     xCmoduleVerilog m False wireinfo args fields schedinfo pathinfo
 xWrapperModuleVerilog False pps m wireinfo args fields schedinfo pathinfo =
-  let (args1,stmts1) =
+  let pos = getPosition m
+      (args1,stmts1) =
           if (hasDefaultClk pps)
-          then ([CVar idClk],
-                [CMStmt (bindVarT idClk tClock (CVar idExposeCurrentClock))])
+          then ([CVar (idClkAt pos)],
+                [CMStmt (bindVarT (idClkAt pos) tClock
+                                  (CVar (idExposeCurrentClockAt pos)))])
           else ([],[])
       (args2,stmts2) =
           if (hasDefaultRst pps)
-          then ([CVar idRst],
-                [CMStmt (bindVarT idRst tReset (CVar idExposeCurrentReset))])
+          then ([CVar (idRstAt pos)],
+                [CMStmt (bindVarT (idRstAt pos) tReset
+                                  (CVar (idExposeCurrentResetAt pos)))])
           else ([],[])
       args'  = args ++ args1 ++ args2
       stmts' = stmts1 ++ stmts2 ++
                [CMStmt (CSExpr Nothing
                         (xCmoduleVerilog m False -- it's not a user import
                              wireinfo args' fields schedinfo pathinfo))]
-  in Cmodule (getPosition m) stmts'
+  in Cmodule pos stmts'
 
 -- ---------------
 
@@ -957,12 +961,6 @@ getNK n k = internalError ("getNK: " ++ ppReadable (n, k))
 
 anyExprAt :: Position -> CExpr
 anyExprAt pos = CAny pos UDontCare
-
-anyExpr :: CExpr
-anyExpr = anyExprAt noPosition
-
-anyTExpr :: CType -> CExpr
-anyTExpr t = CAnyT noPosition UDontCare t
 
 --------
 

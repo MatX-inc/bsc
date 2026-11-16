@@ -1266,7 +1266,7 @@ Find the default clock (or create one if needed)
 >                      clk_inf = (unnamed_i, Just (VName "CLK",
 >                                                  Right (VName "CLK_GATE")))
 >                      arg_inf = (ClockArg unnamed_i,
->                                 CVar idExposeCurrentClock,
+>                                 CVar (idExposeCurrentClockAt pos),
 >                                 True)
 >                      ss' = ( ISBVI pos (BVI_input_clock clk_inf)
 >                            : ISBVI pos (BVI_arg arg_inf)
@@ -1348,7 +1348,7 @@ Find the default reset (or create one if needed)
 >                      -- Nothing for clock means use the default clock
 >                      rst_inf = (unnamed_i, (Just (VName "RST"), Nothing))
 >                      arg_inf = (ResetArg unnamed_i,
->                                 CVar idExposeCurrentReset,
+>                                 CVar (idExposeCurrentResetAt pos),
 >                                 True)
 >                      ss' = ( ISBVI pos (BVI_input_reset rst_inf)
 >                            : ISBVI pos (BVI_arg arg_inf)
