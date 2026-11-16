@@ -26,14 +26,6 @@ prelude_bsv_id p fs = mkQId p fsPreludeBSV fs
 prelude_bsv_id_no :: FString -> Id
 prelude_bsv_id_no fs = prelude_bsv_id noPosition fs
 
--- | Add id properties to an already existing identifier
-prop_prelude_id_no :: FString -> [IdProp] -> Id
-prop_prelude_id_no fs props =
-    addIdProps (prelude_id (updatePosStdlib noPosition True) fs) props
-
-idB, idR :: Id
-idB = prelude_id_no fsB
-idR = prelude_id_no fsR
 idArrow :: Position -> Id
 idArrow p = prelude_id p fsRArrow
 idPrimUnit, idBit, idInt, idUInt, idVReg, idReg, idRWire, idPulseWire :: Id
@@ -66,11 +58,10 @@ idHandle = prelude_id_no fsHandle
 idBufferMode = prelude_id_no fsBufferMode
 idNoBuffering = prelude_id_no fsNoBuffering
 idLineBuffering = prelude_id_no fsLineBuffering
-idBlockBuffering, idFmt, idPrimFmtConcat, idPrimPriMux, idFormat, idFShow :: Id
+idBlockBuffering, idFmt, idPrimFmtConcat, idFormat, idFShow :: Id
 idBlockBuffering = prelude_id_no fsBlockBuffering
 idFmt = prelude_id_no fsFmt
 idPrimFmtConcat = prelude_id_no fsPrimFmtConcat
-idPrimPriMux = prelude_id_no fsPrimPriMux
 idFormat = prelude_id_no fsFormat
 idFShow = prelude_id_no fsFShow
 idfshow, idBool, idPrimFst, idPrimSnd, idPrimPair, idFalse, idTrue :: Id
@@ -98,9 +89,8 @@ idAction = prelude_id_no fsAction
 idPrimAction = prelude_id_no fsPrimAction
 idToPrimAction = prelude_id_no fsToPrimAction
 idFromPrimAction = prelude_id_no fsFromPrimAction
-idFromActionValue_, idToActionValue_, idRules, idSchedPragma, idValueOf, idStringOf, idStringProxy :: Id
+idFromActionValue_, idRules, idSchedPragma, idValueOf, idStringOf, idStringProxy :: Id
 idFromActionValue_ = prelude_id_no fsFromActionValue_
-idToActionValue_ = prelude_id_no fsToActionValue_
 idRules = prelude_id_no fsRules
 idSchedPragma = prelude_id_no fsSchedPragma
 idValueOf = prelude_id_no fsPrimValueOf
@@ -132,10 +122,6 @@ idRight = prelude_id_no fsRight
 
 idActionValue :: Id
 idActionValue = prelude_id_no fsActionValue
--- field names for the ActionValue interface
-idAVValue, idAVAction :: Id
-idAVValue = prelude_id_no fsAVValue
-idAVAction = prelude_id_no fsAVAction
 
 idActionValue_ :: Id
 idActionValue_ = prelude_id_no fsActionValue_
@@ -147,23 +133,12 @@ idAVValue_at, idAVAction_at :: Position -> Id
 idAVValue_at pos = prelude_id pos fsAVValue_
 idAVAction_at pos = prelude_id pos fsAVAction_
 
--- names of the special selector functions in the Prelude
-id__value, id__action :: Id
-id__value = prelude_id_no fs__value
-id__action = prelude_id_no fs__action
-id__value_at, id__action_at :: Position -> Id
-id__value_at pos = prelude_id pos fs__value
-id__action_at pos = prelude_id pos fs__action
-
 idComma, idPlus, idMinus, idPrelude, idPreludeBSV :: Id
 idComma = mk_no fsComma
 idPlus = mk_no fsPlus
 idMinus = mk_no fsMinus
 idPrelude = mk_no fsPrelude
 idPreludeBSV = mk_no fsPreludeBSV
-
-idPreludePlus :: Id
-idPreludePlus = prelude_id_no fsPlus
 
 -- Used by deriving
 idEq, idBits, idLiteral, idRealLiteral, idSizedLiteral, idStringLiteral :: Id
@@ -173,16 +148,14 @@ idLiteral = prelude_id_no fsLiteral
 idRealLiteral = prelude_id_no fsRealLiteral
 idSizedLiteral = prelude_id_no fsSizedLiteral
 idStringLiteral = prelude_id_no fsStringLiteral
-idPrimParam, idPrimPort, idBounded, idDefaultValue, id_defaultValue, idClsDeepSeqCond, idPrimDeepSeqCond :: Id
+idPrimParam, idPrimPort, idBounded, idDefaultValue, id_defaultValue, idPrimDeepSeqCond :: Id
 idPrimParam = prelude_id_no fsPrimParam
 idPrimPort = prelude_id_no fsPrimPort
 idBounded = prelude_id_no fsBounded
 idDefaultValue = prelude_id_no fsDefaultValue
 id_defaultValue = prelude_id_no fs_defaultValue
-idClsDeepSeqCond = prelude_id_no fsClsDeepSeqCond
 idPrimDeepSeqCond = prelude_id_no fsPrimDeepSeqCond
-idPrimSeqCond, idUndefined, idEqual, idNotEqual, idPack, idUnpack, idFmap :: Id
-idPrimSeqCond = prelude_id_no fsPrimSeqCond
+idUndefined, idEqual, idNotEqual, idPack, idUnpack, idFmap :: Id
 idUndefined = prelude_id_no fsUndefined
 idEqual = prelude_id_no fsEqual
 idNotEqual = prelude_id_no fsNotEqual
@@ -196,15 +169,13 @@ idBuildUndef = prelude_id_no fsBuildUndef
 idMakeUndef = prelude_id_no fsMakeUndef
 idRawUndef = prelude_id_no fsRawUndef
 idAdd = prelude_id_no fsAdd
-idMax, idMin, idLog, idMul, idDiv, idNumEq, idAnd, idNot, idPrimSplit :: Id
+idMax, idMin, idLog, idMul, idDiv, idNumEq, idPrimSplit :: Id
 idMax = prelude_id_no fsMax
 idMin = prelude_id_no fsMin
 idLog = prelude_id_no fsLog
 idMul = prelude_id_no fsMul
 idDiv = prelude_id_no fsDiv
 idNumEq = prelude_id_no fsNumEq
-idAnd = prelude_id_no fsAnd
-idNot = prelude_id_no fsNot
 idPrimSplit = prelude_id_no fsPrimSplit
 idPrimConcat, idPrimMul, idPrimQuot, idPrimRem, idPrimTrunc, idPrimOrd :: Id
 idPrimConcat = prelude_id_no fsPrimConcat
@@ -213,10 +184,8 @@ idPrimQuot = prelude_id_no fsPrimQuot
 idPrimRem = prelude_id_no fsPrimRem
 idPrimTrunc = prelude_id_no fsPrimTrunc
 idPrimOrd = prelude_id_no fsPrimOrd
-idPrimChr, idLiftM, idPrimError :: Id
+idPrimChr :: Id
 idPrimChr = prelude_id_no fsPrimChr
-idLiftM = prelude_id_no fsLiftM
-idPrimError = prelude_id_no fsPrimError
 idGeneric, idFrom, idTo, idConc, idConcPrim, idConcPoly, idMeta :: Id
 idGeneric = prelude_id_no fsGeneric
 idFrom = prelude_id_no fsFrom
@@ -243,11 +212,10 @@ idPolyWrapField = mk_no fsPolyWrapField
 idLiftModule :: Id
 idLiftModule = prelude_id_no fsLiftModule
 
-idWrapField, idFromWrapField, idToWrapField, idSaveFieldPortTypes :: Id
+idWrapField, idFromWrapField, idToWrapField :: Id
 idWrapField = prelude_id_no fsWrapField
 idFromWrapField = prelude_id_no fsFromWrapField
 idToWrapField = prelude_id_no fsToWrapField
-idSaveFieldPortTypes = prelude_id_no fsSaveFieldPortTypes
 
 idFromWrapNoInline :: Id
 idFromWrapNoInline = prelude_id_no fsFromWrapNoInline
@@ -282,8 +250,6 @@ idIsModule, idModule, idId :: Id
 idIsModule = prelude_id_no fsIsModule
 idModule = prelude_id_no fsModule
 idId = prelude_id_no fsId
-idPrimModule :: Position -> Id
-idPrimModule pos = prelude_id pos fsPrimModule
 idPrimStringConcat :: Id
 idPrimStringConcat = prelude_id_no fsPrimStringConcat
 idAddRules, idMkRegU, idTheResult, idF, idM, idC :: Position -> Id
@@ -311,14 +277,12 @@ idSAbtIf2 pos = mkId pos fsSAbtIf2
 idSRepeat pos = mkId pos fsSRepeat
 idSWhile pos  = mkId pos fsSWhile
 idSFor pos    = mkId pos fsSFor
-idSSeq, idSPar, idSLabel, idSJump, idSNamed, idS, idStmt :: Position -> Id
+idSSeq, idSPar, idSLabel, idSJump, idSNamed :: Position -> Id
 idSSeq pos    = mkId pos fsSSeq
 idSPar pos    = mkId pos fsSPar
 idSLabel pos  = mkId pos fsSLabel
 idSJump pos   = mkId pos fsSJump
 idSNamed pos  = mkId pos fsSNamed
-idS    pos    = mkId pos fsS
-idStmt pos    = mkId pos fsStmt
 idSBreak, idSContinue, idSReturn, idCons :: Position -> Id
 idSBreak pos  = mkId pos fsSBreak
 idSContinue pos = mkId pos fsSContinue
@@ -342,13 +306,10 @@ idPrimGetNameAt :: Position -> Id
 idPrimGetNameAt pos  = prelude_id pos fsPrimGetName
 idPrimGetParamName :: Id
 idPrimGetParamName = prelude_id_no fsPrimGetParamName
-idPrimGetParamNameAt, idPrimJoinNamesAt, idPrimExtNameIdxAt, idSetStateNameAt :: Position -> Id
-idPrimGetParamNameAt pos  = prelude_id pos fsPrimGetParamName
+idPrimJoinNamesAt, idPrimExtNameIdxAt, idSetStateNameAt :: Position -> Id
 idPrimJoinNamesAt pos = prelude_id pos fsPrimJoinNames
 idPrimExtNameIdxAt pos = prelude_id pos fsPrimExtNameIdx
 idSetStateNameAt pos = prelude_id pos fsSetStateName
-idGetModuleName :: Id
-idGetModuleName = prelude_id_no fsGetModuleName
 
 -- | Used to force the monad in a "module" expression to be a module,
 --   so that we fail fast for good error positions
@@ -367,11 +328,8 @@ idAttributes = prelude_id_no fsAttributes
 idSetStateAttribAt :: Position -> Id
 idSetStateAttribAt pos = prelude_id pos fsSetStateAttrib
 
-idType, idTypeOf, idSavePortType, idPrintType :: Id
+idType :: Id
 idType = prelude_id_no fsType
-idTypeOf = prelude_id_no fsTypeOf
-idSavePortType = prelude_id_no fsSavePortType
-idPrintType = prelude_id_no fsPrintType
 
 -- | Abstract type for implicit conditions
 idPred :: Id
@@ -384,15 +342,13 @@ idPrimBOr = prelude_id_no fsPrimBOr
 idPrimBNot = prelude_id_no fsPrimBNot
 idPrimSL = prelude_id_no fsPrimSL
 idPrimSRL = prelude_id_no fsPrimSRL
-idPrimInv, idPrimIf, idPrimCase, idPrimArrayDynSelect, idPrimBuildArray :: Id
-idPrimInv = prelude_id_no fsPrimInv
+idPrimIf, idPrimCase, idPrimArrayDynSelect, idPrimBuildArray :: Id
 idPrimIf = prelude_id_no fsPrimIf
 idPrimCase = prelude_id_no fsPrimCase
 idPrimArrayDynSelect = prelude_id_no fsPrimArrayDynSelect
 idPrimBuildArray = prelude_id_no fsPrimBuildArray
-idPrimWhen, idPrimSelect :: Id
+idPrimWhen :: Id
 idPrimWhen = prelude_id_no fsPrimWhen
-idPrimSelect = prelude_id_no fsPrimSelect
 idPrimSelectAt :: Position -> Id
 idPrimSelectAt pos = prelude_id pos fsPrimSelect
 idPrimZeroExt, idPrimSignExt, idPrimJoinRules, idPrimNoRules, idPrimRule :: Id
@@ -401,28 +357,18 @@ idPrimSignExt = prelude_id_no fsPrimSignExt
 idPrimJoinRules = prelude_id_no fsPrimJoinRules
 idPrimNoRules = prelude_id_no fsPrimNoRules
 idPrimRule = prelude_id_no fsPrimRule
-idPrimJoinActions, idPrimAddSchedPragmas, idPrimNoActions, idPrimNoExpIf :: Id
+idPrimJoinActions, idPrimAddSchedPragmas, idPrimNoActions :: Id
 idPrimJoinActions = prelude_id_no fsPrimJoinActions
 idPrimAddSchedPragmas = prelude_id_no fsPrimAddSchedPragmas
 idPrimNoActions = prelude_id_no fsPrimNoActions
-idPrimNoExpIf = prelude_id_no fsPrimNoExpIf
-idPrimExpIf, idPrimNosplitDeep, idPrimSplitDeep, idSplitDeepAV :: Id
+idPrimExpIf, idSplitDeepAV :: Id
 idPrimExpIf = prelude_id_no fsPrimExpIf
-idPrimNosplitDeep = prelude_id_no fsPrimNosplitDeep
-idPrimSplitDeep = prelude_id_no fsPrimSplitDeep
 idSplitDeepAV = prelude_id_no fsSplitDeepAV
-idNosplitDeepAV, idMfix, idStaticAssert, idDynamicAssert :: Id
+idNosplitDeepAV, idMfix :: Id
 idNosplitDeepAV = prelude_id_no fsNosplitDeepAV
 idPrimFix :: Position -> Id
 idPrimFix pos = prelude_id pos fsPrimFix
 idMfix = prelude_id_no fsMfix
-idStaticAssert = mk_no fsStaticAssert
-idDynamicAssert = mk_no fsDynamicAssert
-idContinuousAssert, id_staticAssert, id_dynamicAssert, id_continuousAssert :: Id
-idContinuousAssert = mk_no fsContinuousAssert
-id_staticAssert = mk_no  fs_staticAssert
-id_dynamicAssert = mk_no fs_dynamicAssert
-id_continuousAssert = mk_no fs_continuousAssert
 idClsUninitialized, idPrimUninitialized :: Id
 idClsUninitialized = prelude_id_no fsClsUninitialized
 idPrimUninitialized = prelude_id_no fsPrimUninitialized
@@ -445,27 +391,18 @@ idClockGate = prelude_id_no fsClockGate
 idReset = prelude_id_no fsReset
 idInout  = prelude_id_no fsInout
 idInout_ = prelude_id_no fsInout_
-idPrimInoutCast, idPrimInoutUncast, idPrimInoutCast0, idPrimInoutUncast0 :: Id
-idPrimInoutCast = prelude_id_no fsPrimInoutCast
-idPrimInoutUncast = prelude_id_no fsPrimInoutUncast
+idPrimInoutCast0 :: Id
 idPrimInoutCast0 = prelude_id_no fsPrimInoutCast0
-idPrimInoutUncast0 = prelude_id_no fsPrimInoutUncast0
-
-idExposeCurrentClock, idExposeCurrentReset :: Id
-idExposeCurrentClock = prelude_id_no fsExposeCurrentClock
-idExposeCurrentReset = prelude_id_no fsExposeCurrentReset
 
 idExposeCurrentClockAt, idExposeCurrentResetAt :: Position -> Id
 idExposeCurrentClockAt pos = prelude_id pos fsExposeCurrentClock
 idExposeCurrentResetAt pos = prelude_id pos fsExposeCurrentReset
 
-idNoClock, idNoReset, idPrimReplaceClockGate :: Id
+idNoClock, idNoReset :: Id
 -- needed for noClock constant in ISyntax
 idNoClock = prelude_id_no fsNoClock
 -- needed for noReset constant in ISyntax
 idNoReset = prelude_id_no fsNoReset
--- needed for GenWrap
-idPrimReplaceClockGate = prelude_id_no fsPrimReplaceClockGate
 
 idClk, idRst :: Id
 idClk = mk_no fsClk -- position?
@@ -489,10 +426,9 @@ idPrimSplitFst, idPrimSplitSnd :: Id
 idPrimSplitFst = prelude_id_no fsPrimSplitFst
 idPrimSplitSnd = prelude_id_no fsPrimSplitSnd
 
-id_x, id_fun, id_forallb :: Id
+id_x, id_fun :: Id
 id_x   = id_xAt noPosition
 id_fun = setBadId $ mk_no fs_fun
-id_forallb = setBadId $ mk_no fs_forallb
 
 id_xAt, id_yAt :: Position -> Id
 id_xAt pos = setBadId $ mkId pos fs_x
@@ -546,17 +482,15 @@ idTrueAt pos = prelude_id pos fsTrue
 idAddRulesAt pos = prelude_id pos fsAddRules
 idOrAt pos = prelude_id pos fsOr
 idEqualAt pos = prelude_id pos fsEqual
-idNotEqualAt, idPrimUnitAt, idErrorAt, idNegateAt, idIdentityAt :: Position -> Id
+idNotEqualAt, idPrimUnitAt, idNegateAt, idIdentityAt :: Position -> Id
 idNotEqualAt pos = prelude_id pos fsNotEqual
 idPrimUnitAt pos = prelude_id pos fsPrimUnit
-idErrorAt pos = prelude_id pos fsError
 idNegateAt pos = prelude_id pos fsNegate
 idIdentityAt pos = prelude_id pos fsIdentity
-idNotAt, idInvertAt, idPercentAt, idModuleAt, idIsModuleAt :: Position -> Id
+idNotAt, idInvertAt, idPercentAt, idIsModuleAt :: Position -> Id
 idNotAt pos = prelude_id pos fsNot
 idInvertAt pos = prelude_id pos fsInvert
 idPercentAt pos = prelude_id pos fsPercent
-idModuleAt pos = prelude_id pos fsModule
 idIsModuleAt pos = prelude_id pos fsIsModule
 idActionAt, idActionValueAt, idActionValue_At, idIntAt :: Position -> Id
 idActionAt pos = prelude_id pos fsAction
@@ -633,17 +567,12 @@ idToVectorAt pos = mkQId pos fsVector fsToVector
 idToListNAt pos = mkQId pos fsListN fsToListN
 idFromActionValue_At pos = prelude_id pos fsFromActionValue_
 
--- | List declaration desugaring
-idListAt :: Position -> Id
-idListAt pos = prelude_id pos fsList
-
 -- array declaration desugaring
 idPrimArrayAt, idPrimArrayNewAt, idPrimArrayNewUAt :: Position -> Id
 idPrimArrayAt pos = prelude_id pos fsPrimArray
 idPrimArrayNewAt pos = prelude_id pos fsPrimArrayNew
 idPrimArrayNewUAt pos = prelude_id pos fsPrimArrayNewU
-idPrimArrayLengthAt, idPrimArrayInitializeAt, idPrimArrayCheckAt :: Position -> Id
-idPrimArrayLengthAt pos = prelude_id pos fsPrimArrayLength
+idPrimArrayInitializeAt, idPrimArrayCheckAt :: Position -> Id
 idPrimArrayInitializeAt pos = prelude_id pos fsPrimArrayInitialize
 idPrimArrayCheckAt pos = prelude_id pos fsPrimArrayCheck
 
