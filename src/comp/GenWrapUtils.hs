@@ -53,14 +53,15 @@ ifcIdRename pps modid = addInternalProp (mkIdPost nm fsGenSuffix)
 modIdRename :: [PProp] -> Id -> Id
 modIdRename pps modid = addInternalProp (mkIdPost (unQualId modid) fsGenSuffix)
 
+hasGenSuffix :: String -> Bool
+hasGenSuffix s = (length s > length genSuffix) &&
+                 (rTake (length genSuffix) s == genSuffix)
+
 dropGenSuffix :: String -> String
 dropGenSuffix s =
-    let sufLength = length genSuffix
-        hasSuf = (length s > length genSuffix) &&
-                 (rTake sufLength s == genSuffix)
-    in  if (hasSuf)
-        then rDrop sufLength s
-        else internalError ("dropGenSuffix: " ++ s)
+    if (hasGenSuffix s)
+    then rDrop (length genSuffix) s
+    else internalError ("dropGenSuffix: " ++ s)
 
 dropGenSuffixId :: Id -> Id
 dropGenSuffixId i =

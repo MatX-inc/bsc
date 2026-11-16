@@ -492,12 +492,13 @@ id_xAt pos = setBadId $ mkId pos fs_x
 id_yAt pos = setBadId $ mkId pos fs_y
 
 tmpVarIds, tmpVarXIds, tmpVarYIds, tmpVarSIds :: [Id]
-tmpVarIds = map (enumId "a" noPosition) [1000..]
+tmpVarIds = tmpVarIdsAt noPosition
 tmpVarXIds = tmpVarXIdsAt noPosition
 tmpVarYIds = tmpVarYIdsAt noPosition
 tmpVarSIds = map (enumId "s" noPosition) [3000000..]
 
-tmpVarXIdsAt, tmpVarYIdsAt :: Position -> [Id]
+tmpVarIdsAt, tmpVarXIdsAt, tmpVarYIdsAt :: Position -> [Id]
+tmpVarIdsAt pos = map (enumId "a" pos) [1000..]
 tmpVarXIdsAt pos = map (enumId "x" pos) [1000000..]
 tmpVarYIdsAt pos = map (enumId "y" pos) [2000000..]
 tmpTyNumIds, tmpTyVarIds :: [Id]
@@ -610,6 +611,22 @@ idConcAt pos = prelude_id pos fsConc
 idConcPrimAt pos = prelude_id pos fsConcPrim
 idConcPolyAt pos = prelude_id pos fsConcPoly
 idMetaAt pos = prelude_id pos fsMeta
+idPrimInoutCast0At, idPrimInoutUncast0At, idLiftModuleAt, idLiftMAt :: Position -> Id
+idPrimInoutCast0At pos = prelude_id pos fsPrimInoutCast0
+idPrimInoutUncast0At pos = prelude_id pos fsPrimInoutUncast0
+idLiftModuleAt pos = prelude_id pos fsLiftModule
+idLiftMAt pos = prelude_id pos fsLiftM
+idSavePortTypeAt, idSaveFieldPortTypesAt, idTypeOfAt, idGetModuleNameAt, idAsIfcAt :: Position -> Id
+idSavePortTypeAt pos = prelude_id pos fsSavePortType
+idSaveFieldPortTypesAt pos = prelude_id pos fsSaveFieldPortTypes
+idTypeOfAt pos = prelude_id pos fsTypeOf
+idGetModuleNameAt pos = prelude_id pos fsGetModuleName
+idAsIfcAt pos = prelude_id pos fsAsIfc
+idValidAt, idInvalidAt, idToVectorAt, idToListNAt :: Position -> Id
+idValidAt pos = prelude_id pos fsValid
+idInvalidAt pos = prelude_id pos fsInvalid
+idToVectorAt pos = mkQId pos fsVector fsToVector
+idToListNAt pos = mkQId pos fsListN fsToListN
 
 -- | List declaration desugaring
 idListAt :: Position -> Id

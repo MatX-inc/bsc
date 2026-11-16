@@ -6,6 +6,7 @@ module ContextErrors (
                       ) where
 
 import Data.List
+import Data.Maybe(isJust)
 import qualified Data.Set as S
 import Control.Monad(when)
 
@@ -1116,16 +1117,28 @@ earlyContextReduction pos ps =
     let err_preds = map fst (filter (not . snd) rs)
         -- Failing fast is worthwhile because it reports at a precise
         -- use position.  When neither the site nor the predicate has
-        -- one (generated code), defer to the definition-level report,
-        -- which knows the definition's name and position.  The
-        -- predicate cannot escape unreported: it is irreducible, so
-        -- nothing can discharge it downstream, and the
-        -- definition-level check is the terminal backstop.
+        -- one, defer to the definition-level report,
+        -- which knows the definition's position.  The predicate
+        -- cannot escape unreported: it is irreducible, so nothing can
+        -- discharge it downstream, and the definition-level check is
+        -- the terminal backstop.
         reportable p = pos /= noPosition ||
                        any (/= noPosition) (getVPredPositions p)
-        err_now = filter reportable err_preds
-    when (not (null err_now)) $
-        handleContextReduction Nothing pos err_now
+        err_reportable = filter reportable err_preds
+    when (not (null err_reportable)) $ do
+        mi <- getDefName
+        roots <- rootVPreds err_reportable
+        let -- A WrapField requirement is deferred too when the
+            -- definition-level report can name the module: GenWrap
+            -- positions its code for a method at that method, which is
+            -- not a use site, and that report is at the module and
+            -- lists every method that cannot be synthesized.
+            isWrapField (VPred _ (PredWithPositions (IsIn (Class { name=(CTypeclass cid) }) _) _ _)) =
+                cid == idWrapField
+            err_now = [ p | (p, root) <- zip err_reportable roots,
+                            not (isJust mi && isWrapField root) ]
+        when (not (null err_now)) $
+            handleContextReduction mi pos err_now
 
 -- ========================================================================
 

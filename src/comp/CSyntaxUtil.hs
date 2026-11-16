@@ -67,6 +67,10 @@ mkMaybe :: (Maybe CExpr) -> CExpr
 mkMaybe Nothing = CCon idInvalid []
 mkMaybe (Just e) = CCon idValid [e]
 
+mkMaybeAt :: Position -> Maybe CExpr -> CExpr
+mkMaybeAt pos Nothing = CCon (idInvalidAt pos) []
+mkMaybeAt pos (Just e) = CCon (idValidAt pos) [e]
+
 mkList :: Position -> [CExpr] -> CExpr
 mkList pos [] = CCon (idNil pos) []
 mkList pos (e:es) = CCon (idCons pos) [e, mkList pos es]
@@ -81,8 +85,8 @@ numLiteralAt pos num = CLit $ num_to_cliteral_at pos num
 stringLiteralAt :: Position -> String -> CExpr
 stringLiteralAt pos s = CLit $ CLiteral pos $ LString s
 
-typeLiteral :: CType -> CExpr
-typeLiteral t = cVApply idTypeOf [CHasType anyExpr (CQType [] t)]
+typeLiteral :: Position -> CType -> CExpr
+typeLiteral pos t = cVApply (idTypeOfAt pos) [CHasType (anyExprAt pos) (CQType [] t)]
 
 posLiteral :: Position -> CExpr
 posLiteral pos = CLit $ CLiteral pos LPosition

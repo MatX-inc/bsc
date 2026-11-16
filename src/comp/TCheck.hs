@@ -2762,7 +2762,8 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
      -- Were any contexts without variables left unsatisfied?
      if not (null uds_unsat) then
         -- Report reduction errors
-        handleContextReduction Nothing (getPosition i) uds_unsat
+        do mi <- getDefName
+           handleContextReduction mi (getPosition i) uds_unsat
      else
         -- No ambiguous variables, so...
         -- Produce the return values (deferred preds, CDefl)

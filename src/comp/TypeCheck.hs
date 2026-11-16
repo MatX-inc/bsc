@@ -27,6 +27,9 @@ import TCMisc
 import TCheck
 import CtxRed
 import Deriving(derivedInstances, addDerivedInstanceNote)
+import GenWrapUtils(isGenId, hasGenSuffix, dropGenSuffixId)
+import PreIds(idModule)
+import CType(getArrows)
 import SymTab
 import Assump
 import CSubst(cSubstN)
@@ -90,8 +93,10 @@ nullAssump = []
 tiOneDef :: CDefn -> TI CDefn
 tiOneDef d@(CValueSign (CDef i t s)) = do
         --trace ("TC " ++ ppReadable i) $ return ()
+        let mi = reportedDefName i t
+        setDefName mi
         (rs, ~(CLValueSign d' _)) <- tiExpl nullAssump (i, t, s, [])
-        checkTopPreds (Just i) d rs
+        checkTopPreds mi d rs
         s <- getSubst'
         clearSubst
         return (CValueSign (apSub s d'))
@@ -124,6 +129,16 @@ tiOneDef d@(Cclass incoh cps ik is fd ats fs) = do
     return d
 tiOneDef d@(CValue i s) = errorAtId ENoTopTypeSign i
 tiOneDef d = return d
+
+-- The definition named in context errors from inside "i": a module that
+-- GenWrap renamed is named as the user wrote it, and GenWrap's other
+-- definitions (the interface conversions) are not named.
+reportedDefName :: Id -> CQType -> Maybe Id
+reportedDefName i (CQType _ t)
+    | not (isGenId i) = Just i
+    | isModule && hasGenSuffix (getIdBaseString i) = Just (dropGenSuffixId i)
+    | otherwise = Nothing
+  where isModule = leftCon (snd (getArrows t)) == Just idModule
 
 -- Force the substitution to make sure we don't drag around cruft.
 getSubst' :: TI Subst

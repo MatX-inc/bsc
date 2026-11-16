@@ -14,6 +14,16 @@ compile_verilog_fail_error NonIfc.bsv T0043
 compile_verilog_fail_error NonModule.bsv T0043 1 sysNonModule
 compile_verilog_fail_error NestedIfcIntegerArg.bs T0043 2
 
+# Every method that cannot be synthesized is reported, at the module
+# (plus the residual of the first one, at that method)
+compile_verilog_fail_error TwoNonBitsMethods.bsv T0043 3
+compare_file [make_bsc_vcomp_output_name TwoNonBitsMethods.bsv]
+# The methods of a library interface are declared in the library, but
+# the reports that name the module are still at the module
+compile_verilog_fail_error LibraryIfcNonBitsMethods.bsv T0043 3
+find_n_strings [make_bsc_vcomp_output_name LibraryIfcNonBitsMethods.bsv] \
+    {Error: "LibraryIfcNonBitsMethods.bsv", line 5, column 8: (T0043)} 2
+
 # Test that types which are not simple constructors (but have arguments)
 # are also handled
 compile_verilog_fail_error NonBitsCtorWithArg_ModuleArg.bsv T0043
