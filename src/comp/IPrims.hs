@@ -164,7 +164,7 @@ doPrimOp' pos op@PrimDecodeReal ss vs = use mk_triple (primResult op ss vs)
 
 doPrimOp' pos op@PrimRealToDigits ss vs = use mk_pair (primResult op ss vs)
     where mk_pair (digits, exponent) =
-              let ds = iMkList itInteger (map (iMkLitAt pos itInteger) digits)
+              let ds = iMkList pos itInteger (map (iMkLitAt pos itInteger) digits)
                   e = iMkLitAt pos itInteger exponent
               in  iMkPairAt pos (itList itInteger) itInteger ds e
 

@@ -371,24 +371,24 @@ itListCons t =
       ti = TIstruct (SDataCon idList False) [id_1, id_2]
   in  ITAp (ITCon tc_id (IKFun IKStar IKStar) ti) t
 
-iMkCons :: IType -> IExpr a -> IExpr a -> IExpr a
-iMkCons t e_hd e_tl =
+iMkCons :: Position -> IType -> IExpr a -> IExpr a -> IExpr a
+iMkCons pos t e_hd e_tl =
   let a = take1tmpVarIds
       ic_ty = ITForAll a IKStar $
               itListCons (ITVar a) `itFun` (itList (ITVar a))
       cti = ConTagInfo { conNo = 1, numCon = 2, conTag = 1, tagSize = 1 }
-      ic = ICon (idCons noPosition)
+      ic = ICon (idCons pos)
                 (ICCon { iConType = ic_ty, conTagInfo = cti })
       (id_1:id_2:_) = tupleIds
-      tc_id = mkTCId idList (idCons noPosition)
+      tc_id = mkTCId idList (idCons pos)
       tup_ty = ITForAll a IKStar $
                (ITVar a) `itFun` itList (ITVar a) `itFun` itListCons (ITVar a)
       tup = ICon tc_id (ICTuple tup_ty [id_1, id_2])
       e = IAps tup [t] [e_hd, e_tl]
   in  IAps ic [t] [e]
 
-iMkList :: IType -> [IExpr a] -> IExpr a
-iMkList t xs = foldr (iMkCons t) (iMkNil t) xs
+iMkList :: Position -> IType -> [IExpr a] -> IExpr a
+iMkList pos t xs = foldr (iMkCons pos t) (iMkNil t) xs
 
 iMkBool :: Bool -> IExpr a
 iMkBool True  = iTrue

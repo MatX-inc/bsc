@@ -115,10 +115,8 @@ idInvalidFile, idMCD, idFD :: Id
 idInvalidFile = prelude_id_no fsInvalidFile
 idMCD = prelude_id_no fsMCD
 idFD = prelude_id_no fsFD
-idEither, idLeft, idRight :: Id
+idEither :: Id
 idEither = prelude_id_no fsEither
-idLeft = prelude_id_no fsLeft
-idRight = prelude_id_no fsRight
 
 idActionValue :: Id
 idActionValue = prelude_id_no fsActionValue
@@ -148,26 +146,23 @@ idLiteral = prelude_id_no fsLiteral
 idRealLiteral = prelude_id_no fsRealLiteral
 idSizedLiteral = prelude_id_no fsSizedLiteral
 idStringLiteral = prelude_id_no fsStringLiteral
-idPrimParam, idPrimPort, idBounded, idDefaultValue, id_defaultValue, idPrimDeepSeqCond :: Id
+idPrimParam, idPrimPort, idBounded, idDefaultValue, id_defaultValue :: Id
 idPrimParam = prelude_id_no fsPrimParam
 idPrimPort = prelude_id_no fsPrimPort
 idBounded = prelude_id_no fsBounded
 idDefaultValue = prelude_id_no fsDefaultValue
 id_defaultValue = prelude_id_no fs_defaultValue
-idPrimDeepSeqCond = prelude_id_no fsPrimDeepSeqCond
-idUndefined, idEqual, idNotEqual, idPack, idUnpack, idFmap :: Id
+idUndefined, idEqual, idNotEqual, idPack, idUnpack :: Id
 idUndefined = prelude_id_no fsUndefined
 idEqual = prelude_id_no fsEqual
 idNotEqual = prelude_id_no fsNotEqual
 idPack = prelude_id_no fsPack
 idUnpack = prelude_id_no fsUnpack
-idFmap = prelude_id_no fsFmap
-idMaxBound, idMinBound, idBuildUndef, idMakeUndef, idRawUndef, idAdd :: Id
+idMaxBound, idMinBound, idBuildUndef, idMakeUndef, idAdd :: Id
 idMaxBound = prelude_id_no fsMaxBound
 idMinBound = prelude_id_no fsMinBound
 idBuildUndef = prelude_id_no fsBuildUndef
 idMakeUndef = prelude_id_no fsMakeUndef
-idRawUndef = prelude_id_no fsRawUndef
 idAdd = prelude_id_no fsAdd
 idMax, idMin, idLog, idMul, idDiv, idNumEq, idPrimSplit :: Id
 idMax = prelude_id_no fsMax
@@ -205,8 +200,6 @@ idOtherConArg = prelude_id_no fsOtherConArg
 idMetaConsNamed = prelude_id_no fsMetaConsNamed
 idMetaConsAnon = prelude_id_no fsMetaConsAnon
 idMetaField = prelude_id_no fsMetaField
-idPolyWrapField :: Id
-idPolyWrapField = mk_no fsPolyWrapField
 
 -- | Used by GenWrap for "polymorphic" modules
 idLiftModule :: Id
@@ -364,20 +357,18 @@ idPrimNoActions = prelude_id_no fsPrimNoActions
 idPrimExpIf, idSplitDeepAV :: Id
 idPrimExpIf = prelude_id_no fsPrimExpIf
 idSplitDeepAV = prelude_id_no fsSplitDeepAV
-idNosplitDeepAV, idMfix :: Id
+idNosplitDeepAV :: Id
 idNosplitDeepAV = prelude_id_no fsNosplitDeepAV
 idPrimFix :: Position -> Id
 idPrimFix pos = prelude_id pos fsPrimFix
-idMfix = prelude_id_no fsMfix
 idClsUninitialized, idPrimUninitialized :: Id
 idClsUninitialized = prelude_id_no fsClsUninitialized
 idPrimUninitialized = prelude_id_no fsPrimUninitialized
 idPrimUninitializedAt :: Position -> Id
 idPrimUninitializedAt pos = prelude_id pos fsPrimUninitialized
-idPrimMakeUninitialized, idPrimRawUninitialized, idPrimPoisonedDef :: Id
+idPrimMakeUninitialized, idPrimRawUninitialized :: Id
 idPrimMakeUninitialized = prelude_id_no fsPrimMakeUninitialized
 idPrimRawUninitialized = prelude_id_no fsPrimRawUninitialized
-idPrimPoisonedDef = prelude_id_no fsPrimPoisonedDef
 idStringAt, idFmtAt, idPrimStringConcatAt :: Position -> Id
 idStringAt pos = prelude_id pos fsString
 idFmtAt pos = prelude_id pos fsFmt
@@ -580,6 +571,13 @@ idRawUndefAt pos = prelude_id pos fsRawUndef
 idFmapAt pos = prelude_id pos fsFmap
 idSVAAt pos = prelude_id pos fsSVA
 idPolyWrapFieldAt pos = mkId pos fsPolyWrapField
+idPrimDeepSeqCondAt, idPrimMakeUninitializedAt, idMakeUndefAt :: Position -> Id
+idPrimDeepSeqCondAt pos = prelude_id pos fsPrimDeepSeqCond
+idPrimMakeUninitializedAt pos = prelude_id pos fsPrimMakeUninitialized
+idMakeUndefAt pos = prelude_id pos fsMakeUndef
+idPrimSplitFstAt, idPrimSplitSndAt :: Position -> Id
+idPrimSplitFstAt pos = prelude_id pos fsPrimSplitFst
+idPrimSplitSndAt pos = prelude_id pos fsPrimSplitSnd
 
 -- array declaration desugaring
 idPrimArrayAt, idPrimArrayNewAt, idPrimArrayNewUAt :: Position -> Id

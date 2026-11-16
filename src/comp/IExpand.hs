@@ -1373,7 +1373,7 @@ iExpandMethodLam modId n args implicitCond clkRst (i, bi, ins, outs, eb) li ty p
     let arg_ports :: [(Id, IType)]
         arg_ports = zipWith (\name pt -> (mkId (getPosition i) (mkFString name), pt))
                             (head ins) arg_port_types
-        arg_expr  = buildArgExpr ty arg_ports
+        arg_expr  = buildArgExpr (getPosition i) ty arg_ports
         eb' = eSubst li arg_expr eb
     (its, (d, ws1, wf1), (wd, ws2, wf2)) <-
         iExpandMethod modId (n+1) (map fst arg_ports ++ args)
@@ -1389,17 +1389,17 @@ iExpandMethodLam modId n args implicitCond clkRst (i, bi, ins, outs, eb) li ty p
 
 -- Build an HExpr matching the given tuple type's shape, with one ICMethArg
 -- per hardware input port (in the order given).
-buildArgExpr :: IType -> [(Id, IType)] -> HExpr
-buildArgExpr ty arg_ports
+buildArgExpr :: Position -> IType -> [(Id, IType)] -> HExpr
+buildArgExpr pos ty arg_ports
   | ty == itPrimUnit =
-      ICon idPrimUnit (ICTuple { iConType = itPrimUnit, fieldIds = [] })
+      ICon (idPrimUnitAt pos) (ICTuple { iConType = itPrimUnit, fieldIds = [] })
   | otherwise = case ty of
       ITAp (ITAp (ITCon ip _ _) t1) t2 | ip == idPrimPair ->
         let n1 = length (itTupleElems t1)
             (l1, l2) = splitAt n1 arg_ports
-            e1 = buildArgExpr t1 l1
-            e2 = buildArgExpr t2 l2
-        in iMkPairAt noPosition t1 t2 e1 e2
+            e1 = buildArgExpr pos t1 l1
+            e2 = buildArgExpr pos t2 l2
+        in iMkPairAt pos t1 t2 e1 e2
       _ -> case arg_ports of
              [(pid, _)] -> ICon pid (ICMethArg ty)
              _ -> internalError $ "buildArgExpr: port count mismatch for " ++
@@ -1630,7 +1630,7 @@ handlePrim isMFix curClkRstn ns p e_rs@(IAps (ICon _ (ICPrim { primOp = PrimAddR
         if isMFix then saveRules curClkRstn ns p e_rs
          else iExpandRules curClkRstn ns p rs
         -- just need to return ()
-        return (P p (icUndet itPrimUnit UNotUsed))
+        return (P p (icUndetAt (getIExprPosition e_rs) itPrimUnit UNotUsed))
 
 handlePrim isMFix (curClock, curReset) ns p ea@(ICon i (ICPrim { primOp = PrimCurrentClock })) = do
        when doDebug $ traceM "handlePrim: PrimCurrentClock"
@@ -1732,14 +1732,14 @@ handlePrim isMFix curClkRstn ns p e@(IAps (ICon _ (ICPrim { primOp = PrimSavePor
   t <- evalType e_type
   savePortType mname (VName port) t
   -- just need to return ()
-  return (P p (icUndet itPrimUnit UNotUsed))
+  return (P p (icUndetAt (getIExprPosition e) itPrimUnit UNotUsed))
 
 handlePrim isMFix curClkRstn ns p e@(IAps (ICon _ (ICPrim { primOp = PrimChkClockDomain })) _ [e_name, e_object, e_chk]) = do
   name <- evalName e_name
   (object_str,_) <- evalString e_object
   (P _ e', ws) <- evalNF e_chk
   chkClockDomain object_str name ws e'
-  return (P p (icUndet itPrimUnit UNotUsed))
+  return (P p (icUndetAt (getIExprPosition e) itPrimUnit UNotUsed))
 
 handlePrim _ _ _ p e@(IAps (ICon _ (ICPrim { primOp = PrimOpenFile })) _ [e_fname, e_mode]) = do
   flags <- getFlags
@@ -1767,7 +1767,7 @@ handlePrim _ _ _ p e@(IAps (ICon _ (ICPrim { primOp = PrimCloseHandle })) _ [e_h
   h <- evalHandle e_hdl
   liftIO $ hCloseCatch errh ctx (getIExprPosition e) h
   liftIO $ recordHandleClose errh h
-  return (P p (icUndet itPrimUnit UNotUsed))
+  return (P p (icUndetAt (getIExprPosition e) itPrimUnit UNotUsed))
 
 handlePrim _ _ _ p e@(IAps (ICon _ (ICPrim { primOp = op })) _ [e_hdl]) | (handleBoolPrim op) = do
   errh <- getErrHandle
@@ -1791,7 +1791,7 @@ handlePrim _ _ _ p e@(IAps (ICon i (ICPrim { primOp = PrimSetHandleBuffering }))
   h <- evalHandle e_hdl
   m <- evalBufferMode e_mode
   liftIO $ hSetBufferingCatch errh ctx (getIExprPosition e) h m
-  return (P p (icUndet itPrimUnit UNotUsed))
+  return (P p (icUndetAt (getIExprPosition e) itPrimUnit UNotUsed))
 
 handlePrim _ _ _ p e@(IAps (ICon _ (ICPrim { primOp = PrimGetHandleBuffering })) _ [e_hdl]) = do
   errh <- getErrHandle
@@ -1805,7 +1805,7 @@ handlePrim _ _ _ p e@(IAps (ICon _ (ICPrim { primOp = PrimFlushHandle })) _ [e_h
   ctx <- getElabProgressContext
   h <- evalHandle e_hdl
   liftIO $ hFlushCatch errh ctx (getIExprPosition e) h
-  return (P p (icUndet itPrimUnit UNotUsed))
+  return (P p (icUndetAt (getIExprPosition e) itPrimUnit UNotUsed))
 
 handlePrim _ _ _ p e@(IAps (ICon _ (ICPrim { primOp = PrimWriteHandle })) _ [e_hdl, e_str]) = do
   errh <- getErrHandle
@@ -1813,7 +1813,7 @@ handlePrim _ _ _ p e@(IAps (ICon _ (ICPrim { primOp = PrimWriteHandle })) _ [e_h
   h <- evalHandle e_hdl
   (s, _) <- evalString e_str
   liftIO $ hPutStrCatch errh ctx (getIExprPosition e) h s
-  return (P p (icUndet itPrimUnit UNotUsed))
+  return (P p (icUndetAt (getIExprPosition e) itPrimUnit UNotUsed))
 
 handlePrim _ _ _ p e@(IAps (ICon _ (ICPrim { primOp = PrimReadHandleLine })) _ [e_hdl]) = do
   errh <- getErrHandle
@@ -3778,7 +3778,9 @@ conAp' _ (ICPrim _ PrimSeqCond) _ as0@(T t1 : T _ : E e1 : E e2 : as) = do
 
 conAp' _ (ICPrim _ PrimImpCondOf) fe (T t : E e : as) = do
   eWarning (getIExprPosition fe, WExperimental "primImpCondOf")
-  let ce = CLam (Right id_x) (CApply (CVar idPrimDeepSeqCond) [CVar id_x, CVar id_x])
+  let pos = getIExprPosition fe
+      x = id_xAt pos
+      ce = CLam (Right x) (CApply (CVar (idPrimDeepSeqCondAt pos)) [CVar x, CVar x])
   let it = t `itFun` t
   P p  f <- evalCExpr "PrimImpCondOf" ce it as
   -- only UH here because PrimDeepSeqCond should do the rest
@@ -3820,7 +3822,7 @@ conAp' i (ICPrim _ PrimWarning) _ (T t : E pos_e : E s : E e : as) = do
 conAp' i (ICPrim _ PrimUninitialized) _ (T t : as) = do
   let it = itPosition `itFun` itString `itFun` t
   -- polymorphism should be resolved
-  let ce = CVar idPrimMakeUninitialized
+  let ce = CVar (idPrimMakeUninitializedAt (getIdPosition i))
   evalCExpr "PrimUninitialized" ce it as
 
 conAp' i (ICPrim _ PrimRawUninitialized) _ (T t : E pos_e : E name : as) = do
@@ -4940,7 +4942,7 @@ doArraySelect f (T elem_t : E arr_e : E idx_e : as) = do
                   evalAp "array-select" (IRefT elem_t p S.empty r) as
                 else
                   -- this is the same as the "paradox handling" in doOut
-                  evalAp "array-select-paradox" (icUndet elem_t UNotUsed) as
+                  evalAp "array-select-paradox" (icUndetAt (getIExprPosition idx_e') elem_t UNotUsed) as
             handleArraySelect (IAps (ICon _ (ICPrim _ PrimArrayDynUpdate))
                                     [_, ITNum upd_idx_sz]
                                     [upd_arr_e, upd_idx_e, upd_val_e]) = do
@@ -5624,11 +5626,11 @@ doOut out c tys ty cti as ee (p, e) =
             if conNo cti == conNo cti'
             then addPredG p $ evalAp "outC C" e' as
             else addPredG p $
-                 evalAp "out-1" (icUndet ty UNotUsed) as
+                 evalAp "out-1" (icUndetAt (getIExprPosition e) ty UNotUsed) as
 
         -- outC (primChr e)  -->  _
         IAps (ICon _ (ICPrim _ PrimChr)) _ [_] ->
-            addPredG p $ evalAp "out-2" (icUndet ty UNotUsed) as
+            addPredG p $ evalAp "out-2" (icUndetAt (getIExprPosition e) ty UNotUsed) as
 
         -- XXX evalStaticOp can't do this for us because of "as"
         -- outC _  -->  _
@@ -5837,7 +5839,7 @@ doBuildUndefined :: IType -> Position -> Integer -> [Arg] -> G PExpr
 doBuildUndefined t pos i as = do
   -- safe because all polymorphism is resolved if an actual value is demanded
   let as' =  [E (iMkPosition pos), E (iMkLit itInteger i)] ++ as
-  let ce = CVar idMakeUndef
+  let ce = CVar (idMakeUndefAt pos)
   let it = itPosition `itFun` itInteger `itFun` t
   evalCExpr "PrimBuildUndefined" ce it as'
 

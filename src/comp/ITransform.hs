@@ -29,7 +29,7 @@ import Util(log2, itos, appFstM, snd3, makePairs, flattenPairs,
             fromJustOrErr)
 import PPrint
 import IntLit
-import Position(noPosition, getPosition)
+import Position(noPosition, getPosition, firstPos)
 import Error(internalError, ErrMsg(..), ErrorHandle, bsErrorUnsafe)
 import Flags(Flags, optBool)
 import FStringCompat(mkFString)
@@ -504,9 +504,9 @@ iTrAp ctx (ICon _ (ICPrim _ p)) _ [e, e'] | isLT p, e == e' = (iFalse, True)
 -- XXX: preserve the _ "kind"? Or treat different _ differently?
 -- _ == e --> _
 -- Note that this transformation is wrong for values of size 0. All values of size 0 (even undetermined or undefined ones) are 0.
-iTrAp ctx (ICon _ (ICPrim _ PrimEQ)) [ITNum n] [e1@(ICon _ (ICUndet {iuKind = u, imVal = Nothing})), e2] | n > 0 = (icUndet itBit1 u, True)
+iTrAp ctx (ICon _ (ICPrim _ PrimEQ)) [ITNum n] [e1@(ICon _ (ICUndet {iuKind = u, imVal = Nothing})), e2] | n > 0 = (icUndetAt (getIExprPosition e1) itBit1 u, True)
 -- e == _ --> _
-iTrAp ctx (ICon _ (ICPrim _ PrimEQ)) [ITNum n] [e1, e2@(ICon _ (ICUndet {iuKind = u, imVal = Nothing}))] | n > 0 = (icUndet itBit1 u, True)
+iTrAp ctx (ICon _ (ICPrim _ PrimEQ)) [ITNum n] [e1, e2@(ICon _ (ICUndet {iuKind = u, imVal = Nothing}))] | n > 0 = (icUndetAt (getIExprPosition e2) itBit1 u, True)
 
 
 -- e + c1 == c2  -->  e == c2 - c1
@@ -868,7 +868,7 @@ iTrAp ctx fun@(ICon sel (ICPrim _ PrimSelect)) ts@[ITNum n, ITNum k, ITNum m] as
           EBitSel (show n) (show k) (show m) (ppString (IAps fun ts as)))]
 
 -- select n ? ? _  -->  _
-iTrAp ctx (ICon sel (ICPrim _ PrimSelect)) [ITNum n, _, _] [ICon _ (ICUndet { iuKind = u, imVal = Nothing })] = (icUndet (itBitN n) u, True)
+iTrAp ctx (ICon sel (ICPrim _ PrimSelect)) [ITNum n, _, _] [ue@(ICon _ (ICUndet { iuKind = u, imVal = Nothing }))] = (icUndetAt (getIExprPosition ue) (itBitN n) u, True)
 
 {-
 -- XXX join with above
@@ -929,8 +929,8 @@ iTrAp ctx p@(ICon _ (ICPrim _ PrimConcat)) ts@[s1@(ITNum i1), s2@(ITNum i2), s3@
     _ | i1 == 0 -> (e2, True)
     _ | i2 == 0 -> (e1, True)
     -- _ ++ _  --> _
-    [ICon _ (ICUndet { imVal = Nothing }), ICon _ (ICUndet { iuKind = u, imVal = Nothing })]
-        -> (icUndet (aitBit s3) u, True)
+    [u1@(ICon _ (ICUndet { imVal = Nothing })), u2@(ICon _ (ICUndet { iuKind = u, imVal = Nothing }))]
+        -> (icUndetAt (firstPos [getIExprPosition u1, getIExprPosition u2]) (aitBit s3) u, True)
     -- c1 ++ (c2 ++ e)  -->  (c1++c2) ++ e
     [ICon _ (ICInt { iVal = IntLit { ilValue = c1 } }),
      IAps (ICon _ (ICPrim _ PrimConcat)) [ITNum isc2, se, _] [ICon _ (ICInt { iVal = IntLit { ilValue = c2 } }), e]]
@@ -970,7 +970,7 @@ iTrAp ctx p@(ICon _ (ICPrim _ PrimConcat)) ts@[s1@(ITNum i1), s2@(ITNum i2), s3@
 
     -- _ ++ select k m n e  -->       select (l+k) m n e                IF n-m >= l+k
     -- _ ++ select k m n e  -->  _ ++ select (n-m) m n e                IF n-m <  l+k
-    [ICon _ (ICUndet { iuKind = u, imVal = Nothing }),
+    [ue@(ICon _ (ICUndet { iuKind = u, imVal = Nothing })),
      IAps ps@(ICon _ (ICPrim _ PrimSelect)) [ITNum ik', m@(ITNum im), n@(ITNum inn)] [e]]
         |  i2 == ik' && d /= i1
         -> --trace ("_ ++ sel\n" ++ ppReadable (mkAp p as)) $
@@ -978,7 +978,7 @@ iTrAp ctx p@(ICon _ (ICPrim _ PrimConcat)) ts@[s1@(ITNum i1), s2@(ITNum i2), s3@
                iTrAp2 ctx ps [s3, m, n] [e]
            else
                iTrAp2 ctx p [mkNumConT d, tnm, s3]
-                            [icUndet (itBitN d) u, iTrApExp ctx ps [tnm, m, n] [e]]
+                            [icUndetAt (getIExprPosition ue) (itBitN d) u, iTrApExp ctx ps [tnm, m, n] [e]]
           where nm = inn - im
                 d = i3 - nm
                 tnm = mkNumConT nm
@@ -986,14 +986,14 @@ iTrAp ctx p@(ICon _ (ICPrim _ PrimConcat)) ts@[s1@(ITNum i1), s2@(ITNum i2), s3@
     -- select k m n e ++ _  -->  select (l+k) (m-l) n e                        IF m >= l
     -- select k m n e ++ _  -->  select (m+k) 0     n e ++ _
     [IAps ps@(ICon _ (ICPrim _ PrimSelect)) [ITNum ik', m@(ITNum im), n@(ITNum inn)] [e],
-     ICon _ (ICUndet { iuKind = u, imVal = Nothing })]
+     ue@(ICon _ (ICUndet { iuKind = u, imVal = Nothing }))]
         |  i1 == ik' && (im >= i2 || d /= i2)
         -> --trace ("sel ++ _\n" ++ ppReadable (mkAp p as, im, i2)) $
            if im >= i2 then
                iTrAp2 ctx ps [s3, mkNumConT (im-i2), n] [e]
            else
                iTrAp2 ctx p [tmk, mkNumConT d, s3]
-                            [iTrApExp ctx ps [tmk, ITNum 0, n] [e], icUndet (itBitN d) u]
+                            [iTrApExp ctx ps [tmk, ITNum 0, n] [e], icUndetAt (getIExprPosition ue) (itBitN d) u]
           where tmk = mkNumConT (im+i1)
                 d = i3 - (im+i1)
     -- (if c t0 e0) ++ (if c t1 e1) --> if c (t0 ++ t1) (e0 ++ e1)
@@ -1148,9 +1148,10 @@ splitConstExpr n n2 (ICon _ ic@(ICInt { iVal = IntLit { ilValue = c } })) =
     let c1 = iMkLit (aitBit (mkNumConT n)) (c `div` 2^n2)
         c2 = iMkLit (aitBit (mkNumConT n2)) (mask n2 c)
     in  Just (c1, c2)
-splitConstExpr n n2 (ICon _ (ICUndet { iuKind = u, imVal = Nothing })) =
-    let u1 = icUndet (aitBit (mkNumConT n)) u
-        u2 = icUndet (aitBit (mkNumConT n2)) u
+splitConstExpr n n2 ue@(ICon _ (ICUndet { iuKind = u, imVal = Nothing })) =
+    let pos = getIExprPosition ue
+        u1 = icUndetAt pos (aitBit (mkNumConT n)) u
+        u2 = icUndetAt pos (aitBit (mkNumConT n2)) u
     in  Just (u1, u2)
 splitConstExpr n n2 e@(IAps (ICon _ (ICPrim _ PrimConcat))
                             [(ITNum it1), (ITNum it2), (ITNum it3)]
