@@ -2117,7 +2117,7 @@ to which we attach those attributes
 >                 return [(createStmt isSeq nm)] -- jes
 >         else do -- naked expression case:
 >           pEndClause (if isSeq then SV_KW_endseq else SV_KW_endpar) name
->           stmtts <- imperativeToStmtSeq ISCSequence stmts
+>           stmtts <- imperativeToStmtSeq pos ISCSequence stmts
 >           pSemi
 >           let ps = posToString pos
 >               theId = if isSeq then idSSeq else idSPar
@@ -3975,7 +3975,7 @@ STATEMENT SEQUENCES (for turning into FSMs)
 >                                              allowRegWrite = True })
 >        block <- pImperativeStmts seqFlags
 >        pEndClause (if isSeq then SV_KW_endseq else SV_KW_endpar) name
->        stmtts <- imperativeToStmtSeq ISCSequence block
+>        stmtts <- imperativeToStmtSeq pos ISCSequence block
 >        let ps = posToString pos
 >            theId = if isSeq then idSSeq else idSPar
 >        return (cVApply (idSprime pos) [CCon (theId pos) [ps, stmtts]])
@@ -4362,7 +4362,7 @@ the ports created for the argument (clock port names, gates, etc.).
 > pBody :: Position -> SV_Parser () -> (Maybe CType) -> [CSchedulePragma] ->
 >             ImperativeFlags -> SV_Parser CExpr
 > pBody pos pModEnd mifct sprags flags =
->     do body <- pImperativeStmtBlock flags pModEnd >>= cstmtsToCMStmts sprags
+>     do body <- pImperativeStmtBlock flags pModEnd >>= cstmtsToCMStmts pos sprags
 >        let fixIfcPos (CMinterface (Cinterface _ name def)) =
 >                         CMinterface (Cinterface pos name def)
 >            fixIfcPos stmt = stmt
@@ -4394,7 +4394,7 @@ the ports created for the argument (clock port names, gates, etc.).
 >                                                    allowCover = True,
 >                                                    allowInst = True
 >                                                  })
->              body <- pImperativeStmtBlock impFlags pModEnd >>= cstmtsToCMStmts sprags
+>              body <- pImperativeStmtBlock impFlags pModEnd >>= cstmtsToCMStmts pos sprags
 >              let fixIfcPos (CMinterface (Cinterface _ name def)) =
 >                      CMinterface (Cinterface pos name def)
 >                  fixIfcPos stmt = stmt

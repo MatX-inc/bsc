@@ -1235,7 +1235,7 @@ THE IMPERATIVE STATEMENT CONVERSION MONAD
 >                            issAssertDecls = [[]],
 >                            issStmtChecker = \c x -> return x,
 >                            issStmtConverter = \a b c -> return [],
->                            issExprConverter = \a b c d -> return (anyExprAt noPosition),
+>                            issExprConverter = \_ _ _ _ -> internalError "CVParserCommon.emptyISConvState: issExprConverter",
 >                            issWarnings = []
 >                        }
 >      return s

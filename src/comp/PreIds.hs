@@ -622,11 +622,12 @@ idSaveFieldPortTypesAt pos = prelude_id pos fsSaveFieldPortTypes
 idTypeOfAt pos = prelude_id pos fsTypeOf
 idGetModuleNameAt pos = prelude_id pos fsGetModuleName
 idAsIfcAt pos = prelude_id pos fsAsIfc
-idValidAt, idInvalidAt, idToVectorAt, idToListNAt :: Position -> Id
+idValidAt, idInvalidAt, idToVectorAt, idToListNAt, idFromActionValue_At :: Position -> Id
 idValidAt pos = prelude_id pos fsValid
 idInvalidAt pos = prelude_id pos fsInvalid
 idToVectorAt pos = mkQId pos fsVector fsToVector
 idToListNAt pos = mkQId pos fsListN fsToListN
+idFromActionValue_At pos = prelude_id pos fsFromActionValue_
 
 -- | List declaration desugaring
 idListAt :: Position -> Id
