@@ -7,5 +7,5 @@ Warning: "DemoteTest1.bsv", line 13, column 16: (G0066)
     _write
   This can be because the method is not used in any rules or because the
   condition of those uses can be shown to be False.
-Error: Unknown position: (G0027)
+Error: "DemoteTest1.bsv", line 15, column 15: (G0027)
   The generated net id "m_x" conflicts with an instance of the same name.

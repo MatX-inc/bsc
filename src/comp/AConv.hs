@@ -1070,7 +1070,7 @@ trId m i =
 eTrunc :: ErrorHandle -> ASize -> IExpr a -> IExpr a
 eTrunc errh n e =
     if (k > n)
-    then let e' = IAps (icSelect noPosition) [ITNum n, ITNum 0, ITNum k] [e]
+    then let e' = IAps (icSelect (getIExprPosition e)) [ITNum n, ITNum 0, ITNum k] [e]
          in  fst (iTransExpr errh e')
     else e
   where k = case aTypeConvE e (iGetType e) of

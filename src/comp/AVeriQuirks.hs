@@ -80,7 +80,7 @@ genIdFromAExpr expr = do
         oldId <- gets uniqueId
         put state{ uniqueId = oldId + 1 }
         return $ mkId
-            noPosition -- XXX aexpr should have an instance of HasPosition
+            (getPosition expr)
             (mkFString (signalNameFromAExpr expr ++
                         aVeriQuirksPref ++ itos oldId))
 

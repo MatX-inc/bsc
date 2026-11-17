@@ -638,7 +638,7 @@ aSchedule_step1 errh flags prefix pps amod = do
   -- check that pragmas are not applied across clock domains
   let pragma_domains p = nub $ rule_domains (extractSchedPragmaIds [p])
       bad_pragmas = [ p | p <- schedPragmas, length (pragma_domains p) > 1 ]
-      errBadPragma ps = (noPosition, ECrossDomainPragma (map ppString ps))
+      errBadPragma ps = (getPosition (extractSchedPragmaIds ps), ECrossDomainPragma (map ppString ps))
   when (not (null bad_pragmas)) $
       throwError (EMsgs [errBadPragma bad_pragmas])
 
@@ -2675,7 +2675,7 @@ errUnknownRules rs =
 
 errReflexiveUserUrgency :: [(ARuleId,ARuleId,UrgencyEdge)] -> ErrorMonad a
 errReflexiveUserUrgency es =
-    let mkEMsg (i1,i2,_) = (noPosition,
+    let mkEMsg (i1,i2,_) = (getPosition i1,
                             EReflexiveUserUrgency (pfpString i1)
                                 (getPosition i1) (getPosition i2))
     in  EMError (map mkEMsg es)

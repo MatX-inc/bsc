@@ -10,5 +10,5 @@ Warning: "DemoteTest2.bsv", line 13, column 16: (G0066)
 Warning: Command line: (S0094)
   Cannot demote the following error:
     G0027
-Error: Unknown position: (G0027)
+Error: "DemoteTest2.bsv", line 15, column 15: (G0027)
   The generated net id "m_x" conflicts with an instance of the same name.

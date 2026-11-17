@@ -19,7 +19,6 @@ import IntLit
 import Error(internalError, ErrMsg(..), ErrorHandle)
 import ErrorMonad(ErrorMonad(..), convErrorMonadToIO)
 import Flags(Flags, useDPI)
-import Position(noPosition)
 
 import PreStrings( fsUnderUnder,
                   fsMux, fsMuxPreSel, fsMuxSel, fsMuxVal)
@@ -624,8 +623,8 @@ aState' flags pps schedule_info apkg = do
         state_inst_ids = map avi_vname vs
 
     -- instance names vs port/parameter names (user error)
-    let state_port_clashes = intersect port_ids state_inst_ids
-        state_port_emsgs = [ (noPosition, ENetInstConflict (getIdString inst))
+    let state_port_clashes = intersect state_inst_ids port_ids
+        state_port_emsgs = [ (getIdPosition inst, ENetInstConflict (getIdString inst))
                                  | inst <- state_port_clashes ]
 
     -- port names vs defs (internal error?)

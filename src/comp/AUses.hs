@@ -173,7 +173,7 @@ isUUAction _ = False
 getUUPos :: UniqueUse -> Position
 getUUPos (UUAction act) = getIdPosition (aact_objid act)
 getUUPos (UUExpr (AMethCall _ i _ _) _) = getIdPosition i
-getUUPos (UUExpr _ _) = noPosition -- XXX internal error? get a real position?
+getUUPos (UUExpr e _) = getPosition e
 
 extractCondition :: UniqueUse -> AExpr
 extractCondition (UUAction act) | (c:_) <- aact_args act = c

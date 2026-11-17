@@ -1,7 +1,7 @@
 module ANoInline (aNoInline) where
 
 import Util(itos)
-import Position(noPosition)
+import Position(getPosition)
 import Flags(Flags)
 import Id(mkId, getIdBaseString)
 import FStringCompat(mkFString)
@@ -58,7 +58,7 @@ genIdFromAExpr expr = do
     put (state { nis_uniqueId = uniqueNum + 1 })
     let newIdStr = signalNameFromAExpr expr ++ aNoInlinePref ++ itos uniqueNum
     return $ mkId
-               noPosition -- XXX aexpr should have an instance of HasPosition
+               (getPosition expr)
                (mkFString newIdStr)
 
 -- Add the expression -- really the definition to the monad

@@ -11,7 +11,7 @@ import PPrint
 import IntLit
 import ErrorUtil
 import Flags(Flags, synthesize)
-import Position(noPosition)
+import Position(Position, getPosition)
 import FStringCompat(mkFString)
 import Id
 import Prim
@@ -125,12 +125,12 @@ getDefs = do
   put $ state { defs = [], cse_map = M.empty }
   return $ reverse ds
 
-newName :: S AId
-newName = do
+newName :: Position -> S AId
+newName pos = do
   state <- get
   i <- gets uniqueId
   put $ state { uniqueId = (i+1) }
-  return $ mkId noPosition (mkFString ("_ds" ++ itos i))
+  return $ mkId pos (mkFString ("_ds" ++ itos i))
 
 --------
 
@@ -217,7 +217,7 @@ addExpr e = do
     case mi of
      Just i -> return i
      Nothing -> do
-        i <- newName
+        i <- newName (getPosition e')
         addDef i e' []
         return i
 
@@ -269,12 +269,12 @@ synDef (i, e, props) = do
 synExp :: AExpr -> S [AExpr]
 synExp (APrim aid t p es) = synPrim aid t p es
 synExp e@(ANoInlineFunCall t _ _ _) = do
-        i <- newName
+        i <- newName (getPosition e)
         addDef i e []
         --trace ("synExp: ANoInlineFunCall " ++ ppReadable (i, e)) $ return ()
         return (splitASDef t i)
 synExp e@(AFunCall t _ _ _ _) = do
-        i <- newName
+        i <- newName (getPosition e)
         addDef i e []
         --trace ("synExp: AFunCall " ++ ppReadable (i, e)) $ return ()
         return (splitASDef t i)
@@ -477,7 +477,7 @@ synPrim aid t@(ATBit n) p es =
         trace ("synPrim: unimplemented " ++ ppReadable (p,t,es)) $
         return (map (const unknown) [1..n])
   where -- XXX using a fake port reference to create a reference to 'z' value
-        unknown = ASPort aTBool (mkId noPosition (mkFString "z"))
+        unknown = ASPort aTBool (mkId (getPosition aid) (mkFString "z"))
 
 synPrim aid t p es = internalError ("synPrim: not bit: " ++ ppReadable (p,t,es))
 

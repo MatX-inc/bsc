@@ -1003,7 +1003,7 @@ mkOutputWireId var_id (VName wire_str) =
   let var_fstr  = getIdFString (unQualId var_id)
       wire_fstr = mkFString wire_str
   in mkId
-        noPosition
+        (getPosition var_id)
         (concatFString [var_fstr, fsDollar, wire_fstr])
 
 mkOutputWire :: AId -> VName -> AExpr
@@ -1262,10 +1262,11 @@ instance HasPosition AExpr where
     getPosition ASInt{ ae_objid = p }       = getPosition p
     getPosition ASReal {ae_objid = p }      = getPosition p
     getPosition ASStr{ ae_objid = p }       = getPosition p
-    getPosition ASAny{}                     = noPosition -- Is there something better?
-    getPosition ASClock{}                   = noPosition -- Is there something better?
-    getPosition ASReset{}                   = noPosition -- Is there something better?
-    getPosition ASInout{}                   = noPosition -- Is there something better?
+    getPosition ASAny{ ae_val = Just e }    = getPosition e
+    getPosition ASAny{}                     = noPosition
+    getPosition ASClock{ ae_clock = c }     = getPosition (aclock_osc c)
+    getPosition ASReset{ ae_expr = r }      = getPosition (areset_wire r)
+    getPosition ASInout{ ae_expi = i }      = getPosition (ainout_wire i)
     getPosition AMGate{ ae_objid = p }      = getPosition p
 
 

@@ -15,7 +15,7 @@ import Pragma
 import Prim
 import SimPrimitiveModules
 import Id
-import Position(noPosition)
+import Position(noPosition, getPosition)
 import FStringCompat(mkFString, concatFString)
 import PreStrings(fsUnderscore, fsEmpty)
 import SCC(tsort)
@@ -1626,7 +1626,7 @@ mkAVMethEdges ds method_calls =
 mkAVMethTmpId :: Id -> Id -> Id
 mkAVMethTmpId obj meth =
     -- XXX make sure this Id is unique?
-    mkId noPosition (concatFString [mkFString "AVMeth_",
+    mkId (getPosition obj) (concatFString [mkFString "AVMeth_",
                                     getIdBase obj,
                                     fsUnderscore,
                                     getIdBase meth])

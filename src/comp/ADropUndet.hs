@@ -85,7 +85,7 @@ mkUnspec errh tgt t =
                 _   -> -- this situation should have been rejected when
                        -- we checked command-line flags
                        bsErrorUnsafe errh
-                           [(noPosition, ENoOptUndetNoXZ tgt)]
+                           [(cmdPosition, ENoOptUndetNoXZ tgt)]
     in
         ASInt defaultAId t (ilHex val)
 

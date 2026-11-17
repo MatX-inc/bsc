@@ -350,11 +350,10 @@ regReadId, regWriteId :: Position -> Id
 regReadId  pos = mkId pos (mkFString regReadStr)
 regWriteId pos = mkId pos (mkFString regWriteStr)
 
--- XXX no position?
 regReadResId, regWriteEnId, regWriteArgId :: Id -> Id
-regReadResId  i = mkMethId i (regReadId noPosition)  Nothing (MethodResult Nothing)
-regWriteEnId  i = mkMethId i (regWriteId noPosition) Nothing MethodEnable
-regWriteArgId i = mkMethId i (regWriteId noPosition) Nothing (MethodArg 1 Nothing)
+regReadResId  i = mkMethId i (regReadId (getPosition i))  Nothing (MethodResult Nothing)
+regWriteEnId  i = mkMethId i (regWriteId (getPosition i)) Nothing MethodEnable
+regWriteArgId i = mkMethId i (regWriteId (getPosition i)) Nothing (MethodArg 1 Nothing)
 
 regSchedInfo :: SchedInfo Id
 regSchedInfo =

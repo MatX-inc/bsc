@@ -9,7 +9,7 @@ import Data.List(group, sort, nub, genericLength)
 import qualified Data.Map as M
 import qualified Data.Set as S
 import PFPrint
-import Position(noPosition)
+import Position(getPosition)
 import SCC
 import Error(internalError, ErrMsg(..), ErrorHandle, bsErrorUnsafe)
 import Id
@@ -202,7 +202,7 @@ tsortDefs errh ds = sorted_defs
         case tsort g of
         Left is ->
             bsErrorUnsafe errh
-                [(noPosition, ECombCycle (map pfpString (concat is)))]
+                [(getPosition (concat is), ECombCycle (map pfpString (concat is)))]
         Right is -> is
     omap = M.fromList [ (i, d) | d@(ADef i _ _ _) <- ds ]
     sorted_defs = map (getDef omap) sorted_def_ids

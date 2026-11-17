@@ -11,7 +11,7 @@ import IntegerUtil(aaaa)
 import Util(mapSndM, map_mapM)
 import Error(internalError, ErrMsg(..), ErrorHandle, bsError)
 import Id(isFromRHSId, dummy_id, mkIdCanFire, mkIdWillFire)
-import Position(noPosition)
+import Position(cmdPosition)
 import Data.Maybe
 import PPrint
 
@@ -313,7 +313,7 @@ convertASAny errh flags apkg = do
                "A" -> return $ aaaa n
                _   -> -- this situation should have been rejected when
                       -- we checked command-line flags
-                      bsError errh [(noPosition, EBluesimNoXZ tgt)]
+                      bsError errh [(cmdPosition, EBluesimNoXZ tgt)]
         return $ ASInt dummy_id (ATBit n) (ilSizedHex n v)
 
       cvtASAnyExpr :: AExpr -> IO AExpr
