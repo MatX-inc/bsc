@@ -318,7 +318,7 @@ convertASAny errh flags apkg = do
         return $ ASInt (defaultAIdAt pos) (ATBit n) (ilSizedHex n v)
 
       cvtASAnyExpr :: AExpr -> IO AExpr
-      cvtASAnyExpr e@(ASAny ty _) = mkVal (getPosition e) (aSize ty)
+      cvtASAnyExpr e@(ASAny _ ty _) = mkVal (getPosition e) (aSize ty)
       cvtASAnyExpr (APrim aid ty op args) =
         do args' <- mapM cvtASAnyExpr args
            return $ APrim aid ty op args'

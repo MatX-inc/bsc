@@ -1284,9 +1284,10 @@ mkEmux _ _ _ _ _ _ _ _ _ = internalError "mkEMux"
 
 -- create a default expresson for a mux from the conditions
 mkDefaultPair :: AType -> [AExpr] -> [AExpr]
-mkDefaultPair t aexprs = [APrim (defaultAIdFor [orCond]) (ATBit 1) PrimBNot [orCond] , ASAny t Nothing]
+mkDefaultPair t aexprs = [APrim aid (ATBit 1) PrimBNot [orCond] , aAnyAt (getIdPosition aid) t Nothing]
     where (conds,_) = unzip $ makePairs aexprs
           orCond = aOrs conds
+          aid = defaultAIdFor [orCond]
 
 -- ==============================
 -- Function: mkEnabless

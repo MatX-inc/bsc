@@ -86,7 +86,6 @@ module Id(
         dropCanFirePrefixId,
         dropReadyPrefixId,
         getIdTuple,
-        dummy_id,
         cmpIdByName,
         Longname,
         createPositionString,
@@ -325,9 +324,6 @@ isEmptyId i = getIdBase i == fsEmpty
 
 isUnqualId :: Id -> Bool
 isUnqualId i = getIdQual i == fsEmpty
-
-dummy_id :: Id
-dummy_id = dummyId noPosition
 
 -- Create an id of the form "<str>_<index>".
 -- This is used to ENUMerate a list of Ids with the same name,

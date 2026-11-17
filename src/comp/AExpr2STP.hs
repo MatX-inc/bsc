@@ -22,7 +22,7 @@ import Data.Maybe(fromMaybe)
 
 import ErrorUtil(internalError)
 import Flags
-import Id(getIdBaseString)
+import Id(getIdBaseString, getIdPosition)
 import Prim
 import IntLit
 import ASyntax
@@ -567,7 +567,7 @@ convAExpr2SExpr mty (ASParam t@(ATBit _) aid) =
 -- For ASAny, create an independent variable.
 -- If it has a tagged value, don't use it!  That's not part of the formal
 -- meaning, it's an implementation optimization.
-convAExpr2SExpr mty (ASAny (ATBit width) _) = do
+convAExpr2SExpr mty (ASAny _ (ATBit width) _) = do
     when traceConv $ traceM("conv any")
     str <- getAnyName
     makeDeclAndVar mty str width
@@ -711,7 +711,7 @@ convPrim2SExpr mty PrimArrayDynSelect i w args =
                           _ -> internalError ("convPrim2SExpr: idx_ty")
               arms = zip [0..max_idx] es
               -- default (even if it's not reachable)
-              dflt = ASAny (ATBit w) Nothing
+              dflt = aAnyAt (getIdPosition i) (ATBit w) Nothing
           in  convAExpr2SExpr mty (foldr foldFn dflt arms)
       [ASDef _ i_def, idx] -> do
           dmap <- gets defMap

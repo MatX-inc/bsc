@@ -1286,9 +1286,9 @@ convAExpr (ASParam t i) = do
   return $ SStructSel stateVar (paramFieldId i)
 
 -- if we know what value will be picked, use that
-convAExpr (ASAny _ (Just e)) = convAExpr e
+convAExpr (ASAny _ _ (Just e)) = convAExpr e
 -- otherwise, use a primitive to express that it's an unknown
-convAExpr (ASAny t Nothing) = return $ anyVar t
+convAExpr (ASAny _ t Nothing) = return $ anyVar t
 
 convAExpr (APrim _ t p args) = convAPrim p t args
 

@@ -446,13 +446,14 @@ iTrAp ctx p@(ICon _ (ICPrim _ PrimIf)) [t] [cnd, thn, els]
 -- e1 && e2    --> False        IF e1 IMPLIES ~e2
 -- e2 && e1    --> False        IF e2 IMPLIES ~e1
 iTrAp ctx p@(ICon _ (ICPrim _ PrimBAnd)) _ [c1, c2]
-         | isF ctx c1 || isF ctx c2 = (iFalse, True) -- fast special case
-         | isUndet c1 || isUndet c2 = (iFalse, True)
+         | isF ctx c1 || isF ctx c2 = (false, True) -- fast special case
+         | isUndet c1 || isUndet c2 = (false, True)
          | implies ctx c1 c2        = (c1, True)
          | implies ctx c2 c1        = (c2, True)
-         | impliesnot ctx c1 c2     = (iFalse, True)
-         | impliesnot ctx c2 c1     = (iFalse, True)
+         | impliesnot ctx c1 c2     = (false, True)
+         | impliesnot ctx c2 c1     = (false, True)
          | otherwise                = (IAps p [] [c1, c2], False)
+  where false = iFalseAt (getIExprPosition p)
 
 -- True || e  --> True
 -- e || True  --> True
@@ -464,13 +465,14 @@ iTrAp ctx p@(ICon _ (ICPrim _ PrimBAnd)) _ [c1, c2]
 -- e1 || e2   --> True          IF ~e2 IMPLIES e1
 
 iTrAp ctx p@(ICon _ (ICPrim _ PrimBOr)) _ [c1, c2]
-         | isT ctx c1 || isT ctx c2 = (iTrue, True) -- fast special case
-         | isUndet c1 || isUndet c2 = (iTrue, True)
+         | isT ctx c1 || isT ctx c2 = (true, True) -- fast special case
+         | isUndet c1 || isUndet c2 = (true, True)
          | implies ctx c2 c1        = (c1, True)
          | implies ctx c1 c2        = (c2, True)
-         | notimplies ctx c1 c2     = (iTrue, True)
-         | notimplies ctx c2 c1     = (iTrue, True)
+         | notimplies ctx c1 c2     = (true, True)
+         | notimplies ctx c2 c1     = (true, True)
          | otherwise                = (IAps p [] [c1, c2], False)
+  where true = iTrueAt (getIExprPosition p)
 
 -- not True           -->  False
 -- not False          -->  True
@@ -481,8 +483,8 @@ iTrAp ctx p@(ICon _ (ICPrim _ PrimBOr)) _ [c1, c2]
 -- not (if c t e)     -->  if c (not t) (not e)
 -- XXX There is no rule for pushing inside dynamic array select/update
 iTrAp ctx p@(ICon _ (ICPrim _ PrimBNot)) _ [c]
-         | isF ctx c = (iTrue, True)
-         | isT ctx c = (iFalse, True)
+         | isF ctx c = (iTrueAt (getIExprPosition p), True)
+         | isT ctx c = (iFalseAt (getIExprPosition p), True)
          | otherwise = case expVal c of
               IAps   (ICon _ (ICPrim _ PrimBNot)) _  [e]        -> (e, True)
               IAps   (ICon _ (ICPrim _ PrimBAnd)) _  [e1, e2]   -> iTrAp2 ctx iOr  [] [iTrApExp ctx iNot [] [e1], iTrApExp ctx iNot [] [e2]]
@@ -492,13 +494,13 @@ iTrAp ctx p@(ICon _ (ICPrim _ PrimBNot)) _ [c]
               _                                                 -> (IAps p [] [c], False)
 
 -- e == e --> True
-iTrAp ctx (ICon _ (ICPrim _ PrimEQ)) _ [e, e'] | e == e' = (iTrue, True)
+iTrAp ctx opE@(ICon _ (ICPrim _ PrimEQ)) _ [e, e'] | e == e' = (iTrueAt (getIExprPosition opE), True)
 
 -- e <= e --> True
 -- e < e --> False
-iTrAp ctx (ICon _ (ICPrim _ p)) _ [e, e'] | isLE p, e == e' = (iTrue, True)
+iTrAp ctx opE@(ICon _ (ICPrim _ p)) _ [e, e'] | isLE p, e == e' = (iTrueAt (getIExprPosition opE), True)
   where isLE = (`elem` [PrimULE, PrimSLE])
-iTrAp ctx (ICon _ (ICPrim _ p)) _ [e, e'] | isLT p, e == e' = (iFalse, True)
+iTrAp ctx opE@(ICon _ (ICPrim _ p)) _ [e, e'] | isLT p, e == e' = (iFalseAt (getIExprPosition opE), True)
   where isLT = (`elem` [PrimULT, PrimSLT])
 
 -- XXX: preserve the _ "kind"? Or treat different _ differently?
@@ -739,12 +741,12 @@ iTrAp ctx (ICon remid (ICPrim _ PrimRem)) [se,sk@(ITNum k_size)] [e, ICon _ (ICI
 -- e   <= 0xe  -->  e /= 0xf
 -- e   <  0xf  -->  e /= 0xf
 -- e   <= 0xf  -->  True
-iTrAp ctx (ICon _ (ICPrim _ PrimULT)) [_] [_, c] | isZero    c = (iFalse, True)
+iTrAp ctx opE@(ICon _ (ICPrim _ PrimULT)) [_] [_, c] | isZero    c = (iFalseAt (getIExprPosition opE), True)
 iTrAp ctx (ICon _ (ICPrim _ PrimULE)) [t] [e, c] | isZero    c = iTrAp2 ctx icPrimEQ [t] [e, c]
 iTrAp ctx opE@(ICon _ (ICPrim _ PrimULT)) [t] [e, c] | isOne     c = iTrAp2 ctx icPrimEQ [t] [e, mkZero (getIExprPosition opE) t]
 iTrAp ctx (ICon _ (ICPrim _ PrimULE)) [t] [e, c] | isAlmost  c = iTrAp2 ctx iNot     []  [iTrApExp ctx icPrimEQ [t] [e, inc c]]
 iTrAp ctx (ICon _ (ICPrim _ PrimULT)) [t] [e, c] | isAllOnes c = iTrAp2 ctx iNot     []  [iTrApExp ctx icPrimEQ [t] [e, c]]
-iTrAp ctx (ICon _ (ICPrim _ PrimULE)) [_] [_, c] | isAllOnes c = (iTrue, True)
+iTrAp ctx opE@(ICon _ (ICPrim _ PrimULE)) [_] [_, c] | isAllOnes c = (iTrueAt (getIExprPosition opE), True)
 
 -- 0xf <    e  -->  False
 -- 0xf <=   e  -->  e == 0xf
@@ -752,12 +754,12 @@ iTrAp ctx (ICon _ (ICPrim _ PrimULE)) [_] [_, c] | isAllOnes c = (iTrue, True)
 -- 1   <=   e  -->  e /= 0
 -- 0   <    e  -->  e /= 0
 -- 0   <=   e  -->  True
-iTrAp ctx (ICon _ (ICPrim _ PrimULT)) [_] [c, _] | isAllOnes c = (iFalse, True)
+iTrAp ctx opE@(ICon _ (ICPrim _ PrimULT)) [_] [c, _] | isAllOnes c = (iFalseAt (getIExprPosition opE), True)
 iTrAp ctx (ICon _ (ICPrim _ PrimULE)) [t] [c, e] | isAllOnes c = iTrAp2 ctx icPrimEQ [t] [e, c]
 iTrAp ctx (ICon _ (ICPrim _ PrimULT)) [t] [c, e] | isAlmost  c = iTrAp2 ctx icPrimEQ [t] [e, inc c]
 iTrAp ctx opE@(ICon _ (ICPrim _ PrimULE)) [t] [c, e] | isOne     c = iTrAp2 ctx iNot     []  [iTrApExp ctx icPrimEQ [t] [e, mkZero (getIExprPosition opE) t]]
 iTrAp ctx (ICon _ (ICPrim _ PrimULT)) [t] [c, e] | isZero    c = iTrAp2 ctx iNot     []  [iTrApExp ctx icPrimEQ [t] [e, c]]
-iTrAp ctx (ICon _ (ICPrim _ PrimULE)) [_] [c, _] | isZero    c = (iTrue, True)
+iTrAp ctx opE@(ICon _ (ICPrim _ PrimULE)) [_] [c, _] | isZero    c = (iTrueAt (getIExprPosition opE), True)
 
 -- e < 0 (signed)   ==> sign-bit
 -- e <= -1 (signed) ==> sign-bit
@@ -772,9 +774,9 @@ iTrAp ctx opE@(ICon _ (ICPrim _ p)) [ITNum 0] _ | argRes p = (iMkLitSizeAt (getI
 -- shifts take two type arguments (the item size and the index size)
 iTrAp ctx opE@(ICon _ (ICPrim _ p)) [ITNum 0,_] _ | p `elem` [PrimSL, PrimSRL, PrimSRA] = (iMkLitSizeAt (getIExprPosition opE) 0 0, True)
 iTrAp ctx opE@(ICon _ (ICPrim _ PrimMul)) [_,_,ITNum 0] _ = (iMkLitSizeAt (getIExprPosition opE) 0 0, True) -- PrimMul takes three numeric type arguments
-iTrAp ctx (ICon _ (ICPrim _ p)) [ITNum 0] _ | eqOp p = (iTrue, True)
+iTrAp ctx opE@(ICon _ (ICPrim _ p)) [ITNum 0] _ | eqOp p = (iTrueAt (getIExprPosition opE), True)
   where eqOp p = p `elem` [PrimEQ, PrimULE, PrimSLE]
-iTrAp ctx (ICon _ (ICPrim _ p)) [ITNum 0] _ | ltOp p = (iFalse, True)
+iTrAp ctx opE@(ICon _ (ICPrim _ p)) [ITNum 0] _ | ltOp p = (iFalseAt (getIExprPosition opE), True)
   where ltOp p = p `elem` [PrimULT, PrimSLT]
 iTrAp ctx opE@(ICon _ (ICPrim _ PrimSignExt)) [_, ITNum 0, ITNum s] _ = (iMkLitSizeAt (getIExprPosition opE) s 0, True)
 
@@ -1523,12 +1525,12 @@ optBoolExpr :: Bool -> IExpr a -> IExpr a
 optBoolExpr moreBoolOpt = optBoolExprN 8 moreBoolOpt
 
 optBoolExprN :: Int -> Bool -> IExpr a -> IExpr a
-optBoolExprN nvars moreBoolOpt =
-        fromBE .
-        (if moreBoolOpt then tryHard nvars else sSimplify) .
-        toBE .
-        (if moreBoolOpt then aOptCmp else sOptCmp) .
-        expValAndOrCmp
+optBoolExprN nvars moreBoolOpt e =
+        (fromBE (getIExprPosition e) .
+         (if moreBoolOpt then tryHard nvars else sSimplify) .
+         toBE .
+         (if moreBoolOpt then aOptCmp else sOptCmp) .
+         expValAndOrCmp) e
 
 tryHard :: Int -> BoolExp (IExpr a) -> BoolExp (IExpr a)
 tryHard nvars e =
@@ -1536,14 +1538,15 @@ tryHard nvars e =
         Nothing -> {-trace ("tryHard too big " ++ ppReadable e) $ -} aSimplify e
         Just e' -> {-trace (ppReadable(e, e')) -} e'
 
-fromBE :: BoolExp (IExpr a) -> IExpr a
-fromBE (And e1 e2)   = ieAnd (fromBE e1) (fromBE e2)
-fromBE (Or  e1 e2)   = ieOr  (fromBE e1) (fromBE e2)
-fromBE (Not e)       = ieNot (fromBE e)
-fromBE (If e1 e2 e3) = ieIf itBit1 (fromBE e1) (fromBE e2) (fromBE e3)
-fromBE (Var e)       = e
-fromBE TT            = iTrue
-fromBE FF            = iFalse
+-- the position is for the constants a simplified expression can become
+fromBE :: Position -> BoolExp (IExpr a) -> IExpr a
+fromBE pos (And e1 e2)   = ieAnd (fromBE pos e1) (fromBE pos e2)
+fromBE pos (Or  e1 e2)   = ieOr  (fromBE pos e1) (fromBE pos e2)
+fromBE pos (Not e)       = ieNot (fromBE pos e)
+fromBE pos (If e1 e2 e3) = ieIf itBit1 (fromBE pos e1) (fromBE pos e2) (fromBE pos e3)
+fromBE _   (Var e)       = e
+fromBE pos TT            = iTrueAt pos
+fromBE pos FF            = iFalseAt pos
 
 toBE :: IExpr a -> BoolExp (IExpr a)
 toBE (IAps (ICon _ (ICPrim _ PrimBAnd)) _ [e1, e2])   = And (toBE e1) (toBE e2)

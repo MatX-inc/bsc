@@ -6,6 +6,7 @@ import Prim
 import Data.List(partition)
 import PPrint
 import IntLit(IntLit(..))
+import Position(getPosition)
 import qualified Data.Map as M
 import qualified Data.Set as S
 import BackendNamingConventions
@@ -113,7 +114,7 @@ aInlineCReg pkg@(ASPackage { aspkg_state_instances = vs,
                         arg_def = if (arg_id `S.member` defset) then
                                       []
                                   else
-                                      [ADef arg_id dataTy (ASAny dataTy Nothing) []]
+                                      [ADef arg_id dataTy (aAnyAt (getPosition arg_id) dataTy Nothing) []]
                     in  en_def ++ arg_def
 
                 makeReadResExpr 0 = ASPort dataTy (regReadResId i)

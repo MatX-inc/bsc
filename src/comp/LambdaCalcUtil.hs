@@ -1022,10 +1022,10 @@ updateAExprTypes _ e@(ASPort t i) = return e
 updateAExprTypes _ e@(ASParam t i) = return e
 
 -- if we know what value will be picked, update that
-updateAExprTypes mty (ASAny i (Just e)) = do
+updateAExprTypes mty (ASAny aid i (Just e)) = do
   e' <- updateAExprTypes mty e
-  return (ASAny i (Just e'))
-updateAExprTypes _ e@(ASAny t Nothing) = return e
+  return (ASAny aid i (Just e'))
+updateAExprTypes _ e@(ASAny _ t Nothing) = return e
 
 updateAExprTypes mty (APrim i t p args) = updateAPrimTypes mty p i t args
 
@@ -1224,7 +1224,7 @@ inlineUndet = mapAExprs g
   where
     g = exprMap f
 
-    f (ASAny _ (Just e)) = Just (g e)
+    f (ASAny _ _ (Just e)) = Just (g e)
     f _                  = Nothing
 
 -- -------------------------

@@ -49,6 +49,7 @@ module ASyntax(
         aTBool,
         aSBool,
         aSBoolAt,
+        aAnyAt,
         aXSBool,
         aRuleName,
         aRulePred,
@@ -1132,6 +1133,7 @@ data AExpr
             ae_strval :: String
         }
         | ASAny {        -- don't care expression
+            ae_objid :: AId, -- made by aAnyAt
             ae_type :: AType,
             ae_val  :: Maybe (AExpr)
         }
@@ -1189,7 +1191,7 @@ instance NFData AExpr where
     rnf (ASInt oid typ ival) = rnf3 oid typ ival
     rnf (ASReal oid typ rval) = rnf3 oid typ rval
     rnf (ASStr oid typ sval) = rnf3 oid typ sval
-    rnf (ASAny typ mval) = rnf2 typ mval
+    rnf (ASAny aid typ mval) = rnf3 aid typ mval
     rnf (ASClock typ clk) = rnf2 typ clk
     rnf (ASReset typ rst) = rnf2 typ rst
     rnf (ASInout typ inout) = rnf2 typ inout
@@ -1238,7 +1240,7 @@ instance Eq AExpr where
     ASStr _ t str == ASStr _ t' str' =
         (t == t') && (str == str')
 
-    ASAny t me == ASAny t' me' =
+    ASAny _ t me == ASAny _ t' me' =
         ((t, me) == (t', me'))
 
     ASClock t c == ASClock t' c' = c == c' -- t and t' should be aTClock
@@ -1268,8 +1270,7 @@ instance HasPosition AExpr where
     getPosition ASInt{ ae_objid = p }       = getPosition p
     getPosition ASReal {ae_objid = p }      = getPosition p
     getPosition ASStr{ ae_objid = p }       = getPosition p
-    getPosition ASAny{ ae_val = Just e }    = getPosition e
-    getPosition ASAny{}                     = noPosition
+    getPosition ASAny{ ae_objid = p }       = getPosition p
     getPosition ASClock{ ae_clock = c }     = getPosition (aclock_osc c)
     getPosition ASReset{ ae_expr = r }      = getPosition (areset_wire r)
     getPosition ASInout{ ae_expi = i }      = getPosition (ainout_wire i)
@@ -1317,6 +1318,12 @@ data AForeignCall =
           -- inouts not connected to foreign function calls at present
        }
   deriving (Eq, Show)
+
+-- a don't-care at the given position: its id carries only the position
+-- and is named like every other don't-care's, so that Ord, like Eq, does
+-- not tell don't-cares apart by it (the position is forced, as in aSBoolAt)
+aAnyAt :: Position -> AType -> Maybe AExpr -> AExpr
+aAnyAt pos t mv = let i = dummyId pos in i `seq` ASAny i t mv
 
 aSBool :: Bool -> AExpr
 aSBool = aSBoolAt noPosition
@@ -1635,8 +1642,8 @@ instance PPrint AExpr where
     pPrint d p (ASInt _ _ i) = text (showVeriIntLit i)
     pPrint d p (ASReal _ _ r) = pPrint d p r
     pPrint d p (ASStr _ _ s) = text (show s)
-    pPrint d p (ASAny t Nothing) = ppExprType d t $ text "_"
-    pPrint d p (ASAny t (Just v)) = ppExprType d t $ text "_[" <> pPrint d maxPrec v <> text "]"
+    pPrint d p (ASAny _ t Nothing) = ppExprType d t $ text "_"
+    pPrint d p (ASAny _ t (Just v)) = ppExprType d t $ text "_[" <> pPrint d maxPrec v <> text "]"
     pPrint d p (ASClock _ c) = text "clock" <+> pPrint d p c
     pPrint d p (ASReset _ r) = text "reset" <+> pPrint d p r
     pPrint d p (ASInout _ r) = text "inout" <+> pPrint d p r
@@ -1941,7 +1948,7 @@ instance PPrintExpand AExpr where
     pPrintExpand m d ec (ASInt _ _ i) = text (showVeriIntLit i)
     pPrintExpand m d ec (ASReal _ _ r) = pPrint d (getP ec) r
     pPrintExpand m d ec (ASStr _ _ s) = text (show s)
-    pPrintExpand m d ec (ASAny t _) = ppExprType d t $ text "_"
+    pPrintExpand m d ec (ASAny _ t _) = ppExprType d t $ text "_"
     pPrintExpand m d ec c@(ASClock { }) = pPrint d (getP ec) c
     pPrintExpand m d ec r@(ASReset { }) = pPrint d (getP ec) r
     pPrintExpand m d ec r@(ASInout { }) = pPrint d (getP ec) r

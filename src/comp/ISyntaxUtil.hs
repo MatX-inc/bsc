@@ -9,7 +9,7 @@ import IntLit
 import Undefined
 import PPrint(ppReadable, ppString)
 import ErrorUtil(internalError)
-import Position(noPosition, Position)
+import Position(noPosition, Position, firstPos)
 import StdPrel
 import Prim
 import Id
@@ -232,10 +232,12 @@ isActionType x = (x == itAction) || (isitActionValue_ x) || (isitAction x)
 iMkLit :: IType -> Integer -> IExpr a
 iMkLit t i = ICon idIntLit (ICInt { iConType = t, iVal = ilDec i })
 
+-- (the position is forced, so that a constant folded from larger
+-- expressions does not keep them alive)
 iMkLitAt :: Position -> IType -> Integer -> IExpr a
 iMkLitAt pos t i =
     let ci = setIdPosition pos idIntLit
-    in  ICon ci (ICInt { iConType = t, iVal = ilDec i })
+    in  ci `seq` ICon ci (ICInt { iConType = t, iVal = ilDec i })
 
 iMkLitWB :: IType -> Maybe Integer -> Integer -> Integer -> IExpr a
 iMkLitWB t w b i =
@@ -303,8 +305,9 @@ icType i t = ICon i (ICType { iConType = itType, iType = t })
 icPredAt :: Position -> Pred a -> IExpr a
 icPredAt pos p = ICon (setIdPosition pos idPredLit) (ICPred { iConType = itPred, iPred = p })
 
+-- (the position is forced, as in iMkLitAt)
 icUndetAt :: Position -> IType -> UndefKind -> IExpr a
-icUndetAt pos t u = ICon (dummyId pos) (ICUndet t u Nothing)
+icUndetAt pos t u = let i = dummyId pos in i `seq` ICon i (ICUndet t u Nothing)
 
 iMkString :: String -> IExpr a
 iMkString s = ICon idStringLit (ICString itString s)
@@ -430,14 +433,14 @@ ieAnd :: IExpr a -> IExpr a -> IExpr a
 --ieAnd e1 e2@(IAps (ICon _ (ICPrim _ PrimBAnd)) _ [a,b]) | e1 == a || e1 == b = e2
 ieAnd e1 e2 | isTrue e1      = e2
 ieAnd e1 e2 | isTrue e2      = e1
-ieAnd e1 e2 | isFalse e1     = iFalse
-ieAnd e1 e2 | isFalse e2     = iFalse
+ieAnd e1 e2 | isFalse e1     = iFalseAt (iePosition [e1, e2])
+ieAnd e1 e2 | isFalse e2     = iFalseAt (iePosition [e1, e2])
 ieAnd e1 e2                  = IAps iAnd [] [e1, e2]
 
 -- Versions of ieAnd with some optimization -- more expensive call
 ieAndOpt :: IExpr a -> IExpr a -> IExpr a
 ieAndOpt e1 e2 | e1 == e2       = e1
-ieAndOpt e1 e2 | e1 == ieNot e2 = iFalse
+ieAndOpt e1 e2 | e1 == ieNot e2 = iFalseAt (iePosition [e1, e2])
 ieAndOpt e1 e2 = ieAnd e1 e2
 
 
@@ -445,8 +448,8 @@ ieOr :: IExpr a -> IExpr a -> IExpr a
 --ieOr e1 e2@(IAps (ICon _ (ICPrim _ PrimBAnd)) _ [a,b]) | e1 == a || e1 == b = e1
 ieOr e1 e2 | isFalse e1     = e2
 ieOr e1 e2 | isFalse e2     = e1
-ieOr e1 e2 | isTrue e1      = iTrue
-ieOr e1 e2 | isTrue e2      = iTrue
+ieOr e1 e2 | isTrue e1      = iTrueAt (iePosition [e1, e2])
+ieOr e1 e2 | isTrue e2      = iTrueAt (iePosition [e1, e2])
 ieOr e1 e2                  = IAps iOr [] [e1, e2]
 
 ieOrOpt :: IExpr a -> IExpr a -> IExpr a
@@ -456,16 +459,20 @@ ieOrOpt e1 e2@(IAps (ICon _ (ICPrim _ PrimBAnd)) _ [a,b]) | e1 == a || e1 == b =
 ieOrOpt e1 e2@(IAps (ICon _ (ICPrim _ PrimBAnd)) _ [a,b]) | e1 == ieNot a = ieOrOpt e1 b
 ieOrOpt e1 e2@(IAps (ICon _ (ICPrim _ PrimBAnd)) _ [a,b]) | e1 == ieNot b = ieOrOpt e1 a
 ieOrOpt e1 e2 | e1 == e2       = e1
-ieOrOpt e1 e2 | e1 == ieNot e2 = iTrue
+ieOrOpt e1 e2 | e1 == ieNot e2 = iTrueAt (iePosition [e1, e2])
 ieOrOpt e1 e2 = ieOr e1 e2
 
 
 ieNot :: IExpr a -> IExpr a
 ieNot (IAps (ICon _ (ICPrim _ PrimBNot)) _ [e]) = e
 ieNot (IAps p@(ICon _ (ICPrim _ PrimIf)) ts [c,t,e]) = IAps p ts [c, ieNot t, ieNot e]
-ieNot e | isFalse e = iTrue
-ieNot e | isTrue e  = iFalse
+ieNot e | isFalse e = iTrueAt (getIExprPosition e)
+ieNot e | isTrue e  = iFalseAt (getIExprPosition e)
 ieNot e = IAps iNot [] [e]
+
+-- the position of an operator applied to the given expressions
+iePosition :: [IExpr a] -> Position
+iePosition es = firstPos (map getIExprPosition es)
 
 ieIf :: IType -> IExpr a -> IExpr a -> IExpr a -> IExpr a
 --ieIf ty (IAps (ICon _ (ICPrim _ PrimBNot)) _ [c]) t e = ieIf ty c e t

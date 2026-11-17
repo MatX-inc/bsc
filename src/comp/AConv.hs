@@ -466,7 +466,7 @@ aSExpr e = do
          (ASPort _ _) -> return e'
          (ASParam _ _) -> return e'
          (ASStr _ _ _) -> return e'
-         (ASAny _ _) -> return e'
+         (ASAny _ _ _) -> return e'
          (ASClock _ _) -> return e'
          (ASReset _ _) -> return e'
          (ASInout _ _) -> return e'
@@ -581,7 +581,7 @@ aExpr e@(ICon _ (ICChar { })) =
   internalError ("aExpr: ICChar: " ++ ppReadable e)
 aExpr e@(ICon id (ICUndet { iConType = t, iuKind = u, imVal = mv })) | t /= itString = --trace ("ICAny: " ++ ppDebug e) $
   do mv' <- forM mv aSExpr
-     return (ASAny (aTypeConvE e t) mv')
+     return (aAnyAt (getPosition id) (aTypeConvE e t) mv')
 aExpr e@(ICon id (ICUndet { iConType = t })) | t == itString =
   throwError (getPosition id, EGeneric "Attempt to use a raw undetermined string")
 
