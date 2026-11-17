@@ -164,7 +164,7 @@ toE (APrim aid t p [x,y]) | p == PrimSLE || p == PrimSLT =
             n = case ty of
                   (ATBit sz) -> sz
                   _ -> internalError "Synthesize.toE PrimSLx: n"
-            c = ASInt defaultAId ty (ilHex (2^(n-1)))
+            c = ASInt (defaultAIdAt (getPosition aid)) ty (ilHex (2^(n-1)))
             x' = APrim aid ty PrimXor [x, c]
             y' = APrim aid ty PrimXor [y, c]
         in  toE (APrim aid t (if p == PrimSLE then PrimULE else PrimULT) [x',y'])
@@ -174,22 +174,23 @@ toE (APrim aid t@(ATBit n) PrimExtract [e, h, l]) | h /= l && not (isConst h && 
             m = case te of
                   (ATBit sz) -> sz
                   _ -> internalError "Synthesize.toE PrimExtract: m"
+            lit_id = defaultAIdAt (getPosition aid)
             e1 | m > n     = APrim aid t PrimExtract
                                 [e1f,
-                                 ASInt defaultAId aTNat (ilDec (n-1)),
-                                 ASInt defaultAId (aType h) (ilDec 0)]
+                                 ASInt lit_id aTNat (ilDec (n-1)),
+                                 ASInt lit_id (aType h) (ilDec 0)]
                | n < m     = APrim aid t PrimZeroExt [e1f]
                | otherwise = e1f
             e1f = APrim aid te PrimSRL [e, l]
             e2 = APrim aid t PrimSub
                         [onesh,
-                        ASInt defaultAId t (ilDec 1)]
+                        ASInt lit_id t (ilDec 1)]
             onesh = APrim aid t PrimSL
-                        [ASInt defaultAId t (ilDec 1),
+                        [ASInt lit_id t (ilDec 1),
                          shft]
             shft = APrim aid (aType h) PrimAdd
                         [hml,
-                         ASInt defaultAId (aType h) (ilDec 1)]
+                         ASInt lit_id (aType h) (ilDec 1)]
             hml = APrim aid (aType h) PrimSub [h, l]
             e' = aOptBoolExpr (APrim aid t PrimAnd [e1, e2])
         in  toE e'
@@ -199,7 +200,7 @@ toE (AFunCall t i f isC es) = mapM toSE es >>= return . AFunCall t i f isC
 toE e = return e
 
 toSE :: AExpr -> S AExpr
-toSE (ASAny t _) = return (ASInt defaultAId t (ilDec 0))
+toSE e@(ASAny t _) = return (ASInt (defaultAIdAt (getPosition e)) t (ilDec 0))
 toSE e@(ASInt {}) = return e
 toSE e@(ASStr {}) = return e
 toSE e@(ASDef {}) = return e
@@ -311,7 +312,7 @@ splitASPort t i = splitVar t i (ASPort t i)
 splitVar :: AType -> AId -> AExpr -> [AExpr]
 splitVar t@(ATBit 1) i v = [v]
 splitVar t@(ATBit n) i v =
-    [ APrim i aTBool PrimExtract [v, aj, aj] | j <- [0..n-1], let aj = aNat j ]
+    [ APrim i aTBool PrimExtract [v, aj, aj] | j <- [0..n-1], let aj = aNatAt (getPosition i) j ]
 splitVar _ _ _ = internalError( "Synthesize::splitVar" )
 
 -- ---------------

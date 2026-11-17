@@ -21,7 +21,7 @@ import Data.Word(Word32)
 
 import ErrorUtil(internalError)
 import Flags
-import Id(getIdBaseString, dummy_id)
+import Id(getIdBaseString)
 import Prim
 import IntLit
 import ASyntax
@@ -901,8 +901,9 @@ aZeroExtend w e =
         pad_size = w - e_size
     in  case (compare pad_size 0) of
           EQ -> e
-          GT -> APrim dummy_id (ATBit w) PrimConcat
-                    [ASInt defaultAId (ATBit pad_size) (ilDec 0), e]
+          GT -> let aid = defaultAIdFor [e]
+                in  APrim aid (ATBit w) PrimConcat
+                        [ASInt aid (ATBit pad_size) (ilDec 0), e]
           LT -> internalError ("AExpr2Yices.aZeroExtend: " ++ ppReadable (w, e))
 
 aSignExtend :: Integer -> AExpr -> AExpr
@@ -911,7 +912,7 @@ aSignExtend w e =
         pad_size = w - e_size
     in  case (compare pad_size 0) of
           EQ -> e
-          GT -> APrim dummy_id (ATBit w) PrimSignExt [e]
+          GT -> APrim (defaultAIdFor [e]) (ATBit w) PrimSignExt [e]
           LT -> internalError ("AExpr2Yices.aSignExtend: " ++ ppReadable (w, e))
 
 yTruncate :: Integer -> (Y.Expr, YType) -> YM (Y.Expr, YType)

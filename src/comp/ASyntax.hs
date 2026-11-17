@@ -48,6 +48,7 @@ module ASyntax(
         aTZero,
         aTBool,
         aSBool,
+        aSBoolAt,
         aXSBool,
         aRuleName,
         aRulePred,
@@ -80,6 +81,8 @@ module ASyntax(
         aIfaceHasAction,
         aTrue,
         aFalse,
+        aTrueAt,
+        aFalseAt,
         isTrue,
         isFalse,
         aNoReset,
@@ -88,6 +91,7 @@ module ASyntax(
         dropScheduleIds,
         dropSchedulerIds,
         aNat,
+        aNatAt,
         AForeignCall(..),
         AForeignBlock,
         PPrintExpand(..),
@@ -108,6 +112,8 @@ module ASyntax(
         getInouts,
         getInstArgs,
         defaultAId,
+        defaultAIdAt,
+        defaultAIdFor,
         binOp,
         mkCFCondWireInstId,
         PExpandContext, defContext, bContext, pContext
@@ -1313,7 +1319,14 @@ data AForeignCall =
   deriving (Eq, Show)
 
 aSBool :: Bool -> AExpr
-aSBool b = ASInt defaultAId aTBool (ilBin (if b then 1 else 0))
+aSBool = aSBoolAt noPosition
+
+-- (the position is forced, so that a constant folded from larger
+-- expressions does not keep them alive)
+aSBoolAt :: Position -> Bool -> AExpr
+aSBoolAt pos b =
+    let i = defaultAIdAt pos
+    in  i `seq` ASInt i aTBool (ilBin (if b then 1 else 0))
 
 -- moved as utility procedures from Synthesize.hs
 -- XXX should they check the result type?
@@ -1330,7 +1343,11 @@ aXSBool :: Bool -> AExpr
 aXSBool b = aSBool b
 
 aNat :: Integer -> AExpr
-aNat i = ASInt defaultAId aTNat (ilDec i)
+aNat = aNatAt noPosition
+
+-- (the position is forced, as in aSBoolAt)
+aNatAt :: Position -> Integer -> AExpr
+aNatAt pos i = let aid = defaultAIdAt pos in aid `seq` ASInt aid aTNat (ilDec i)
 
 
 aTrue :: AExpr
@@ -1338,6 +1355,12 @@ aTrue = aSBool True
 
 aFalse :: AExpr
 aFalse = aSBool False
+
+aTrueAt :: Position -> AExpr
+aTrueAt pos = aSBoolAt pos True
+
+aFalseAt :: Position -> AExpr
+aFalseAt pos = aSBoolAt pos False
 
 aNoReset :: AExpr
 aNoReset =  ASReset aTReset (AReset (APrim idNoReset (ATBit 1) PrimResetUnassertedVal []))
@@ -2023,7 +2046,15 @@ splitPortNums xs  = zipWith (\ _ n -> Just n) xs [1..]
 -- #############################################################################
 
 defaultAId :: Id
-defaultAId = mkId noPosition (mkFString "ABC")
+defaultAId = defaultAIdAt noPosition
+
+-- the id of an expression the back end builds
+defaultAIdAt :: Position -> AId
+defaultAIdAt pos = mkId pos (mkFString "ABC")
+
+-- the id of an operator built from the given expressions
+defaultAIdFor :: [AExpr] -> AId
+defaultAIdFor es = defaultAIdAt (firstPos (map getPosition es))
 
 -- #############################################################################
 -- #

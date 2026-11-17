@@ -186,9 +186,10 @@ useCondToAExpr uc = foldl aAnd aTrue exprs
   where true_list = S.toList (true_exprs uc)
         false_list = map aNot (S.toList (false_exprs uc))
         eq_list = map mkEq (M.toList (eq_map uc))
-        mkEq  (e,i)  = APrim defaultAId aTBool PrimEQ [e, ASInt defaultAId (aType e) i]
+        mkEq  (e,i)  = let aid = defaultAIdAt (getPosition e)
+                       in  APrim aid aTBool PrimEQ [e, ASInt aid (aType e) i]
         neq_list = concatMap mkNEq (M.toList (neq_map uc))
-        mkNEq (e,is) = map (\i -> APrim defaultAId aTBool PrimBNot [mkEq (e,i)]) (S.toList is)
+        mkNEq (e,is) = map (\i -> aNot (mkEq (e,i))) (S.toList is)
         exprs = true_list ++ false_list ++ eq_list ++ neq_list
 
 useDropCond :: UniqueUse -> UniqueUse
@@ -894,7 +895,8 @@ eDomainArray idx_e (APrim _ _ PrimBuildArray es) = do
                   _ -> internalError ("eDomainArray: idx_ty")
   -- XXX what about indexing out of range?
   -- XXX should the last element be considered the default
-  let mkEq e n = APrim defaultAId aTBool PrimEQ [e, aNat n]
+  let mkEq e n = let pos = getPosition e
+                 in  APrim (defaultAIdAt pos) aTBool PrimEQ [e, aNatAt pos n]
       mkUses (n, e) = do
         e_uses <- eDomain e
         dm <- getDefMap

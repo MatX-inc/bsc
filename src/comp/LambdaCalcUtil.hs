@@ -847,13 +847,13 @@ aBoolAnds es =
     else aBoolAnds' (nub (filter (not . isTrue) es))
   where aBoolAnds' []  = mkATrue
         aBoolAnds' [e] = e
-        aBoolAnds' es  = APrim defaultAId mkATBool PrimBAnd es
+        aBoolAnds' es  = APrim (defaultAIdFor es) mkATBool PrimBAnd es
 
 aBoolNot :: AExpr -> AExpr
-aBoolNot (APrim defaultAId t PrimBNot [e]) = e
-aBoolNot x | isTrue x   = aFalse
-aBoolNot x | isFalse x  = aTrue
-aBoolNot x              = APrim defaultAId mkATBool PrimBNot [x]
+aBoolNot (APrim _ t PrimBNot [e]) = e
+aBoolNot x | isTrue x   = aFalseAt (getPosition x)
+aBoolNot x | isFalse x  = aTrueAt (getPosition x)
+aBoolNot x              = APrim (defaultAIdFor [x]) mkATBool PrimBNot [x]
 
 -- -----
 
@@ -868,10 +868,10 @@ updateAExprTypes_Bool e =
     updateAExprTypes (Just mkATBool) e >>= return . toBool
 
 castBit1ToBool :: AExpr -> AExpr
-castBit1ToBool e = APrim defaultAId mkATBool PrimChr [e]
+castBit1ToBool e = APrim (defaultAIdFor [e]) mkATBool PrimChr [e]
 
 castBoolToBit1 :: AExpr -> AExpr
-castBoolToBit1 e = APrim defaultAId mkATBit1 PrimOrd [e]
+castBoolToBit1 e = APrim (defaultAIdFor [e]) mkATBit1 PrimOrd [e]
 
 castType :: Maybe AType -> AExpr -> AExpr
 castType Nothing e = e

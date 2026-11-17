@@ -14,6 +14,7 @@ import Util(separate)
 import Data.List(nub, genericIndex, genericDrop)
 import Data.Maybe(mapMaybe, fromMaybe)
 import Id(Id)
+import Position(getPosition)
 import Control.Monad(liftM)
 import PreIds(idInout_)
 
@@ -737,24 +738,24 @@ aBoolPort :: Id -> AExpr
 aBoolPort i = ASPort aTBool i
 
 aNot :: AExpr -> AExpr
-aNot = aNotLabel defaultAId
+aNot x = aNotLabel (defaultAIdFor [x]) x
 
 aAnd :: AExpr -> AExpr -> AExpr
-aAnd = aAndLabel defaultAId
+aAnd x y = aAndLabel (defaultAIdFor [x, y]) x y
 
 aOr :: AExpr -> AExpr -> AExpr
-aOr = aOrLabel defaultAId
+aOr x y = aOrLabel (defaultAIdFor [x, y]) x y
 
 aNotLabel :: AId -> AExpr -> AExpr
 aNotLabel _ (APrim aid t PrimBNot [e]) | t == aTBool = e
-aNotLabel _ x                          | isTrue x    = aFalse
-aNotLabel _ x                          | isFalse x   = aTrue
+aNotLabel aid x                        | isTrue x    = aFalseAt (getPosition aid)
+aNotLabel aid x                        | isFalse x   = aTrueAt (getPosition aid)
 aNotLabel aid x                                      = APrim aid aTBool PrimBNot [x]
 
 aAndLabel :: AId -> AExpr -> AExpr -> AExpr
 aAndLabel _ x y                         | isTrue x                   = y
 aAndLabel _ x y                         | isTrue y                   = x
-aAndLabel _ x y                         | isFalse y || isFalse x     = aFalse
+aAndLabel aid x y                       | isFalse y || isFalse x     = aFalseAt (getPosition aid)
 aAndLabel _ x y                         | x == y                     = x
 aAndLabel aid (APrim _ t1 PrimBAnd es) (APrim _ t2 PrimBAnd fs)
                                         | t1 == aTBool, t2 == aTBool = APrim aid t1 PrimBAnd (es++fs)
@@ -763,13 +764,13 @@ aAndLabel aid (APrim _ t PrimBAnd es) x | t == aTBool                = APrim aid
 aAndLabel aid x y                                                    = APrim aid aTBool PrimBAnd [x, y]
 
 aAnds :: [AExpr] -> AExpr
-aAnds = aAndsLabel defaultAId
+aAnds es = aAndsLabel (defaultAIdFor es) es
 
 aAndsLabel :: AId -> [AExpr] -> AExpr
 aAndsLabel _ [] = internalError "ASyntaxUtil::aAnds null list"
 aAndsLabel _ [e] = e
-aAndsLabel aid es = if any isFalse es then aFalse else aAnds' (nub (filter (not . isTrue) es))
-  where aAnds' []  = aTrue
+aAndsLabel aid es = if any isFalse es then aFalseAt (getPosition aid) else aAnds' (nub (filter (not . isTrue) es))
+  where aAnds' []  = aTrueAt (getPosition aid)
         aAnds' [e] = e
         aAnds' es  = APrim aid aTBool PrimBAnd es
 
@@ -777,7 +778,7 @@ aAndsLabel aid es = if any isFalse es then aFalse else aAnds' (nub (filter (not 
 aOrLabel :: AId -> AExpr -> AExpr -> AExpr
 aOrLabel _ x y                        | isFalse x                  = x
 aOrLabel _ x y                        | isFalse y                  = y
-aOrLabel _  x y                       | isTrue y || isTrue x       = aTrue
+aOrLabel aid x y                      | isTrue y || isTrue x       = aTrueAt (getPosition aid)
 aOrLabel _  x y                       | x == y                     = x
 aOrLabel aid (APrim _ t1 PrimBOr es) (APrim _ t2 PrimBOr fs)
                                       | t1 == aTBool, t2 == aTBool = APrim aid t1 PrimBOr (es++fs)
@@ -787,12 +788,12 @@ aOrLabel aid x y                                                   = APrim aid a
 
 
 aOrs :: [AExpr] -> AExpr
-aOrs = aOrsLabel defaultAId
+aOrs es = aOrsLabel (defaultAIdFor es) es
 
 aOrsLabel :: AId -> [AExpr] -> AExpr
 aOrsLabel _ [] = internalError "ASyntaxUtil::aOrs null list"
 aOrsLabel _ [e] = e
-aOrsLabel aid es = if any isTrue es then aTrue else aOrs' (nub (filter (not . isFalse) es))
-  where aOrs' []  = aFalse
+aOrsLabel aid es = if any isTrue es then aTrueAt (getPosition aid) else aOrs' (nub (filter (not . isFalse) es))
+  where aOrs' []  = aFalseAt (getPosition aid)
         aOrs' [e] = e
         aOrs' es  = APrim aid aTBool PrimBOr es

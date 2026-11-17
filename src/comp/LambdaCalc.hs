@@ -1240,11 +1240,9 @@ convAPrim PrimIf _ [c, t, f] = do
 
 convAPrim PrimCase t (idx:dflt:ces) =
   -- XXX if this can be represented with a case-expr, do that
-  let -- we didn't pass in an id, so make one up
-      i = dummy_id
-      foldFn (v, e) res =
-          let c = APrim i aTBool PrimEQ [idx, v]
-          in  APrim i t PrimIf [c, e, res]
+  let foldFn (v, e) res =
+          let c = APrim (defaultAIdFor [idx, v]) aTBool PrimEQ [idx, v]
+          in  APrim (defaultAIdFor [c, e, res]) t PrimIf [c, e, res]
   in  convAExpr (foldr foldFn dflt (makePairs ces))
 
 convAPrim PrimArrayDynSelect t [arr, idx] = do

@@ -60,7 +60,7 @@ fixUndet errh flags defmap = g
         f (ASAny _ (Just e)) = Just (g e)
         -- if it doesn't, and the backends are not allowed to diverge,
         -- then replace it with a constant
-        f (ASAny t Nothing) | (not b) = Just (mkUnspec errh tgt t)
+        f e@(ASAny t Nothing) | (not b) = Just (mkUnspec errh tgt (getPosition e) t)
         -- XXX This is a fixup for ITransform not picking the best value.
         -- XXX The long-term solution is to not pick values in ITransform,
         -- XXX but to wait until the Path Graph is available.
@@ -75,8 +75,8 @@ fixUndet errh flags defmap = g
         f _ = Nothing
 
 
-mkUnspec :: ErrorHandle -> String -> AType -> AExpr
-mkUnspec errh tgt t =
+mkUnspec :: ErrorHandle -> String -> Position -> AType -> AExpr
+mkUnspec errh tgt pos t =
     let sz = aSize t
         val = case tgt of
                 "0" -> 0
@@ -87,7 +87,7 @@ mkUnspec errh tgt t =
                        bsErrorUnsafe errh
                            [(cmdPosition, ENoOptUndetNoXZ tgt)]
     in
-        ASInt defaultAId t (ilHex val)
+        ASInt (defaultAIdAt pos) t (ilHex val)
 
 
 canFixUndet :: Flags -> M.Map AId Bool -> AExpr -> Bool

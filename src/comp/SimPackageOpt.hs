@@ -10,8 +10,8 @@ import IntLit
 import IntegerUtil(aaaa)
 import Util(mapSndM, map_mapM)
 import Error(internalError, ErrMsg(..), ErrorHandle, bsError)
-import Id(isFromRHSId, dummy_id, mkIdCanFire, mkIdWillFire)
-import Position(cmdPosition)
+import Id(isFromRHSId, mkIdCanFire, mkIdWillFire)
+import Position(Position, cmdPosition, getPosition)
 import Data.Maybe
 import PPrint
 
@@ -186,13 +186,13 @@ optimizeConcats pkg =
               -- was only replaced with a value at the start of the Bluesim
               -- backend
               combine_constants (0,_) [] = []
-              combine_constants (w,n) [] = [ ASInt dummy_id (ATBit w) (ilSizedBin w n) ]
+              combine_constants (w,n) [] = [ ASInt (defaultAIdAt (getPosition pid)) (ATBit w) (ilSizedBin w n) ]
               combine_constants (w,n) ((ASInt _ (ATBit w') (IntLit _ _ n')):es) =
                 combine_constants (w+w', n*(2^w') + n') es
               combine_constants (0,_) (e:es) =
                 [e] ++ (combine_constants (0,0) es)
               combine_constants (w,n) (e:es) =
-                [ASInt dummy_id (ATBit w) (ilSizedBin w n),e] ++ (combine_constants (0,0) es)
+                [ASInt (defaultAIdAt (getPosition pid)) (ATBit w) (ilSizedBin w n),e] ++ (combine_constants (0,0) es)
               -- this is the optimized concat arguments regardless of width
               args' = map optConcat $ combine_constants (0,0) $ flatten args
           in if ((aSize pty) <= 64)
@@ -205,9 +205,10 @@ optimizeConcats pkg =
              else -- restructure wide concats into chunks aligned on
                   -- 32-bit boundaries
                   let extract (APrim aid (ATBit sz) PrimExtract [e,_,ASInt _ _ (IntLit _ _ base)]) nbits lo =
-                        APrim aid (ATBit nbits) PrimExtract [e, aNat (base + lo + nbits - 1), aNat (base + lo) ]
+                        APrim aid (ATBit nbits) PrimExtract [e, aNatAt (getPosition aid) (base + lo + nbits - 1), aNatAt (getPosition aid) (base + lo) ]
                       extract e nbits lo =
-                        APrim dummy_id (ATBit nbits) PrimExtract [e, aNat (lo + nbits - 1), aNat lo]
+                        let pos = getPosition e
+                        in  APrim (defaultAIdAt pos) (ATBit nbits) PrimExtract [e, aNatAt pos (lo + nbits - 1), aNatAt pos lo]
                       restructure grp sz []     = [grp]
                       restructure grp sz (e:es) =
                         let bits_left_in_dword = if ((sz /= 0) && ((sz `rem` 32) == 0)) then 32 else (sz `rem` 32);
@@ -221,7 +222,7 @@ optimizeConcats pkg =
                       args'' = [ case grp of
                                     []  -> internalError "SimPackageOpt: optimizeConcats has empty arg group"
                                     [e] -> e
-                                    _   -> APrim dummy_id (ATBit (sum (map aSize grp))) PrimConcat grp
+                                    _   -> APrim (defaultAIdAt (getPosition pid)) (ATBit (sum (map aSize grp))) PrimConcat grp
                                | grp <- restructure [] (aSize pty) args'
                                ]
                   in case args'' of
@@ -305,8 +306,8 @@ convertASAny errh flags apkg = do
       tgt :: String
       tgt = unSpecTo flags
 
-      mkVal :: Integer -> IO AExpr
-      mkVal n = do
+      mkVal :: Position -> Integer -> IO AExpr
+      mkVal pos n = do
         v <- case tgt of
                "0" -> return $ 0
                "1" -> return $ (2^n) - 1
@@ -314,10 +315,10 @@ convertASAny errh flags apkg = do
                _   -> -- this situation should have been rejected when
                       -- we checked command-line flags
                       bsError errh [(cmdPosition, EBluesimNoXZ tgt)]
-        return $ ASInt dummy_id (ATBit n) (ilSizedHex n v)
+        return $ ASInt (defaultAIdAt pos) (ATBit n) (ilSizedHex n v)
 
       cvtASAnyExpr :: AExpr -> IO AExpr
-      cvtASAnyExpr (ASAny ty _) = mkVal (aSize ty)
+      cvtASAnyExpr e@(ASAny ty _) = mkVal (getPosition e) (aSize ty)
       cvtASAnyExpr (APrim aid ty op args) =
         do args' <- mapM cvtASAnyExpr args
            return $ APrim aid ty op args'

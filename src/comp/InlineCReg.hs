@@ -121,8 +121,8 @@ aInlineCReg pkg@(ASPackage { aspkg_state_instances = vs,
                     let prev_en_e = ASDef aTBool (cregWriteEnId i (n-1))
                         prev_arg_e = ASDef dataTy (cregWriteArgId i (n-1))
                         prev_res_e = ASDef dataTy (cregReadResId i (n-1))
-                    in  APrim defaultAId dataTy PrimIf
-                            [prev_en_e, prev_arg_e, prev_res_e]
+                        args = [prev_en_e, prev_arg_e, prev_res_e]
+                    in  APrim (defaultAIdFor args) dataTy PrimIf args
 
                 makeReadResDef n =
                     let res_id = cregReadResId i n
