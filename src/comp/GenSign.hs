@@ -16,7 +16,6 @@ import Id
 import FStringCompat(FString, getFString)
 import PreStrings(fsEmpty)
 import PreIds(tmpTyVarIds, idPrelude, idPreludeBSV, mk_no)
-import Position(noPosition)
 import Pragma
 import CSyntax
 import CFreeVars
@@ -234,14 +233,11 @@ genSign errh exportAll symt
                      [CItype (IdKind i k) (varsk (mkTyVarIds vs) k) (findPoss i)]
                  Nothing -> internalError "genSign"
             where -- positions of the uses which necessitated exporting this def
+                  -- (none for a def exported for itself)
                   -- XXX we could get rid of this
                   findPoss i = case (M.lookup i useLoci) of
                                  Just us -> map getIdPosition us
-                                 Nothing -> [noPosition]
-                                    -- XXX when not "exportAll",
-                                    -- XXX some positions are not found
-                                    --internalError ("GenSign tdef: " ++
-                                    --               pfpString i)
+                                 Nothing -> []
                   -- use any user-given names, then continue with temp names
                   -- but not any that have already been used
                   mkTyVarIds vs = vs ++ (tmpTyVarIds \\ vs)

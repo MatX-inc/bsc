@@ -1,5 +1,7 @@
 checking package dependencies
 compiling EStringNF.bs
 code generation for mkGCD starts
-Unknown position: (G0012) Error:
-  Not a compile time string: _22
+Error: "EStringNF.bs", line 34, column 21: (G0012)
+  Not a compile time string: PrimIf ·Prelude.String (PrimBNot (PrimEQ ·32
+  (.Prelude.read ·32 y) 0)) "Swap" "Subtract"
+  During elaboration of `mkGCD' at "EStringNF.bs", line 25, column 0.
