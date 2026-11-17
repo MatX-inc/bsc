@@ -1,5 +1,5 @@
 checking package dependencies
-Warning: Unknown position: (S0089)
+Warning: "DupTop.bsv", line 1, column 8: (S0089)
   Multiple copies of a file were found in the path. Using:
     ./DupPkg.bsv
   Ignoring:

@@ -12,9 +12,7 @@ module FileIOUtil
     ,writeBinaryFileCatch
     ,appendFileCatch
     ,removeFileCatch
-    ,copyFileCatch
     ,checkDirectory
-    ,createDirectoryCatch
     ,openFileCatch
     ,hCloseCatch
     ,hFlushCatch
@@ -234,37 +232,33 @@ readBinaryFileCatch errh pos fname =
     catchIO (BS.readFile fname) (fileReadError errh emptyContext pos fname)
 
 -- If the file writing fails, a BSC error message is reported
-writeFileCatch :: ErrorHandle -> FilePath -> String -> IO ()
-writeFileCatch errh fname content = do
+writeFileCatch :: ErrorHandle -> Position -> FilePath -> String -> IO ()
+writeFileCatch errh pos fname content = do
     -- check if the directory exists, and report an error if not
-    checkDirectory fname (fileWriteError errh emptyContext noPosition fname)
+    checkDirectory fname (fileWriteError errh emptyContext pos fname)
     -- try to write the file
     catchIO (writeFileCompat fname content)
-            (fileWriteError errh emptyContext noPosition fname)
+            (fileWriteError errh emptyContext pos fname)
 
-writeBinaryFileCatch :: ErrorHandle -> FilePath -> [Word8] -> IO ()
-writeBinaryFileCatch errh fname content = do
+writeBinaryFileCatch :: ErrorHandle -> Position -> FilePath -> [Word8] -> IO ()
+writeBinaryFileCatch errh pos fname content = do
     -- check if the directory exists, and report an error if not
-    checkDirectory fname (fileWriteError errh emptyContext noPosition fname)
+    checkDirectory fname (fileWriteError errh emptyContext pos fname)
     -- try to write the file
     catchIO (B.writeFile fname $ B.pack content)
-            (fileWriteError errh emptyContext noPosition fname)
+            (fileWriteError errh emptyContext pos fname)
 
-appendFileCatch :: ErrorHandle -> FilePath -> String -> IO ()
-appendFileCatch errh fname content = do
+appendFileCatch :: ErrorHandle -> Position -> FilePath -> String -> IO ()
+appendFileCatch errh pos fname content = do
     -- check if the directory exists, and report an error if not
-    checkDirectory fname (fileWriteError errh emptyContext noPosition fname)
+    checkDirectory fname (fileWriteError errh emptyContext pos fname)
     -- try to append to the file
     catchIO (appendFileCompat fname content)
-            (fileWriteError errh emptyContext noPosition fname)
+            (fileWriteError errh emptyContext pos fname)
 
-removeFileCatch :: ErrorHandle -> FilePath -> IO ()
-removeFileCatch errh fname =
-    catchIO (removeFile fname) (fileRemoveError errh fname)
-
-copyFileCatch :: ErrorHandle -> FilePath -> FilePath -> IO ()
-copyFileCatch errh src dst =
-    catchIO (copyFile src dst) (fileCopyError errh src dst)
+removeFileCatch :: ErrorHandle -> Position -> FilePath -> IO ()
+removeFileCatch errh pos fname =
+    catchIO (removeFile fname) (fileRemoveError errh pos fname)
 
 -- check whether the directory for the file exists
 checkDirectory :: FilePath -> (CE.IOException -> IO ()) -> IO ()
@@ -274,16 +268,12 @@ checkDirectory fname handler = do
         then catchIO (fail "Directory does not exist") handler
         else return ()
 
-createDirectoryCatch :: ErrorHandle -> FilePath -> IO ()
-createDirectoryCatch errh dirname =
-    catchIO (createDirectory dirname) (dirCreateError errh dirname)
-
-openFileCatch :: ErrorHandle -> MsgContext -> FilePath -> IOMode -> IO Handle
-openFileCatch errh ctx fp mode =
+openFileCatch :: ErrorHandle -> MsgContext -> Position -> FilePath -> IOMode -> IO Handle
+openFileCatch errh ctx pos fp mode =
     let fileOpenError = case mode of
                           ReadMode -> fileReadError
                           _ -> fileWriteError
-    in  catchIO (openFile fp mode) (fileOpenError errh ctx noPosition fp)
+    in  catchIO (openFile fp mode) (fileOpenError errh ctx pos fp)
 
 hCloseCatch :: ErrorHandle -> MsgContext -> Position -> Handle -> IO ()
 hCloseCatch errh ctx pos hdl =
@@ -348,25 +338,11 @@ fileWriteError errh ctx pos fname e =
         emsg = (pos, EFileWriteFailure fname_rel io_msg)
     in  bsErrorWithContext errh ctx [emsg]
 
-fileRemoveError :: ErrorHandle -> FilePath -> CE.IOException -> IO a
-fileRemoveError errh fname e =
+fileRemoveError :: ErrorHandle -> Position -> FilePath -> CE.IOException -> IO a
+fileRemoveError errh pos fname e =
     let fname_rel = getRelativeFilePath fname
         io_msg = ioeGetErrorString e
-        emsg = (noPosition, EFileRemoveFailure fname_rel io_msg)
-    in  bsError errh [emsg]
-
-fileCopyError :: ErrorHandle -> FilePath -> FilePath -> CE.IOException -> IO a
-fileCopyError errh src dst e =
-    let src_rel = getRelativeFilePath src
-        dst_rel = getRelativeFilePath dst
-        io_msg = ioeGetErrorString e
-        emsg = (noPosition, EFileCopyFailure src_rel dst_rel io_msg)
-    in  bsError errh [emsg]
-
-dirCreateError :: ErrorHandle -> FilePath -> CE.IOException -> IO a
-dirCreateError errh dname e =
-    let io_msg = ioeGetErrorString e
-        emsg = (noPosition, EDirCreateFailure dname io_msg)
+        emsg = (pos, EFileRemoveFailure fname_rel io_msg)
     in  bsError errh [emsg]
 
 fileHandleError :: ErrorHandle -> MsgContext -> Position ->

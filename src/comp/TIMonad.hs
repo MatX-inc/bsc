@@ -737,13 +737,14 @@ updAssumpPos :: Id -> Assump -> Assump
 updAssumpPos i (i' :>: s) = setIdPosition (getIdPosition i) i' :>: s
 
 
-incrementSatStack :: TSSatElement -> TI ()
-incrementSatStack x = do
+-- the position is the predicate's, for the overflow error
+incrementSatStack :: Position -> TSSatElement -> TI ()
+incrementSatStack pos x = do
   superstack <- gets tsSatStack
   let oldstack = sizedStackPeek superstack
   flags <- getFlags
   case (sizedStackPush (maxTIStackDepth flags) oldstack x) of
-    Nothing -> (err(noPosition,ETypeStackOverflow))
+    Nothing -> (err(pos,ETypeStackOverflow))
     Just newstack ->
         modify (\ts -> ts { tsSatStack =
                               sizedStackModify superstack (const newstack)})
@@ -760,12 +761,13 @@ getSatStack = do
   case (sizedStackPeek superstack) of
     (SizedStack _ l) -> return l
 
-pushSatStackContext :: TI ()
-pushSatStackContext = do
+-- the position is the predicate's, for the overflow error
+pushSatStackContext :: Position -> TI ()
+pushSatStackContext pos = do
   superstack <- gets tsSatStack
   flags <- getFlags
   case (sizedStackPush (maxTIStackDepth flags) superstack (mkSizedStack [])) of
-    Nothing -> err (noPosition, ETypeSuperStackOverflow)
+    Nothing -> err (pos, ETypeSuperStackOverflow)
     Just newstack ->
         modify (\ts -> ts { tsSatStack = newstack })
 

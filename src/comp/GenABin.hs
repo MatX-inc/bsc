@@ -41,15 +41,16 @@ headerBS = B.pack header
 
 genABinFile :: ErrorHandle -> (Position -> Position) -> String -> ABin -> IO ()
 genABinFile errh remapP fn abin =
-    writeBinaryFileCatch errh fn (header ++ encodeWith remapP abin)
+    writeBinaryFileCatch errh cmdPosition fn (header ++ encodeWith remapP abin)
 
-readABinFile :: ErrorHandle -> String -> B.ByteString -> (ABin, String)
-readABinFile errh nm s =
+-- the position is the reason the file is read: an instantiation or the command line
+readABinFile :: ErrorHandle -> Position -> String -> B.ByteString -> (ABin, String)
+readABinFile errh pos nm s =
     let hlen = B.length headerBS
     in if B.take hlen s == headerBS
        then (decode (B.drop hlen s), "")
        --then (decodeWithHash (B.drop hlen s))
-       else bsErrorUnsafe errh [(noPosition, EBinFileVerMismatch nm)]
+       else bsErrorUnsafe errh [(pos, EBinFileVerMismatch nm)]
 
 -- ----------
 -- Bin ABin

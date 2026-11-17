@@ -11,10 +11,11 @@ import PPrint
 import IntLit
 import SCC(tsort)
 import Util(separate)
-import Data.List(nub, genericIndex, genericDrop)
+import Data.List(nub, nubBy, genericIndex, genericDrop)
+import Data.Function(on)
 import Data.Maybe(mapMaybe, fromMaybe)
 import Id(Id)
-import Position(getPosition)
+import Position(Position, getPosition)
 import Control.Monad(liftM)
 import PreIds(idInout_)
 
@@ -209,22 +210,29 @@ actionForeignCalls a@(ACall {})  =
   map Right (concatMap exprForeignCalls (aact_args a))
 
 getForeignCallNames :: APackage -> [String]
-getForeignCallNames apkg =
+getForeignCallNames = map fst . getForeignCalls
+
+-- the foreign functions called, each with the position of a call
+getForeignCalls :: APackage -> [(String, Position)]
+getForeignCalls apkg =
   let ffunc_expr_uses    = nub $ findAExprs exprForeignCalls apkg
-      ffunc_expr_names   =
-        [ i | (AFunCall { ae_funname = i, ae_isC = True }) <- ffunc_expr_uses ]
+      ffunc_expr_calls   =
+        [ (i, getPosition o)
+        | (AFunCall { ae_objid = o, ae_funname = i, ae_isC = True }) <- ffunc_expr_uses ]
       ifc_rules          = concatMap aIfaceRules (apkg_interface apkg)
       ffunc_action_uses  = concatMap arule_actions
                                      ((apkg_rules apkg) ++ ifc_rules)
       -- this returns action and expr uses, so take just the fst
       calls              = concatMap actionForeignCalls ffunc_action_uses
       ffunc_actions      = nub $ fst $ separate calls
-      ffunc_action_names =
-        let getName (AFCall { afcall_fun = i, afcall_isC = True }) = Just i
-            getName (ATaskAction { ataskact_fun = i, ataskact_isC = True }) = Just i
-            getName _ = Nothing
-        in mapMaybe getName ffunc_actions
-  in nub (ffunc_expr_names ++ ffunc_action_names)
+      ffunc_action_calls =
+        let getCall (AFCall { aact_objid = o, afcall_fun = i, afcall_isC = True }) =
+                Just (i, getPosition o)
+            getCall (ATaskAction { aact_objid = o, ataskact_fun = i, ataskact_isC = True }) =
+                Just (i, getPosition o)
+            getCall _ = Nothing
+        in mapMaybe getCall ffunc_actions
+  in nubBy ((==) `on` fst) (ffunc_expr_calls ++ ffunc_action_calls)
 
 -- ---------------
 

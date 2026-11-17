@@ -34,18 +34,19 @@ headerBS = B.pack header
 genBinFile :: ErrorHandle -> (Position -> Position) ->
               String -> CSignature -> CSignature -> IPackage a -> IO ()
 genBinFile errh remapP fn bi_sig bo_sig ipkg =
-    writeBinaryFileCatch errh fn
+    writeBinaryFileCatch errh cmdPosition fn
         (header ++ encodeWith remapP (bi_sig, bo_sig, ipkg))
 
-readBinFile :: ErrorHandle -> String -> B.ByteString ->
+-- the position is the reason the file is read: an import or the command line
+readBinFile :: ErrorHandle -> Position -> String -> B.ByteString ->
                IO (CSignature, CSignature, IPackage a, String)
-readBinFile errh nm s =
+readBinFile errh pos nm s =
     let hlen = B.length headerBS
     in if B.take hlen s == headerBS
        then let ((bi_sig, bo_sig, ipkg), hash) =
                     decodeWithHash $ B.drop hlen s
             in return (bi_sig, bo_sig, ipkg, hash)
-       else bsError errh [(noPosition, EBinFileVerMismatch nm)]
+       else bsError errh [(pos, EBinFileVerMismatch nm)]
 
 -- ----------
 -- Bin CSignature

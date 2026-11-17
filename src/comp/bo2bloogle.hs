@@ -25,6 +25,7 @@ import Data.Char
 import Data.String (IsString (..))
 import Error (initErrorHandle)
 import GenBin (readBinFile)
+import Position (cmdPosition)
 import ISyntax (IPackage)
 import Id (Id, getIdBaseString)
 import PPrint (pp80)
@@ -68,7 +69,7 @@ main = do
   forM_ paths $ \path -> do
     contents <- BS.readFile path
     (CSignature pkgName _ _ defns, _, _ :: IPackage (), _) <-
-      readBinFile errh path contents
+      readBinFile errh cmdPosition path contents
     putStrLn ("\nmodule " ++ getIdBaseString pkgName)
     forM_ defns $ \defn -> do
       let ctx = "converting " <> whatIsDefn defn

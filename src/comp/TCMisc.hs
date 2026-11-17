@@ -453,7 +453,7 @@ sat dvs ps p =
       _ -> do
        let this_point :: TSSatElement
            this_point = (mkTSSatElement dvs ps p)
-       incrementSatStack this_point
+       incrementSatStack (getPosition p) this_point
        return_val <- case lookfor bound_tyvars p (concatMap bySuperE ps) of
          Just (b, (s, [])) -> do
              satTrace ("sat in super: " ++ ppReadable (p, concatMap bySuperE ps)) $ return ()
@@ -843,8 +843,8 @@ instance PPrint Reduction where
         pPrint d p ((qs, sb, us), (minst, mpkg))
 
 reducePred :: [EPred] -> DVS -> VPred -> TI (Maybe Reduction)
-reducePred _eps dvs (VPred w pp@(PredWithPositions pr@(IsIn c ts) pos anc)) = do
-    pushSatStackContext
+reducePred _eps dvs vp@(VPred w pp@(PredWithPositions pr@(IsIn c ts) pos anc)) = do
+    pushSatStackContext (getPosition vp)
     bound_tyvars <- getBoundTVs
     ts' <- mapM normT ts
     let pr' = IsIn c ts'

@@ -352,7 +352,7 @@ getSuppressionWarning :: ErrorState -> [WMsg]
 getSuppressionWarning state =
   case (suppressedCount state) of
     0 -> []
-    n -> let wmsg = (noPosition, WSuppressedWarnings n)
+    n -> let wmsg = (cmdPosition, WSuppressedWarnings n)
          in  snd $ suppressWarnings state [wmsg]
 
 reportSuppressionWarning :: ErrorHandle -> IO ()
@@ -1086,8 +1086,6 @@ data ErrMsg =
         | EFileReadFailure String String  -- filename, error description
         | EFileWriteFailure String String  -- filename, error description
         | EFileRemoveFailure String String -- filename, error description
-        | EFileCopyFailure String String String -- src, dst, error description
-        | EDirCreateFailure String String  -- dirname, error description
         | EFileHandleFailure String -- error description
 
         | WFileExistsButUnreadable String String -- filename, error description
@@ -4240,10 +4238,6 @@ getErrorText (EFileWriteFailure filename err_descr) =
     (System 31, empty,
      s2par ("Could not write the file " ++ quote filename ++ ":") $$
      nest 2 (s2par err_descr))
-getErrorText (EDirCreateFailure dirname err_descr) =
-    (System 32, empty,
-     s2par ("Could not create the directory " ++ quote dirname ++ ":") $$
-     nest 2 (s2par err_descr))
 getErrorText (EBSimMCDUnsupported feature) =
     (System 33, empty,
      s2par ("This design uses the MCD feature '" ++ feature ++ "' which is not currently supported by Bluesim."))
@@ -4578,11 +4572,6 @@ getErrorText (EFileRemoveFailure filename err_descr) =
 getErrorText (EFileHandleFailure err_descr) =
     (System 85, empty,
      s2par ("Failure during a file handle operation:") $$
-     nest 2 (s2par err_descr))
-
-getErrorText (EFileCopyFailure src dst err_descr) =
-    (System 86, empty,
-     s2par ("Could not copy " ++ quote src ++ " to " ++ quote dst ++ ":") $$
      nest 2 (s2par err_descr))
 
 getErrorText (ECircularABin topmod insts) =

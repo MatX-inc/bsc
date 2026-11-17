@@ -54,9 +54,8 @@ compile_pass ExpSizeOf_FieldSyn_Use_WithCtx.bs
 # reports two T0030 errors here, both from typecheck of the definitions
 # auto-derived for the struct (PrimMakeUninitialized and PrimMakeUndefined for
 # the generated wrapper struct for the polymorphic field, and Generic's
-# from/to); the wrapper's generated field id has no source position, so those
-# errors report "Unknown position".  The expected output pins this so any
-# change is detected.
+# from/to), one at the struct and one at its field.  The expected output
+# pins this so any change is detected.
 compile_fail_error ExpSizeOf_FieldSyn_Unbound_NoCtx.bs T0030 2
 compare_file [make_bsc_output_name ExpSizeOf_FieldSyn_Unbound_NoCtx.bs]
 compile_pass ExpSizeOf_FieldSyn_Unbound_WithCtx.bs

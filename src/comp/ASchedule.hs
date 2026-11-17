@@ -4928,7 +4928,7 @@ dumpDOTGraph errh flags prefix modName suffix graph = do
     let dotNameRel  = getRelativeFilePath dotName
         dotNameFull = getFullFilePath dotName
     -- write file
-    writeFileCatch errh dotNameFull contents
+    writeFileCatch errh cmdPosition dotNameFull contents
     -- tell user that the file was written
     putStrLnF ("DOT file created: " ++ dotNameRel)
 

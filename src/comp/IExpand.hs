@@ -1756,7 +1756,7 @@ handlePrim _ _ _ p e@(IAps (ICon _ (ICPrim { primOp = PrimOpenFile })) _ [e_fnam
                _ -> internalError("primOpenFile mode")
   errh <- getErrHandle
   ctx <- getElabProgressContext
-  h <- liftIO $ openFileCatch errh ctx fname mode
+  h <- liftIO $ openFileCatch errh ctx (getIExprPosition e) fname mode
   liftIO $ recordHandleOpen errh h
   -- XXX give the handle a position from e?
   return (P p (iMkHandle h))

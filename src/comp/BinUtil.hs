@@ -13,7 +13,6 @@ import Flags(Flags,
              enablePoisonPills,
              usePrelude,
              verbose)
-import Position(noPosition)
 import Id
 import PreIds
 import CSyntax
@@ -182,9 +181,9 @@ doImport errh flags hashmap i = do
                       readBinFilePath errh (getIdPosition i)
                           (verbose flags) binname (ifcPath flags)
     (bi_sig, bo_sig, ipkg@(IPackage pi impHashes _ _ _), hash)
-        <- readBinFile errh name file
+        <- readBinFile errh (getIdPosition i) name file
     when (pi /= i) $
-        bsError errh [(noPosition, EBinFilePkgNameMismatch name
+        bsError errh [(getIdPosition i, EBinFilePkgNameMismatch name
                                        (pfpString i) (pfpString pi))]
     when (any hasPoisonPill [ e | IDef _ _ e _ <- ipkg_defs ipkg ]) $
         pillMsg [(getIdPosition pi, WPoisonedDefFile binname)]

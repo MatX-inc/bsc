@@ -19,6 +19,7 @@ import PFPrint
 -- utility libs
 import Util(itos)
 import FileNameUtil(baseName, dropSuf)
+import Position(cmdPosition)
 import FileIOUtil(appendFileCatch, writeFileCatch)
 import IOMutVar
 
@@ -124,7 +125,7 @@ dumpStr errh flags t d names@(file, pkg, mod) a = do
             let writeFileFn = if hasBeenDumped
                               then appendFileCatch
                               else writeFileCatch
-            writeFileFn errh dumpPath (header ++ a ++ footer)
+            writeFileFn errh cmdPosition dumpPath (header ++ a ++ footer)
             writeVar dumpedFiles (S.insert dumpPath currentDumped)
             when (verbose flags) $ putStrLnF (sname ++ " done")
         Just Nothing -> do

@@ -5,6 +5,7 @@ import CCSyntax
 import Error(ErrorHandle)
 import Flags(Flags(..), quiet)
 import FileNameUtil(mkDPICName, getRelativeFilePath, dropSuf)
+import Position(cmdPosition)
 import FileIOUtil(writeFileCatch)
 import PPrint(ppReadable)
 import TopUtils(putStrLnF, commentC)
@@ -74,7 +75,7 @@ writeWrapperFile errh flags prefix blurb (cfn, wraps) =
                       ]
          c_contents = commentC blurb ++ ppReadable (program c_segments)
 
-     writeFileCatch errh c_filename c_contents
+     writeFileCatch errh cmdPosition c_filename c_contents
      unless (quiet flags) $ putStrLnF $ "DPI wrapper file created: " ++
                                         (dropSuf c_filename_rel) ++ ".c"
      return c_segments

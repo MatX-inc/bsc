@@ -4,6 +4,7 @@ module Main_dumpba(main) where
 import System.Environment(getArgs)
 
 import GenABin
+import Position(cmdPosition)
 import PPrint
 import Error(initErrorHandle)
 import System.IO
@@ -16,7 +17,7 @@ main = do
     case as of
      [mi] -> do
         file <- BS.readFile mi
-        let (abi, hash) = readABinFile errh mi file
+        let (abi, hash) = readABinFile errh cmdPosition mi file
         hSetEncoding stdout utf8
         putStr (ppReadable abi)
         putStrLn ("Hash: " ++ hash)

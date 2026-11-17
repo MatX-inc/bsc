@@ -1,4 +1,4 @@
-Error: Unknown position: (S0065)
+Error: Command line: (S0065)
   A search for the elaboration file (.ba) for module `mkRightMod' found the
   following file:
     ./mkRightMod.ba

@@ -93,42 +93,42 @@ parseOpts argv _bluespecdir =
         emsgs2 = if (null args1)
                  then emsgs1
                  else emsgs1 ++
-                      [(noPosition, EUnrecognizedCmdLineText (unwords args1))]
+                      [(cmdPosition, EUnrecognizedCmdLineText (unwords args1))]
         (options2,emsgs3) =
             if (null (optLimitString options1))
             then (options1,emsgs2)
             else case (readSigned readDec (optLimitString options1)) of
                    [(n,"")] | n >= 0 -> (options1 { optLimit = n }, emsgs2)
                    _                 -> (options1, emsgs2 ++
-                                                   [(noPosition, EBadArgFlag "--limit" (optLimitString options1) ["non-negative integers"])])
+                                                   [(cmdPosition, EBadArgFlag "--limit" (optLimitString options1) ["non-negative integers"])])
         (options3,emsgs4) = parseCheckCmds (options2, emsgs3)
     in (options3, [], emsgs4)
     where checkFSTs fs (os,es) =
               case fs of
                 [fst1] -> (os { optFST = Just fst1 }, es)
-                []     -> (os,es ++ [(noPosition, EGeneric "no FST file given")])
-                _      -> (os,es ++ [(noPosition, EGeneric "too many FST files given")])
+                []     -> (os,es ++ [(cmdPosition, EGeneric "no FST file given")])
+                _      -> (os,es ++ [(cmdPosition, EGeneric "too many FST files given")])
           parseCheckCmds (os,es) =
               let ss = optCheckStrings os
                   fnums = if (isJust (optFST os)) then [file1] else []
                   (bad,cmds) = separate (concatMap (parseCheckCmd fnums) ss)
-                  errs2 = [ (noPosition, EGeneric ("invalid check command: " ++ s))
+                  errs2 = [ (cmdPosition, EGeneric ("invalid check command: " ++ s))
                           | s <- bad
                           ]
               in (os { optCheckCmds = cmds }, es ++ errs2)
 
 -- Produce a standard EMsg value from an option parser error string
 toEMsg :: String -> EMsg
-toEMsg s = fromMaybe (noPosition, EGeneric s) $
+toEMsg s = fromMaybe (cmdPosition, EGeneric s) $
            msum [f s | f <- [ bad_option
                             , missing_arg
                             ]]
   where bad_option_regex = mkRegex "unrecognized option `(.*)'"
         bad_option _ = do [opt] <- matchRegex bad_option_regex s
-                          return (noPosition, EUnknownFlag opt)
+                          return (cmdPosition, EUnknownFlag opt)
         missing_arg_regex = mkRegex "option `(.*)' requires an argument .*"
         missing_arg _ = do [opt] <- matchRegex missing_arg_regex s
-                           return (noPosition, EOneArgFlag opt)
+                           return (cmdPosition, EOneArgFlag opt)
 
 -- Validate command-line and process help requests
 checkCmdLine :: Options -> [String] -> [EMsg] -> IO ()

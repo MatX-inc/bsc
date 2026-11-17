@@ -36,7 +36,7 @@ module Id(
         mkIdPost,
         flattenUSId,
         mkUSId,
-        mk_homeless_id, {- mk_homeless_qid, -} mk_dangling_id,
+        mk_homeless_id, {- mk_homeless_qid, -} mk_dangling_id, mkCmdId,
         mkTCId,
         isTCId,
         splitTCId,
@@ -294,6 +294,10 @@ mk_homeless_id s = mkId noPosition (mkFString s)
 
 mk_dangling_id :: String -> Position -> Id
 mk_dangling_id s p = mkId p (mkFString s)
+
+-- an id for a name given on the command line or at the bluetcl prompt
+mkCmdId :: String -> Id
+mkCmdId s = mkId cmdPosition (mkFString s)
 
 -- Long names
 

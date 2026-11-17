@@ -1,7 +1,7 @@
 checking package dependencies
 compiling DemoteTest3.bsv
 code generation for sysErrors starts
-Warning: Unknown position: (S0080)
+Warning: Command line: (S0080)
   1 warnings were suppressed.
 Error: "DemoteTest3.bsv", line 15, column 15: (G0027)
   The generated net id "m_x" conflicts with an instance of the same name.
