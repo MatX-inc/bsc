@@ -53,8 +53,8 @@ TEST_CONFIG ?= $(CONFDIR)/config
 
 TEST_BSC_VERILOG_SIM ?= iverilog
 
-TEST_SYSTEMC_INC ?= $(pkg-config --variable includedir systemc --silence-errors)
-TEST_SYSTEMC_LIB ?= $(pkg-config --variable libarchdir systemc --silence-errors)
+TEST_SYSTEMC_INC ?= $(shell pkg-config --variable includedir systemc --silence-errors)
+TEST_SYSTEMC_LIB ?= $(shell pkg-config --variable libarchdir systemc --silence-errors)
 TEST_SYSTEMC_CXXFLAGS ?=
 
 STATS_FILE ?= $(CONFDIR)/time.out
