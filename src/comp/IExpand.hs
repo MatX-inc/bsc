@@ -1798,7 +1798,7 @@ handlePrim _ _ _ p e@(IAps (ICon _ (ICPrim { primOp = PrimGetHandleBuffering }))
   ctx <- getElabProgressContext
   h <- evalHandle e_hdl
   mode <- liftIO $ hGetBufferingCatch errh ctx (getIExprPosition e) h
-  return (P p (iMkBufferMode mode))
+  return (P p (iMkBufferMode (getIExprPosition e) mode))
 
 handlePrim _ _ _ p e@(IAps (ICon _ (ICPrim { primOp = PrimFlushHandle })) _ [e_hdl]) = do
   errh <- getErrHandle
@@ -3729,7 +3729,7 @@ conAp' i (ICCon ict cti) _ as | hasNoArg = do
     norm <- getTypeNormalizer
     evalAp "ICCon Enum" icPrimChr (T sizeNum :  T (norm resultType) :  E bitExpr : as')
   where sizeNum    = mkNumConT (tagSize cti)
-        bitExpr    = mkAp icPrimIntegerToBit [T sizeNum, E (iMkLit itInteger (conTag cti))]
+        bitExpr    = mkAp icPrimIntegerToBit [T sizeNum, E (iMkLitAt (getIdPosition i) itInteger (conTag cti))]
         (hasNoArg, resultType, argsToDrop) =
             case (itGetArrows (itInst ict (takeT as))) of
                      ([t], resultType) | t == itPrimUnit -> (True, resultType, 1)
@@ -4173,7 +4173,7 @@ conAp' i (ICPrim _ PrimUninitBitArray) fe [T (ITNum len), E pos, E name] = do
   pos' <- toHeap "uninit-bit" itPosition pos Nothing
   name' <- toHeap "uninit-bit" itString name Nothing
   let uninit_bit n = mkArrayCell $ IAps icPrimUninitialized [itBit1] [pos', name'']
-        where name'' = iMkStrConcat name' (iMkString ("[" ++ (show n) ++ "]"))
+        where name'' = iMkStrConcat name' (iMkStringAt (getIExprPosition fe) ("[" ++ (show n) ++ "]"))
   elems <- mapM uninit_bit [0..len-1]
   let arr :: Array.Array Integer (ArrayCell HeapData)
       arr = Array.listArray (0, len-1) elems
@@ -4222,12 +4222,12 @@ conAp' _ prim@(ICPrim _ op) fe@(ICon prim_id _) [E e] | stringPrim op =
                PrimStringSplit -> do
                    let pairType = itPair itChar itString
                    case s of
-                     [] -> return $ pExpr $ iMkInvalid pairType
+                     [] -> return $ pExpr $ iMkInvalid pos pairType
                      (c:r) -> let e_c = iMkCharAt pos c
                                   e_r = iMkStringAt pos r
                                   e_pair = iMkPairAt pos
                                                itChar itString e_c e_r
-                              in  return $ pExpr $ iMkValid pairType e_pair
+                              in  return $ pExpr $ iMkValid pos pairType e_pair
                PrimStringToChar ->
                    case s of
                      [c] -> return $ pExpr $ iMkCharAt pos c
@@ -4254,9 +4254,9 @@ conAp' _ prim@(ICPrim _ op) fe@(ICon prim_id _) [E e1, E e2] | stringPrim op =
         handleString2 (ICon _ (ICString {iStr = s1}))
                       e2'@(ICon _ (ICString {iStr = s2})) =
           case op of
-            PrimStringEQ -> return $ pExpr $ iMkBool (s1 == s2)
-            PrimStringLT -> return $ pExpr $ iMkBool (s1 < s2)
-            PrimStringLE -> return $ pExpr $ iMkBool (s1 <= s2)
+            PrimStringEQ -> return $ pExpr $ iMkBoolAt (getIdPosition prim_id) (s1 == s2)
+            PrimStringLT -> return $ pExpr $ iMkBoolAt (getIdPosition prim_id) (s1 < s2)
+            PrimStringLE -> return $ pExpr $ iMkBoolAt (getIdPosition prim_id) (s1 <= s2)
             PrimStringConcat -> return $ pExpr $ iMkStringAt (getIExprPosition e2') (s1 ++ s2)
             _ -> internalError ("conAp' unknown string prim: " ++ ppReadable op)
         handleString2 e1' e2' =
@@ -4406,7 +4406,7 @@ conAp' _ (ICPrim _ op) fe@(ICon prim_id _) as | strictPrim op = do
                 return (P p (iMkPosition (getIdPosition n)))
             (PrimGetNameString, [E (ICon _ (ICName { iName = n }))]) ->
                 -- no qualification because it is an instance name
-                return (P p (iMkString (getIdBaseString n)))
+                return (P p (iMkStringAt (getIdPosition n) (getIdBaseString n)))
             (PrimMakeName, [E estr,
                             E (ICon _ (ICPosition { iPosition = poss }))]) -> do
                 (str, _) <- evalString estr
@@ -4417,28 +4417,28 @@ conAp' _ (ICPrim _ op) fe@(ICon prim_id _) as | strictPrim op = do
             -- position primitives
             (PrimPrintPosition, [E (ICon _ (ICPosition { iPosition = poss } ))]) -> do
                 let pos = getICPosition "PrimPrintPosition" poss
-                return (P p (iMkString (ppReadable pos)))
+                return (P p (iMkStringAt (getIdPosition prim_id) (ppReadable pos)))
 
             -- reflective type primitives
             (PrimTypeEQ, [E (ICon _ (ICType {iType = t1 })), E (ICon _ (ICType {iType = t2}))]) ->
-                return (P p (iMkBool (t1 == t2)))
+                return (P p (iMkBoolAt (getIdPosition prim_id) (t1 == t2)))
             -- does not detect polymorphic (i.e. not fully applied) interface types by design
             (PrimIsIfcType, [E (ICon _ (ICType { iType = t }))]) ->
-                return (P p (iMkBool (isIfcType t)))
+                return (P p (iMkBoolAt (getIdPosition prim_id) (isIfcType t)))
 
             -- XXX we're inheriting the assumption of TypeOf
             --     that t is not polymorphic
             (PrimPrintType, [E (ICon _ (ICType { iType = t }))]) ->
-                return (P p (iMkString (pfpString (iToCT t))))
+                return (P p (iMkStringAt (getIdPosition prim_id) (pfpString (iToCT t))))
 
             -- clock primitives
             (PrimSameFamilyClock, [E (ICon _ (ICClock {iClock = c1})), E (ICon _ (ICClock {iClock = c2}))]) ->
-                return (P p (iMkBool (sameClockDomain c1 c2)))
+                return (P p (iMkBoolAt (getIdPosition prim_id) (sameClockDomain c1 c2)))
             (PrimClockEQ, [E (ICon _ (ICClock {iClock = c1})), E (ICon _ (ICClock {iClock = c2}))]) ->
-                return (P p (iMkBool (c1 == c2)))
+                return (P p (iMkBoolAt (getIdPosition prim_id) (c1 == c2)))
             (PrimIsAncestorClock, [E (ICon _ (ICClock {iClock = c1})), E (ICon _ (ICClock {iClock = c2}))]) -> do
                 res <- isClockAncestor c1 c2
-                return (P p (iMkBool res))
+                return (P p (iMkBoolAt (getIdPosition prim_id) res))
 
             (PrimClockOf, _) -> do
               when doTraceClock $ traceM ("PrimClockOf: " ++ concatMap ppReadable as)
@@ -4487,7 +4487,7 @@ conAp' _ (ICPrim _ op) fe@(ICon prim_id _) as | strictPrim op = do
                                                           (wsGetResets ws))
                 _ -> internalError ("conAp.PrimResetsOf illegal arguments " ++ (concatMap ppReadable as))
             (PrimResetEQ, [E (ICon _ (ICReset {iReset = r1})), E (ICon _ (ICReset {iReset = r2}))]) ->
-                return (P p (iMkBool (r1 == r2)))
+                return (P p (iMkBoolAt (getIdPosition prim_id) (r1 == r2)))
             -- XXX - merge with doPrimOp case (which iTransform will do)?
             -- YYY - iTransform does not propagate positions
             _ -> do
@@ -4513,7 +4513,7 @@ conAp' i ic@(ICPrim _ PrimGenC) p [] = do
   setBackendSpecific
   -- get the result from the flags
   flags <- getFlags
-  let e = iMkRealBool (backend flags == Just Bluesim)
+  let e = iMkRealBoolAt (getIdPosition i) (backend flags == Just Bluesim)
   return (pExpr e)
 
 -- genVerilog
@@ -4522,12 +4522,12 @@ conAp' i ic@(ICPrim _ PrimGenVerilog) p [] = do
   setBackendSpecific
   -- get the result from the flags
   flags <- getFlags
-  let e = iMkRealBool (backend flags == Just Verilog)
+  let e = iMkRealBoolAt (getIdPosition i) (backend flags == Just Verilog)
   return (pExpr e)
 
 conAp' i ic@(ICPrim _ PrimGenModuleName) p [] = do
   modname <- getModuleName
-  let e = iMkString modname
+  let e = iMkStringAt (getIdPosition i) modname
   return (pExpr e)
 
 -- Non-strict primitives
@@ -5599,7 +5599,7 @@ doIs is tys cti ee (p, e) =
         -- C? (C' e)  -->  True/False
         IAps (ICon _ (ICCon { conTagInfo = cti' })) _ [_] ->
             addPredG p $
-            return $ pExpr $ iMkBool (conNo cti == conNo cti')
+            return $ pExpr $ iMkBoolAt (getIExprPosition e) (conNo cti == conNo cti')
 
         -- C_n? (primChr e) --> e == conTag
         IAps (ICon _ (ICPrim _ PrimChr)) [sz,_] [e] ->
@@ -5838,7 +5838,7 @@ cExprToIExpr tag ce it = do
 doBuildUndefined :: IType -> Position -> Integer -> [Arg] -> G PExpr
 doBuildUndefined t pos i as = do
   -- safe because all polymorphism is resolved if an actual value is demanded
-  let as' =  [E (iMkPosition pos), E (iMkLit itInteger i)] ++ as
+  let as' =  [E (iMkPosition pos), E (iMkLitAt pos itInteger i)] ++ as
   let ce = CVar (idMakeUndefAt pos)
   let it = itPosition `itFun` itInteger `itFun` t
   evalCExpr "PrimBuildUndefined" ce it as'

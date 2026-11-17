@@ -1,6 +1,6 @@
 checking package dependencies
 compiling PrintType.bsv
 code generation for sysPrintType starts
-Compilation message: Bool
+Compilation message: "PrintType.bsv", line 5, column 12: Bool
 Elaborated module file created: sysPrintType.ba
 All packages are up to date.

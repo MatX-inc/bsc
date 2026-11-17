@@ -300,8 +300,8 @@ iMkName id name = ICon id (ICName itName name)
 icType :: Id -> IType -> IExpr a
 icType i t = ICon i (ICType { iConType = itType, iType = t })
 
-icPred :: Pred a -> IExpr a
-icPred p = ICon idPredLit (ICPred { iConType = itPred, iPred = p })
+icPredAt :: Position -> Pred a -> IExpr a
+icPredAt pos p = ICon (setIdPosition pos idPredLit) (ICPred { iConType = itPred, iPred = p })
 
 icUndet :: IType -> UndefKind -> IExpr a
 icUndet t u = icUndetAt noPosition t u
@@ -329,34 +329,34 @@ iMkCharAt pos c = ICon (setIdPosition pos idCharLit) (ICChar itChar c)
 iMkHandle :: Handle -> IExpr a
 iMkHandle h = ICon idHandleLit (ICHandle itHandle h)
 
-iMkBufferMode :: BufferMode -> IExpr a
-iMkBufferMode NoBuffering =
-  IAps icPrimChr [mkNumConT 2, itBufferMode] [iMkLitSize 2 0]
-iMkBufferMode LineBuffering =
-  IAps icPrimChr [mkNumConT 2, itBufferMode] [iMkLitSize 2 1]
-iMkBufferMode (BlockBuffering msz) =
+iMkBufferMode :: Position -> BufferMode -> IExpr a
+iMkBufferMode pos NoBuffering =
+  IAps icPrimChr [mkNumConT 2, itBufferMode] [iMkLitSizeAt pos 2 0]
+iMkBufferMode pos LineBuffering =
+  IAps icPrimChr [mkNumConT 2, itBufferMode] [iMkLitSizeAt pos 2 1]
+iMkBufferMode pos (BlockBuffering msz) =
   let ic_ty = (itMaybe itInteger) `itFun` itBufferMode
       cti = ConTagInfo { conNo = 2, numCon = 3, conTag = 2, tagSize = 2 }
-      ic = ICon idBlockBuffering
+      ic = ICon (setIdPosition pos idBlockBuffering)
              (ICCon { iConType = ic_ty, conTagInfo = cti })
       e = case msz of
-             Nothing -> iMkInvalid itInteger
-             Just sz -> iMkValid itInteger (iMkLit itInteger (toInteger sz))
+             Nothing -> iMkInvalid pos itInteger
+             Just sz -> iMkValid pos itInteger (iMkLitAt pos itInteger (toInteger sz))
   in  IAps ic [] [e]
 
-iMkInvalid :: IType -> IExpr a
-iMkInvalid t = IAps icPrimChr [mkNumConT 1, itMaybe t] [iMkLitSize 1 0]
+iMkInvalid :: Position -> IType -> IExpr a
+iMkInvalid pos t = IAps icPrimChr [mkNumConT 1, itMaybe t] [iMkLitSizeAt pos 1 0]
 
-iMkValid :: IType -> IExpr a -> IExpr a
-iMkValid t e =
+iMkValid :: Position -> IType -> IExpr a -> IExpr a
+iMkValid pos t e =
   let a = take1tmpVarIds
       ic_ty = ITForAll a IKStar $ (ITVar a) `itFun` (itMaybe (ITVar a))
       cti = ConTagInfo { conNo = 1, numCon = 2, conTag = 1, tagSize = 1 }
-      ic = ICon idValid (ICCon { iConType = ic_ty, conTagInfo = cti })
+      ic = ICon (setIdPosition pos idValid) (ICCon { iConType = ic_ty, conTagInfo = cti })
   in  IAps ic [t] [e]
 
-iMkNil :: IType -> IExpr a
-iMkNil t = IAps icPrimChr [mkNumConT 1, itList t] [iMkLitSize 1 0]
+iMkNil :: Position -> IType -> IExpr a
+iMkNil pos t = IAps icPrimChr [mkNumConT 1, itList t] [iMkLitSizeAt pos 1 0]
 
 -- The Cons constructor's internal struct type, matching the frontend's
 -- anonymous struct (List_$Cons with fields _1, _2) from CParser.  The
@@ -388,7 +388,7 @@ iMkCons pos t e_hd e_tl =
   in  IAps ic [t] [e]
 
 iMkList :: Position -> IType -> [IExpr a] -> IExpr a
-iMkList pos t xs = foldr (iMkCons pos t) (iMkNil t) xs
+iMkList pos t xs = foldr (iMkCons pos t) (iMkNil pos t) xs
 
 iMkBool :: Bool -> IExpr a
 iMkBool True  = iTrue
@@ -401,6 +401,11 @@ iMkBoolAt pos False = iFalseAt pos
 iMkRealBool :: Bool -> IExpr a
 iMkRealBool b = IAps (ICon i (ICPrim t PrimChr)) [] [iMkBool b]
   where i = if b then idTrue else idFalse
+        t = itBit1 `itFun` itBool
+
+iMkRealBoolAt :: Position -> Bool -> IExpr a
+iMkRealBoolAt pos b = IAps (ICon i (ICPrim t PrimChr)) [] [iMkBoolAt pos b]
+  where i = setIdPosition pos (if b then idTrue else idFalse)
         t = itBit1 `itFun` itBool
 
 iTrue :: IExpr a
@@ -489,7 +494,8 @@ ieCase :: IType -> Integer -> IExpr a -> [IExpr a] -> IExpr a -> IExpr a
 ieCase elem_ty idx_sz idx es dflt =
   let idx_ty = itBitN idx_sz
       max_idx = (2 ^ idx_sz) - 1
-      mkArm c e = (iMkLit idx_ty c, e)
+      idx_pos = getIExprPosition idx
+      mkArm c e = (iMkLitAt idx_pos idx_ty c, e)
       arms = zipWith mkArm [0..max_idx] es
       n = length arms
       ces = flattenPairs arms
@@ -517,7 +523,7 @@ iePrimWhenPred :: IType -> Pred a -> IExpr a -> IExpr a
 iePrimWhenPred t p e =
   if p == pTrue then
       e
-  else IAps icPrimWhenPred [t] [icPred p, e]
+  else IAps icPrimWhenPred [t] [icPredAt (getIExprPosition e) p, e]
 
 ieJoinR :: IExpr a -> IExpr a -> IExpr a
 ieJoinR e1 e2 | e1 == icNoRules = e2

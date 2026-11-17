@@ -29,7 +29,7 @@ import Util(log2, itos, appFstM, snd3, makePairs, flattenPairs,
             fromJustOrErr)
 import PPrint
 import IntLit
-import Position(noPosition, getPosition, firstPos)
+import Position(Position, noPosition, getPosition, firstPos)
 import Error(internalError, ErrMsg(..), ErrorHandle, bsErrorUnsafe)
 import Flags(Flags, optBool)
 import FStringCompat(mkFString)
@@ -589,30 +589,30 @@ iTrAp ctx eq@(ICon ideq (ICPrim _ PrimEQ)) t_eq@[ITNum i_eq]
 iTrAp ctx (ICon _ (ICPrim _ PrimSelect)) [n, ITNum 0, n'] [e] | n == n' = (e, True)
 
 -- select 0 _ _ e  -->  0
-iTrAp ctx (ICon _ (ICPrim _ PrimSelect)) [t@(ITNum 0), _, _] [_]  = (mkZero t, True)
+iTrAp ctx opE@(ICon _ (ICPrim _ PrimSelect)) [t@(ITNum 0), _, _] [_]  = (mkZero (getIExprPosition opE) t, True)
 
 -- e * 0  -->  0
 -- 0 * e  -->  0
-iTrAp ctx (ICon _ (ICPrim _ PrimMul)) [_,_,sz] [e,c] | isZero c = (mkZero sz, True)
-iTrAp ctx (ICon _ (ICPrim _ PrimMul)) [_,_,sz] [c,e] | isZero c = (mkZero sz, True)
+iTrAp ctx opE@(ICon _ (ICPrim _ PrimMul)) [_,_,sz] [e,c] | isZero c = (mkZero (getIExprPosition opE) sz, True)
+iTrAp ctx opE@(ICon _ (ICPrim _ PrimMul)) [_,_,sz] [c,e] | isZero c = (mkZero (getIExprPosition opE) sz, True)
 
 -- e * 1  -->  e
 -- 1 * e  -->  e
-iTrAp ctx (ICon _ (ICPrim _ PrimMul)) [se,sk@(ITNum k_size),sz] [e,c] | isOne c = (e', True)
-    where e' = iTrApExp ctx icPrimConcat [sk,se,sz] [iMkLitSize k_size 0, e]
-iTrAp ctx (ICon _ (ICPrim _ PrimMul)) [sk@(ITNum k_size),se,sz] [c,e] | isOne c = (e', True)
-    where e' = iTrApExp ctx icPrimConcat [sk,se,sz] [iMkLitSize k_size 0, e]
+iTrAp ctx opE@(ICon _ (ICPrim _ PrimMul)) [se,sk@(ITNum k_size),sz] [e,c] | isOne c = (e', True)
+    where e' = iTrApExp ctx icPrimConcat [sk,se,sz] [iMkLitSizeAt (getIExprPosition opE) k_size 0, e]
+iTrAp ctx opE@(ICon _ (ICPrim _ PrimMul)) [sk@(ITNum k_size),se,sz] [c,e] | isOne c = (e', True)
+    where e' = iTrApExp ctx icPrimConcat [sk,se,sz] [iMkLitSizeAt (getIExprPosition opE) k_size 0, e]
 
 -- e * 2^k  -->  e << k
-iTrAp ctx (ICon _ (ICPrim _ PrimMul)) [se,sk@(ITNum k_size),sz] [e, ICon _ (ICInt { iVal = IntLit { ilValue = n } })]
-  | m /= Nothing = iTrAp2 ctx icPrimSL [sz, ITNum 32] [e', iMkLit itNat k]
-    where e' = iTrApExp ctx icPrimConcat [sk, se, sz] [iMkLitSize k_size 0, e]
+iTrAp ctx opE@(ICon _ (ICPrim _ PrimMul)) [se,sk@(ITNum k_size),sz] [e, c@(ICon _ (ICInt { iVal = IntLit { ilValue = n } }))]
+  | m /= Nothing = iTrAp2 ctx icPrimSL [sz, ITNum 32] [e', iMkLitAt (getIExprPosition c) itNat k]
+    where e' = iTrApExp ctx icPrimConcat [sk, se, sz] [iMkLitSizeAt (getIExprPosition opE) k_size 0, e]
           m  = iLog2 n
           k  = fromJustOrErr "iTraAp iLog2" m
 -- 2^k * e  -->  e << k
-iTrAp ctx (ICon _ (ICPrim _ PrimMul)) [sk@(ITNum k_size),se,sz] [ICon _ (ICInt { iVal = IntLit { ilValue = n } }), e]
-  | m /= Nothing = iTrAp2 ctx icPrimSL [sz, ITNum 32] [e', iMkLit itNat k]
-    where e' = iTrApExp ctx icPrimConcat [sk, se, sz] [iMkLitSize k_size 0, e]
+iTrAp ctx opE@(ICon _ (ICPrim _ PrimMul)) [sk@(ITNum k_size),se,sz] [c@(ICon _ (ICInt { iVal = IntLit { ilValue = n } })), e]
+  | m /= Nothing = iTrAp2 ctx icPrimSL [sz, ITNum 32] [e', iMkLitAt (getIExprPosition c) itNat k]
+    where e' = iTrApExp ctx icPrimConcat [sk, se, sz] [iMkLitSizeAt (getIExprPosition opE) k_size 0, e]
           m  = iLog2 n
           k  = fromJustOrErr "iTraAp iLog2" m
 
@@ -621,34 +621,34 @@ iTrAp ctx (ICon _ (ICPrim _ PrimMul)) [sk@(ITNum k_size),se,sz] [ICon _ (ICInt {
 -- 0 & e  -->  0
 -- 1 & e  -->  e
 -- and v.v. (with better granularity)
-iTrAp ctx p@(ICon _ (ICPrim _ PrimOr)) [ITNum n] [ICon _ (ICInt {iVal = IntLit {ilValue = i}}), e] | n > 0 =
+iTrAp ctx p@(ICon _ (ICPrim _ PrimOr)) [ITNum n] [ci@(ICon _ (ICInt {iVal = IntLit {ilValue = i}})), e] | n > 0 =
    case getMaskTail i n of
      Zeroes l ->
       let k = n - l
           -- XXX expression duplication
-          hd = iTrApExp ctx p [ITNum k] [iMkLitSize k (i `div` 2^l), IAps sel [ITNum k, ITNum l, ITNum n] [e]]
+          hd = iTrApExp ctx p [ITNum k] [iMkLitSizeAt (getIExprPosition ci) k (i `div` 2^l), IAps sel [ITNum k, ITNum l, ITNum n] [e]]
           tl = iTrApExp ctx sel [ITNum l, ITNum 0, ITNum n] [e]
       in iTrAp2 ctx icPrimConcat [ITNum k, ITNum l, ITNum n] [hd, tl]
      Ones l   ->
       let k = n - l
-          hd = iTrApExp ctx p [ITNum k] [iMkLitSize k (i `div` 2^l), IAps sel [ITNum k, ITNum l, ITNum n] [e]]
-          tl = iMkLitSize l (2^l - 1) -- all ones
+          hd = iTrApExp ctx p [ITNum k] [iMkLitSizeAt (getIExprPosition ci) k (i `div` 2^l), IAps sel [ITNum k, ITNum l, ITNum n] [e]]
+          tl = iMkLitSizeAt (getIExprPosition ci) l (2^l - 1) -- all ones
       in iTrAp2 ctx icPrimConcat [ITNum k, ITNum l, ITNum n] [hd, tl]
  where sel = icSelect (getIExprPosition p)
 
 iTrAp ctx p@(ICon _ (ICPrim _ PrimOr)) t@[ITNum n] [e, c@(ICon _ (ICInt {}))] = iTrAp ctx p t [c, e]
 
-iTrAp ctx p@(ICon _ (ICPrim _ PrimAnd)) [ITNum n] [ICon _ (ICInt {iVal = IntLit {ilValue = i}}), e] | n > 0 =
+iTrAp ctx p@(ICon _ (ICPrim _ PrimAnd)) [ITNum n] [ci@(ICon _ (ICInt {iVal = IntLit {ilValue = i}})), e] | n > 0 =
   case getMaskTail i n of
     Zeroes l ->
      let k = n - l
-         hd = iTrApExp ctx p [ITNum k] [iMkLitSize k (i `div` 2^l), IAps sel [ITNum k, ITNum l, ITNum n] [e]]
-         tl = iMkLitSize l 0 -- all zeroes
+         hd = iTrApExp ctx p [ITNum k] [iMkLitSizeAt (getIExprPosition ci) k (i `div` 2^l), IAps sel [ITNum k, ITNum l, ITNum n] [e]]
+         tl = iMkLitSizeAt (getIExprPosition ci) l 0 -- all zeroes
      in iTrAp2 ctx icPrimConcat [ITNum k, ITNum l, ITNum n] [hd, tl]
     Ones l   ->
      let k = n - l
          -- XXX expression duplication
-         hd = iTrApExp ctx p [ITNum k] [iMkLitSize k (i `div` 2^l), IAps sel [ITNum k, ITNum l, ITNum n] [e]]
+         hd = iTrApExp ctx p [ITNum k] [iMkLitSizeAt (getIExprPosition ci) k (i `div` 2^l), IAps sel [ITNum k, ITNum l, ITNum n] [e]]
          tl = iTrApExp ctx sel [ITNum l, ITNum 0, ITNum n] [e]
      in iTrAp2 ctx icPrimConcat [ITNum k, ITNum l, ITNum n] [hd, tl]
  where sel = icSelect (getIExprPosition p)
@@ -659,18 +659,18 @@ iTrAp ctx p@(ICon _ (ICPrim _ PrimAnd)) t@[ITNum n] [e, c@(ICon _ (ICInt {}))] =
 -- 1 ^ e --> ~e
 -- and v.v.
 -- with better granularity
-iTrAp ctx p@(ICon _ (ICPrim _ PrimXor)) [ITNum n] [ICon _ (ICInt {iVal = IntLit {ilValue = i}}), e] | n > 0 =
+iTrAp ctx p@(ICon _ (ICPrim _ PrimXor)) [ITNum n] [ci@(ICon _ (ICInt {iVal = IntLit {ilValue = i}})), e] | n > 0 =
   case getMaskTail i n of
     Zeroes l ->
      let k = n - l
          -- XXX expression duplication
-         hd = iTrApExp ctx p [ITNum k] [iMkLitSize k (i `div` 2^l), IAps sel [ITNum k, ITNum l, ITNum n] [e]]
+         hd = iTrApExp ctx p [ITNum k] [iMkLitSizeAt (getIExprPosition ci) k (i `div` 2^l), IAps sel [ITNum k, ITNum l, ITNum n] [e]]
          tl = iTrApExp ctx sel [ITNum l, ITNum 0, ITNum n] [e]
      in iTrAp2 ctx icPrimConcat [ITNum k, ITNum l, ITNum n] [hd, tl]
     Ones l   ->
      let k = n - l
          -- XXX expression duplication
-         hd = iTrApExp ctx p [ITNum k] [iMkLitSize k (i `div` 2^l), IAps sel [ITNum k, ITNum l, ITNum n] [e]]
+         hd = iTrApExp ctx p [ITNum k] [iMkLitSizeAt (getIExprPosition ci) k (i `div` 2^l), IAps sel [ITNum k, ITNum l, ITNum n] [e]]
          tl = iTrApExp ctx icPrimInv [ITNum l] [IAps sel [ITNum l, ITNum 0, ITNum n] [e]]
      in iTrAp2 ctx icPrimConcat [ITNum k, ITNum l, ITNum n] [hd, tl]
  where sel = icSelect (getIExprPosition p)
@@ -709,25 +709,25 @@ iTrAp ctx (ICon _ (ICPrim _ PrimAdd)) _ [e, c] | isZero c = (e, True)
 iTrAp ctx (ICon _ (ICPrim _ PrimSub)) _ [e, c] | isZero c = (e, True)
 
 -- e - e  -->  0
-iTrAp ctx (ICon _ (ICPrim _ PrimSub)) [t] [e, e'] | e == e' = (mkZero t, True)
+iTrAp ctx opE@(ICon _ (ICPrim _ PrimSub)) [t] [e, e'] | e == e' = (mkZero (getIExprPosition opE) t, True)
 
 -- e / 1    -->  e
 iTrAp ctx (ICon _ (ICPrim _ PrimQuot)) _ [e, c] | isOne c = (e, True)
 
 -- e / 2^k  -->  e >> k
-iTrAp ctx (ICon _ (ICPrim _ PrimQuot)) [se,_] [e, ICon _ (ICInt { iVal = IntLit { ilValue = n } })]
-  | m /= Nothing = iTrAp2 ctx icPrimSRL [se] [e, iMkLit itNat k]
+iTrAp ctx (ICon _ (ICPrim _ PrimQuot)) [se,_] [e, c@(ICon _ (ICInt { iVal = IntLit { ilValue = n } }))]
+  | m /= Nothing = iTrAp2 ctx icPrimSRL [se] [e, iMkLitAt (getIExprPosition c) itNat k]
     where m = iLog2 n
           k = fromJustOrErr "iTraAp iLog2" m
 
 -- e % 1    --> 0
-iTrAp ctx (ICon _ (ICPrim _ PrimRem)) [_,sk] [_,c] | isOne c = (mkZero sk, True)
+iTrAp ctx opE@(ICon _ (ICPrim _ PrimRem)) [_,sk] [_,c] | isOne c = (mkZero (getIExprPosition opE) sk, True)
 
 -- e % 2^k  --> e[k-1:0]  (with optional zero extension)
 iTrAp ctx (ICon remid (ICPrim _ PrimRem)) [se,sk@(ITNum k_size)] [e, ICon _ (ICInt { iVal = IntLit { ilValue = n } })]
   | m /= Nothing = if (pad == 0)
                    then (e', True)
-                   else iTrAp2 ctx icPrimConcat [ITNum pad, ITNum k, sk] [iMkLitSize pad 0, e']
+                   else iTrAp2 ctx icPrimConcat [ITNum pad, ITNum k, sk] [iMkLitSizeAt (getIdPosition remid) pad 0, e']
     where e'  = iTrApExp ctx (icSelect (getIdPosition remid)) [(ITNum k), ITNum 0, se] [e]
           m   = iLog2 n
           k   = fromJustOrErr "iTraAp iLog2" m
@@ -741,7 +741,7 @@ iTrAp ctx (ICon remid (ICPrim _ PrimRem)) [se,sk@(ITNum k_size)] [e, ICon _ (ICI
 -- e   <= 0xf  -->  True
 iTrAp ctx (ICon _ (ICPrim _ PrimULT)) [_] [_, c] | isZero    c = (iFalse, True)
 iTrAp ctx (ICon _ (ICPrim _ PrimULE)) [t] [e, c] | isZero    c = iTrAp2 ctx icPrimEQ [t] [e, c]
-iTrAp ctx (ICon _ (ICPrim _ PrimULT)) [t] [e, c] | isOne     c = iTrAp2 ctx icPrimEQ [t] [e, mkZero t]
+iTrAp ctx opE@(ICon _ (ICPrim _ PrimULT)) [t] [e, c] | isOne     c = iTrAp2 ctx icPrimEQ [t] [e, mkZero (getIExprPosition opE) t]
 iTrAp ctx (ICon _ (ICPrim _ PrimULE)) [t] [e, c] | isAlmost  c = iTrAp2 ctx iNot     []  [iTrApExp ctx icPrimEQ [t] [e, inc c]]
 iTrAp ctx (ICon _ (ICPrim _ PrimULT)) [t] [e, c] | isAllOnes c = iTrAp2 ctx iNot     []  [iTrApExp ctx icPrimEQ [t] [e, c]]
 iTrAp ctx (ICon _ (ICPrim _ PrimULE)) [_] [_, c] | isAllOnes c = (iTrue, True)
@@ -755,7 +755,7 @@ iTrAp ctx (ICon _ (ICPrim _ PrimULE)) [_] [_, c] | isAllOnes c = (iTrue, True)
 iTrAp ctx (ICon _ (ICPrim _ PrimULT)) [_] [c, _] | isAllOnes c = (iFalse, True)
 iTrAp ctx (ICon _ (ICPrim _ PrimULE)) [t] [c, e] | isAllOnes c = iTrAp2 ctx icPrimEQ [t] [e, c]
 iTrAp ctx (ICon _ (ICPrim _ PrimULT)) [t] [c, e] | isAlmost  c = iTrAp2 ctx icPrimEQ [t] [e, inc c]
-iTrAp ctx (ICon _ (ICPrim _ PrimULE)) [t] [c, e] | isOne     c = iTrAp2 ctx iNot     []  [iTrApExp ctx icPrimEQ [t] [e, mkZero t]]
+iTrAp ctx opE@(ICon _ (ICPrim _ PrimULE)) [t] [c, e] | isOne     c = iTrAp2 ctx iNot     []  [iTrApExp ctx icPrimEQ [t] [e, mkZero (getIExprPosition opE) t]]
 iTrAp ctx (ICon _ (ICPrim _ PrimULT)) [t] [c, e] | isZero    c = iTrAp2 ctx iNot     []  [iTrApExp ctx icPrimEQ [t] [e, c]]
 iTrAp ctx (ICon _ (ICPrim _ PrimULE)) [_] [c, _] | isZero    c = (iTrue, True)
 
@@ -767,16 +767,16 @@ iTrAp ctx (ICon i (ICPrim _ PrimSLE)) [ITNum n] [e, c] | isAllOnes c = iTrAp2 ct
   where sel = icSelect (getIdPosition i)
 
 -- Bit fields of size 0 always have the value 0.  Proceed accordingly.
-iTrAp ctx (ICon _ (ICPrim _ p)) [ITNum 0] _ | argRes p = (iMkLitSize 0 0, True)
+iTrAp ctx opE@(ICon _ (ICPrim _ p)) [ITNum 0] _ | argRes p = (iMkLitSizeAt (getIExprPosition opE) 0 0, True)
   where argRes p = p `elem` [PrimAdd, PrimSub, PrimAnd, PrimOr, PrimXor, PrimInv, PrimNeg]
 -- shifts take two type arguments (the item size and the index size)
-iTrAp ctx (ICon _ (ICPrim _ p)) [ITNum 0,_] _ | p `elem` [PrimSL, PrimSRL, PrimSRA] = (iMkLitSize 0 0, True)
-iTrAp ctx (ICon _ (ICPrim _ PrimMul)) [_,_,ITNum 0] _ = (iMkLitSize 0 0, True) -- PrimMul takes three numeric type arguments
+iTrAp ctx opE@(ICon _ (ICPrim _ p)) [ITNum 0,_] _ | p `elem` [PrimSL, PrimSRL, PrimSRA] = (iMkLitSizeAt (getIExprPosition opE) 0 0, True)
+iTrAp ctx opE@(ICon _ (ICPrim _ PrimMul)) [_,_,ITNum 0] _ = (iMkLitSizeAt (getIExprPosition opE) 0 0, True) -- PrimMul takes three numeric type arguments
 iTrAp ctx (ICon _ (ICPrim _ p)) [ITNum 0] _ | eqOp p = (iTrue, True)
   where eqOp p = p `elem` [PrimEQ, PrimULE, PrimSLE]
 iTrAp ctx (ICon _ (ICPrim _ p)) [ITNum 0] _ | ltOp p = (iFalse, True)
   where ltOp p = p `elem` [PrimULT, PrimSLT]
-iTrAp ctx (ICon _ (ICPrim _ PrimSignExt)) [_, ITNum 0, ITNum s] _ = (iMkLitSize s 0, True)
+iTrAp ctx opE@(ICon _ (ICPrim _ PrimSignExt)) [_, ITNum 0, ITNum s] _ = (iMkLitSizeAt (getIExprPosition opE) s 0, True)
 
 -- --e --> e
 -- ~~e --> e
@@ -797,30 +797,31 @@ iTrAp ctx cneg@(ICon _ (ICPrim _ p)) [ty] [exp] | p == PrimNeg || p == PrimInv =
 
 -- e >> n  -->  0 ++ select (k-n) n k e
 iTrAp ctx (ICon srl (ICPrim _ PrimSRL)) [t@(ITNum k), _] [e, ICon _ (ICInt { iVal = IntLit { ilValue = n } })] =
-        let z = iMkLitSize n 0
+        let z = iMkLitSizeAt (getIdPosition srl) n 0
             tt = mkNumConT (k-n)
             tn = mkNumConT n
             e' = iTrApExp ctx (icSelect (getIdPosition srl)) [tt, tn, t] [e]
         in  if n >= k then
-                (mkZero t, True)
+                (mkZero (getIdPosition srl) t, True)
             else
                 iTrAp2 ctx icPrimConcat [tn, tt, t] [z, e']
 
 -- e << n  -->  trunc (e ++ 0)
 iTrAp ctx (ICon sl (ICPrim _ PrimSL)) [t@(ITNum k), _] [e, ICon _ (ICInt { iVal = IntLit { ilValue = n } })] =
-        let z = iMkLitSize n 0
+        let z = iMkLitSizeAt (getIdPosition sl) n 0
             tt = mkNumConT (k-n)
             tn = mkNumConT n
             e' = iTrApExp ctx (icSelect (getIdPosition sl)) [tt, mkNumConT 0, t] [e]
         in  if n >= k then
-                (mkZero t, True)
+                (mkZero (getIdPosition sl) t, True)
             else
                 iTrAp2 ctx icPrimConcat [tt, tn, t] [e', z]
 
 -- e :: Bit 1 >> x or e :: Bit 1 << x -> if (x == 0) e else 0 --> (x == 0) && e
-iTrAp ctx (ICon _ (ICPrim _ p)) [ITNum 1, ITNum t] [e, shft] | p `elem` [PrimSL, PrimSRL] =
-    iTrAp2 ctx icIf [itBit1] [isZero, e, mkZero (ITNum 1)]
-  where isZero = IAps icPrimEQ [ITNum t] [shft, mkZero (ITNum t)]
+iTrAp ctx opE@(ICon _ (ICPrim _ p)) [ITNum 1, ITNum t] [e, shft] | p `elem` [PrimSL, PrimSRL] =
+    iTrAp2 ctx icIf [itBit1] [isZero, e, mkZero pos (ITNum 1)]
+  where pos = getIExprPosition opE
+        isZero = IAps icPrimEQ [ITNum t] [shft, mkZero pos (ITNum t)]
 
 
 -- e :: Bit 1 >> x (arithmetic) --> e
@@ -859,7 +860,7 @@ iTrAp ctx fun@(ICon iext (ICPrim _ PrimExtract)) ts@[tn@(ITNum n), _, ITNum k] e
                 else k - sz
     in
 --        iTrAp ctx icPrimZeroExt [mkNumConT k_sz, mkNumConT sz, mkNumConT k] [exp]
-        iTrAp2 ctx icPrimConcat [mkNumConT k_sz, mkNumConT sz, mkNumConT k] [iMkLitSize k_sz 0, exp]
+        iTrAp2 ctx icPrimConcat [mkNumConT k_sz, mkNumConT sz, mkNumConT k] [iMkLitSizeAt (getIdPosition iext) k_sz 0, exp]
 
 -- select n k m e --> error, n+k > m
 iTrAp ctx fun@(ICon sel (ICPrim _ PrimSelect)) ts@[ITNum n, ITNum k, ITNum m] as | n+k > m =
@@ -932,9 +933,9 @@ iTrAp ctx p@(ICon _ (ICPrim _ PrimConcat)) ts@[s1@(ITNum i1), s2@(ITNum i2), s3@
     [u1@(ICon _ (ICUndet { imVal = Nothing })), u2@(ICon _ (ICUndet { iuKind = u, imVal = Nothing }))]
         -> (icUndetAt (firstPos [getIExprPosition u1, getIExprPosition u2]) (aitBit s3) u, True)
     -- c1 ++ (c2 ++ e)  -->  (c1++c2) ++ e
-    [ICon _ (ICInt { iVal = IntLit { ilValue = c1 } }),
+    [ce1@(ICon _ (ICInt { iVal = IntLit { ilValue = c1 } })),
      IAps (ICon _ (ICPrim _ PrimConcat)) [ITNum isc2, se, _] [ICon _ (ICInt { iVal = IntLit { ilValue = c2 } }), e]]
-        -> iTrAp2 ctx p [mkNumConT isc1c2, se, s3] [iMkLitSize isc1c2 (c1 * 2^isc2 + c2), e]
+        -> iTrAp2 ctx p [mkNumConT isc1c2, se, s3] [iMkLitSizeAt (getIExprPosition ce1) isc1c2 (c1 * 2^isc2 + c2), e]
           where isc1c2 = i1 + isc2
 
     -- select ? ? ? e1 ++ (select ? ? ? e1 ++ e2)  -->  (select ? ? ? e1 ++ select ? ? ? e1) ++ e2
@@ -1058,15 +1059,15 @@ iTrAp ctx ps@(ICon _ (ICPrim _ PrimSelect)) ts@[k@(ITNum ik), m@(ITNum im), n] [
 -- XXX only special case so far
 iTrAp ctx op@(ICon _ (ICPrim _ PrimAdd)) ts as =
     case map expVal as of
-    [ICon _ (ICInt { iVal = IntLit { ilValue = c } } ),
+    [ce@(ICon _ (ICInt { iVal = IntLit { ilValue = c } } )),
      IAps co@(ICon _ (ICPrim _ PrimConcat)) [t1, t2@(ITNum it2), t3]  [ICon _ (ICInt { iVal = IntLit { ilValue = c2 } }), e]
      ]        | r == 0
-        -> iTrAp2 ctx co [t1, t2, t3] [iMkLit (aitBit t1) (q+c2), e]
+        -> iTrAp2 ctx co [t1, t2, t3] [iMkLitAt (getIExprPosition ce) (aitBit t1) (q+c2), e]
         where (q,r) = quotRem c (2^it2)
     [IAps co@(ICon _ (ICPrim _ PrimConcat)) [t1, t2@(ITNum it2), t3]  [e, ICon _ (ICInt { iVal = IntLit { ilValue = 0 } })],
-     ICon _ (ICInt { iVal = IntLit { ilValue = c } } )
+     ce@(ICon _ (ICInt { iVal = IntLit { ilValue = c } } ))
      ]        | q == 0
-        -> iTrAp2 ctx co [t1, t2, t3] [e, iMkLit (aitBit t2) r]
+        -> iTrAp2 ctx co [t1, t2, t3] [e, iMkLitAt (getIExprPosition ce) (aitBit t2) r]
         where (q,r) = quotRem c (2^it2)
     _ -> iTrApTail ctx op ts as
 
@@ -1144,9 +1145,10 @@ findConcatBreaks sz eA eB = [(sz, eA, eB)]
 
 
 splitConstExpr :: Integer -> Integer -> IExpr a  -> Maybe (IExpr a, IExpr a)
-splitConstExpr n n2 (ICon _ ic@(ICInt { iVal = IntLit { ilValue = c } })) =
-    let c1 = iMkLit (aitBit (mkNumConT n)) (c `div` 2^n2)
-        c2 = iMkLit (aitBit (mkNumConT n2)) (mask n2 c)
+splitConstExpr n n2 ce@(ICon _ ic@(ICInt { iVal = IntLit { ilValue = c } })) =
+    let pos = getIExprPosition ce
+        c1 = iMkLitAt pos (aitBit (mkNumConT n)) (c `div` 2^n2)
+        c2 = iMkLitAt pos (aitBit (mkNumConT n2)) (mask n2 c)
     in  Just (c1, c2)
 splitConstExpr n n2 ue@(ICon _ (ICUndet { iuKind = u, imVal = Nothing })) =
     let pos = getIExprPosition ue
@@ -1355,8 +1357,8 @@ inc (ICon i c@(ICInt { iVal = il@(IntLit { ilValue = n }) })) =
     ICon i (c { iVal = il { ilValue = n+1 } })
 inc iexpr = internalError ("ITransform.inc: " ++ ppString iexpr)
 
-mkZero :: IType -> IExpr a
-mkZero t = iMkLit (aitBit t) 0
+mkZero :: Position -> IType -> IExpr a
+mkZero pos t = iMkLitAt pos (aitBit t) 0
 
 -- only match non-chosen undefined values
 isUndet :: IExpr a -> Bool
@@ -1614,7 +1616,7 @@ optE m e@(IAps (ICon _ (ICPrim _ PrimBNot)) _
 optE m e =
         case vsGetSingleton e m of
         Nothing -> (m, e)
-        Just i -> (m, iMkLit (iGetType e) i)
+        Just i -> (m, iMkLitAt (getIExprPosition e) (iGetType e) i)
 
 type ValMap a = M.Map (IExpr a) ValueSet
 

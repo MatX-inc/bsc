@@ -3,7 +3,7 @@ import PPrint
 import ErrorUtil
 import ISyntax
 import IInlineUtil(iSubstIfc, iSubstWhen)
-import ISyntaxUtil(itString, icJoinActions, itBit, irulesMap, irulesMapM, itFmt, itGetArrows, itFun, itInst, itAction, iGetType, joinActions, iMkString, isitAction, isitActionValue_, iDefMapM, iDefsMap, emptyFmt)
+import ISyntaxUtil(itString, icJoinActions, itBit, irulesMap, irulesMapM, itFmt, itGetArrows, itFun, itInst, itAction, iGetType, joinActions, iMkStringAt, isitAction, isitActionValue_, iDefMapM, iDefsMap, emptyFmt)
 import Id
 import Prim
 import PreIds(idActionValue_, idArrow, tmpVarIds, idAVValue_, idAVAction_, idPrimFmtConcat)
@@ -114,7 +114,7 @@ splitFmt e =
                      at       = map iGetType es
                      fid'     = fromDisplayId fid
                      name'    = getIdString(unQualId(fid'))
-                     es'      = es ++ [iMkString "\n"]
+                     es'      = es ++ [iMkStringAt (getIdPosition fid) "\n"]
                      at'      = map iGetType es'
                      t'       = foldr1 itFun (at' ++ [rt])
                      expr = (IAps (ICon fid' f {fName = name', iConType = t'}) [] es')
@@ -412,8 +412,8 @@ createRefsAndDefsAndActions :: IExpr a -> ([IExpr a], [IDef a], [IExpr a])
 createRefsAndDefsAndActions (IAps (ICon c (ICSel {})) _ [(IAps (ICon _ (ICForeign {})) _ es)]) | c == idAVValue_
                  = (es, [], [])
 createRefsAndDefsAndActions  e@(ICon _ ICString {}) = ([e], [], [])
-createRefsAndDefsAndActions e | iGetType e == itString = ([(iMkString "%0s"), e], [], [])
-createRefsAndDefsAndActions e = ([(iMkString "%0s"), (ICon i (ICValue {iConType = t, iValDef = e}))],
+createRefsAndDefsAndActions e | iGetType e == itString = ([(iMkStringAt (getIExprPosition e) "%0s"), e], [], [])
+createRefsAndDefsAndActions e = ([(iMkStringAt (getIExprPosition e) "%0s"), (ICon i (ICValue {iConType = t, iValDef = e}))],
                                  [(IDef i t e [])],
                                  removeConditions (createActionExpr e))
                 where i = enumId "_ff" noPosition (fromInteger n)
