@@ -303,9 +303,6 @@ icType i t = ICon i (ICType { iConType = itType, iType = t })
 icPredAt :: Position -> Pred a -> IExpr a
 icPredAt pos p = ICon (setIdPosition pos idPredLit) (ICPred { iConType = itPred, iPred = p })
 
-icUndet :: IType -> UndefKind -> IExpr a
-icUndet t u = icUndetAt noPosition t u
-
 icUndetAt :: Position -> IType -> UndefKind -> IExpr a
 icUndetAt pos t u = ICon (dummyId pos) (ICUndet t u Nothing)
 
@@ -710,8 +707,8 @@ icPrimInv = ICon idPrimSL (ICPrim t PrimInv)
         i = take1tmpVarIds
         ty = itBit `ITAp` ITVar i
 
-icPrimIntegerToBit :: IExpr a
-icPrimIntegerToBit = ICon (idFromInteger noPosition) (ICPrim t PrimIntegerToBit)
+icPrimIntegerToBit :: Position -> IExpr a
+icPrimIntegerToBit pos = ICon (idFromInteger pos) (ICPrim t PrimIntegerToBit)
   where t  = ITForAll i IKNum (itInteger `itFun` (aitBit ty))
         ty = ITVar i
         i  = take1tmpVarIds

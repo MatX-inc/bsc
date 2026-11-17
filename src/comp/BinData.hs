@@ -7,6 +7,7 @@
 module BinData ( Byte
                , putBs, putB, putI
                , getN, getB, getI -- , getBytesRead
+               , In, Out
                , Bin(..)
                , section
                , encode, encodeWith, decode, decodeWithHash

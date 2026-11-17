@@ -3623,7 +3623,7 @@ conAp' i (ICPrim _ PrimMethod) _ [T t, E eInNames, E eOutNames, E meth] = do
   (inNames, _) <- evalStringListList eInNames
   (outNames, _) <- evalStringList eOutNames
   P p meth' <- eval1 meth
-  return $ P p $ ICon (dummyId noPosition) $ ICMethod {
+  return $ P p $ ICon (dummyId (firstPos [getIExprPosition meth', getIdPosition i])) $ ICMethod {
     iConType = t,
     iInputNames = inNames,
     iOutputNames = outNames,
@@ -3729,7 +3729,7 @@ conAp' i (ICCon ict cti) _ as | hasNoArg = do
     norm <- getTypeNormalizer
     evalAp "ICCon Enum" icPrimChr (T sizeNum :  T (norm resultType) :  E bitExpr : as')
   where sizeNum    = mkNumConT (tagSize cti)
-        bitExpr    = mkAp icPrimIntegerToBit [T sizeNum, E (iMkLitAt (getIdPosition i) itInteger (conTag cti))]
+        bitExpr    = mkAp (icPrimIntegerToBit (getIdPosition i)) [T sizeNum, E (iMkLitAt (getIdPosition i) itInteger (conTag cti))]
         (hasNoArg, resultType, argsToDrop) =
             case (itGetArrows (itInst ict (takeT as))) of
                      ([t], resultType) | t == itPrimUnit -> (True, resultType, 1)
