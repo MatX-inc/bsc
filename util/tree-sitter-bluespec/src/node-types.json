@@ -7723,6 +7723,10 @@
           "named": true
         },
         {
+          "type": "verilog_paths",
+          "named": true
+        },
+        {
           "type": "verilog_port_binding",
           "named": true
         },
@@ -7732,6 +7736,47 @@
         },
         {
           "type": "wildcard",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "verilog_path",
+    "named": true,
+    "fields": {
+      "destination": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "string_literal",
+            "named": true
+          }
+        ]
+      },
+      "source": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "string_literal",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "verilog_paths",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "verilog_path",
           "named": true
         }
       ]
@@ -7814,7 +7859,7 @@
     "fields": {},
     "children": {
       "multiple": true,
-      "required": true,
+      "required": false,
       "types": [
         {
           "type": "_literal",
@@ -8316,6 +8361,10 @@
   },
   {
     "type": "package",
+    "named": false
+  },
+  {
+    "type": "path",
     "named": false
   },
   {

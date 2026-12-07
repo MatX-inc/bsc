@@ -591,7 +591,7 @@ export default grammar({
       optional($.verilog_paths),
     )),
 
-    verilog_schedule: $ => seq('[', sep1(',', $._expression), ']'),
+    verilog_schedule: $ => seq('[', optional(sep1(',', $._expression)), ']'),
 
     verilog_paths: $ => seq('path', '[', optional(sep1(',', $.verilog_path)), ']'),
 
