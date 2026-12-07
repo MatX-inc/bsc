@@ -582,13 +582,24 @@ export default grammar({
       '{', optional($._stmts_inner), '}',
     )),
 
-    verilog_module: $ => prec.left(seq(
+    // right-associative, so that a '[' after the bindings starts the
+    // schedule and is not an argument applied to the module
+    verilog_module: $ => prec.right(seq(
       'module', 'verilog', $._aexp, repeat(choice(seq(',', $._aexp), $._aexp)),
       '{', optional(seq(sep1(choice(';', $._layout_semicolon), $.verilog_port_binding), optional(choice(';', $._layout_semicolon)))), '}',
       optional($.verilog_schedule),
+      optional($.verilog_paths),
     )),
 
-    verilog_schedule: $ => seq('[', sep1(',', $._expression), ']'),
+    verilog_schedule: $ => seq('[', optional(sep1(',', $._expression)), ']'),
+
+    verilog_paths: $ => seq('path', '[', optional(sep1(',', $.verilog_path)), ']'),
+
+    verilog_path: $ => seq(
+      field('source', $.string_literal),
+      '->',
+      field('destination', $.string_literal),
+    ),
 
     verilog_port_binding: $ => seq(
       $.variable_identifier,

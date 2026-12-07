@@ -14,6 +14,7 @@
   "interface"
   "module"
   "verilog"
+  "path"
   "rules"
   "when"
   "action"
