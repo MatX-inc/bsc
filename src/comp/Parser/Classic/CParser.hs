@@ -973,10 +973,10 @@ lcp s f =
         [] -> internalError "CParser.lcp: no succeeding token"
 
 startBlock :: Position -> CParser Bool
-startBlock tp@(Position _ _ trigCol _) =
+startBlock tp@(Position _ _ trigCol) =
         token $ \ ts ->
         case ts of
-        t@(Token p@(Position _ _ c _) li) : ts' | li /= L_lcurl && useLayout ->
+        t@(Token p@(Position _ _ c) li) : ts' | li /= L_lcurl && useLayout ->
              Right (False, Token p L_lcurl_o : rest)
                 where rest =
                         if trigCol < c then
@@ -988,7 +988,7 @@ startBlock tp@(Position _ _ trigCol _) =
   where col :: Int -> Int -> [Token] -> [Token]
         col l c (t@(Token _ L_lcurl) : ts) = t : col (l+1) c ts
         col l c (t@(Token _ L_rcurl) : ts) = t : col (l-1) c ts
-        col 0 c (t@(Token p@(Position _ _ c' _) _) : ts) =
+        col 0 c (t@(Token p@(Position _ _ c') _) : ts) =
                 case compare c' c of
                   LT -> Token p L_rcurl_o : t : ts
                   EQ -> Token p L_semi_o : t : col 0 c ts

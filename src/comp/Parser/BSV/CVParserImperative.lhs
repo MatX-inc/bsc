@@ -2013,7 +2013,7 @@ intended to be used as a suffix to rule names (which are strings in Classic)
 to uniquify them.
 
 > posToString :: Position -> CExpr
-> posToString pos@(Position _ l c _) =
+> posToString pos@(Position _ l c) =
 >     let s = "_l" ++ (itos l) ++ "c" ++ (itos c)
 >     in stringLiteralAt pos s
 

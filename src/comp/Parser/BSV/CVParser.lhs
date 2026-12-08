@@ -5955,7 +5955,8 @@ tokenize and parse string into CSyntax
 > bsvParseString errh flags filename defaultPkgName source =
 >     do
 >       let initpos =
->               updatePosStdlib (initialPosition filename) (stdlibNames flags)
+>               initialPositionIn
+>                   (SourceFile (mkFString filename) (stdlibNames flags))
 >       t <- getNow
 >       start flags DFvpp
 >       vppOut@(ppsource, includes)  <- preprocess errh flags initpos source

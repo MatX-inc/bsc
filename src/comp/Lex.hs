@@ -157,7 +157,7 @@ instance Show Token where
 
 
 data LFlags = LFlags {
-    lf_is_stdlib :: Bool,   -- parsing a stdlib file, annotate positions
+    lf_is_stdlib :: Bool,   -- the file being lexed is a stdlib file
     lf_allow_sv_kws :: Bool -- allow SV keywords as identifiers
 }
 
@@ -175,6 +175,10 @@ lexStartWithPos :: LFlags -> Position -> String -> [Token]
 lexStartWithPos lflags pos text =
     lx lflags (mkFString (getPositionFile pos)) (getPositionLine pos)
            (getPositionColumn pos) text
+
+-- A position in the file being lexed
+lxPos :: LFlags -> FileName -> Int -> Int -> Position
+lxPos lf f l c = mkPositionIn (SourceFile f (lf_is_stdlib lf)) l c
 
 lx :: LFlags -> FileName -> Int -> Int -> String -> [Token]
 --    flags     file      line   column   input     output
@@ -201,7 +205,7 @@ lx lf f l 0 ('#':' ':cs@(c:_)) | isDigit c =
         in  lx lf (mkFString fn) n 0 r'
 
 lx lf f l c ""                        =
-    [Token (mkPositionFull f (l+1) (-1) (lf_is_stdlib lf)) L_eof]
+    [Token (lxPos lf f (l+1) (-1)) L_eof]
 lx lf f l c (' ':cs)            = lx lf f l (c+1) cs
 lx lf f l c ('\n':cs)           = lx lf f (l+1) 0 cs
 lx lf f l c ('\t':cs)           = lx lf f l (nextTab (c+1)) cs
@@ -213,28 +217,28 @@ lx lf f l c ('-':'-':cs) | isComm cs    = skipToEOL lf f l cs
         isComm ('@':cs) = True
         isComm (c:cs)   = not (isSym c)
         isComm _        = True
-lx lf f l c ('{':'-':'#':cs)    = Token (mkPositionFull f l c (lf_is_stdlib lf)) L_lpragma : lx lf f l (c+3) cs
-lx lf f l c ('#':'-':'}':cs)    = Token (mkPositionFull f l c (lf_is_stdlib lf)) L_rpragma : lx lf f l (c+3) cs
+lx lf f l c ('{':'-':'#':cs)    = Token (lxPos lf f l c) L_lpragma : lx lf f l (c+3) cs
+lx lf f l c ('#':'-':'}':cs)    = Token (lxPos lf f l c) L_rpragma : lx lf f l (c+3) cs
 lx lf f l c ('{':'-':cs)        = skipComm lf (l, c) 1 f l (c+2) cs
-lx lf f l c ('(':cs)                = Token (mkPositionFull f l c (lf_is_stdlib lf)) L_lpar : lx lf f l (c+1) cs
-lx lf f l c (')':cs)                = Token (mkPositionFull f l c (lf_is_stdlib lf)) L_rpar : lx lf f l (c+1) cs
-lx lf f l c (',':cs)                = Token (mkPositionFull f l c (lf_is_stdlib lf)) L_comma : lx lf f l (c+1) cs
-lx lf f l c (';':cs)                = Token (mkPositionFull f l c (lf_is_stdlib lf)) L_semi : lx lf f l (c+1) cs
-lx lf f l c ('`':cs)                = Token (mkPositionFull f l c (lf_is_stdlib lf)) L_bquote : lx lf f l (c+1) cs
-lx lf f l c ('{':cs)                = Token (mkPositionFull f l c (lf_is_stdlib lf)) L_lcurl : lx lf f l (c+1) cs
-lx lf f l c ('}':cs)                = Token (mkPositionFull f l c (lf_is_stdlib lf)) L_rcurl : lx lf f l (c+1) cs
-lx lf f l c ('[':cs)                = Token (mkPositionFull f l c (lf_is_stdlib lf)) L_lbra  : lx lf f l (c+1) cs
-lx lf f l c (']':cs)                = Token (mkPositionFull f l c (lf_is_stdlib lf)) L_rbra  : lx lf f l (c+1) cs
-lx lf f l c ('.':cs)                = Token (mkPositionFull f l c (lf_is_stdlib lf)) L_dot  : lx lf f l (c+1) cs
+lx lf f l c ('(':cs)                = Token (lxPos lf f l c) L_lpar : lx lf f l (c+1) cs
+lx lf f l c (')':cs)                = Token (lxPos lf f l c) L_rpar : lx lf f l (c+1) cs
+lx lf f l c (',':cs)                = Token (lxPos lf f l c) L_comma : lx lf f l (c+1) cs
+lx lf f l c (';':cs)                = Token (lxPos lf f l c) L_semi : lx lf f l (c+1) cs
+lx lf f l c ('`':cs)                = Token (lxPos lf f l c) L_bquote : lx lf f l (c+1) cs
+lx lf f l c ('{':cs)                = Token (lxPos lf f l c) L_lcurl : lx lf f l (c+1) cs
+lx lf f l c ('}':cs)                = Token (lxPos lf f l c) L_rcurl : lx lf f l (c+1) cs
+lx lf f l c ('[':cs)                = Token (lxPos lf f l c) L_lbra  : lx lf f l (c+1) cs
+lx lf f l c (']':cs)                = Token (lxPos lf f l c) L_rbra  : lx lf f l (c+1) cs
+lx lf f l c ('.':cs)                = Token (lxPos lf f l c) L_dot  : lx lf f l (c+1) cs
 lx lf f l c ('\'':cs)                =
     case lexLitChar' cs of
-        Just (cc, n, '\'':cs) -> Token (mkPositionFull f l c (lf_is_stdlib lf)) (L_char cc) : lx lf f l (c+2+n) cs
-        Just ('0', n, cs)     -> Token (mkPositionFull f l c (lf_is_stdlib lf)) (L_unbasedUnsized False) : lx lf f l (c+1+n) cs
-        Just ('1', n, cs)     -> Token (mkPositionFull f l c (lf_is_stdlib lf)) (L_unbasedUnsized True)  : lx lf f l (c+1+n) cs
+        Just (cc, n, '\'':cs) -> Token (lxPos lf f l c) (L_char cc) : lx lf f l (c+2+n) cs
+        Just ('0', n, cs)     -> Token (lxPos lf f l c) (L_unbasedUnsized False) : lx lf f l (c+1+n) cs
+        Just ('1', n, cs)     -> Token (lxPos lf f l c) (L_unbasedUnsized True)  : lx lf f l (c+1+n) cs
         _                     -> lexerr f l c LexBadCharLit
 lx lf f l c ('"':cs)                =
         case lexString cs l (c+1) "" of
-            Just (str, l', c', cs') -> Token (mkPositionFull f l c (lf_is_stdlib lf)) (L_string str) : lx lf f l' c' cs'
+            Just (str, l', c', cs') -> Token (lxPos lf f l c) (L_string str) : lx lf f l' c' cs'
             _ -> lexerr f l c LexBadStringLit
         where
                 lexString :: String -> Int -> Int -> String -> Maybe (String, Int, Int, String)
@@ -289,14 +293,14 @@ lx lf f l c ('$':x:cs) | isIdChar x = spanId [] (c+2) cs
     where spanId r cn (y:cs) | (isIdChar y || y == '$') = spanId (y:r) (cn+1) cs
           spanId r cn cs' =
              let fs = mkFString ('$':x:reverse r)
-                 pos = mkPositionFull f l c (lf_is_stdlib lf)
+                 pos = lxPos lf f l c
              in  Token pos (L_varid fs) : lx lf f l cn cs'
 lx lf f l c (x:cs) | isSym x = spanSym [] (c+1) cs
     where
     spanSym r cn (y:cs) | isSym y = spanSym (y:r) (cn+1) cs
     spanSym r cn cs' =
         let s = x:reverse r
-            p = mkPositionFull f l c (lf_is_stdlib lf)
+            p = lxPos lf f l c
             lxrs x = Token p x : lx lf f l cn cs'
         in  case s of
                 "::"        -> lxrs L_dcolon
@@ -322,7 +326,7 @@ lx lf f l c (x:cs) | isAlpha x || x == '_' = spanId [] (c+1) cs
     spanId r cn (y:cs) | isIdChar y = spanId (y:r) (cn+1) cs
     spanId r cn cs' =
         let s = x:reverse r
-            p = mkPositionFull f l c (lf_is_stdlib lf)
+            p = lxPos lf f l c
             lxr x = Token p x : lx lf f l cn cs'
             token = let fs = mkFString s in
                         if isUpper (head s) then
@@ -358,7 +362,7 @@ lx lf f l c (x:cs) | isAlpha x || x == '_' = spanId [] (c+1) cs
                 -- We need to generate a closing '}', so the package keyword has to
                 -- be in column -1.
                 "package"        ->
-                    Token (mkPositionFull f l (c-1) (lf_is_stdlib lf)) L_package :
+                    Token (lxPos lf f l (c-1)) L_package :
                     lx lf f l cn cs'
                 "primitive"        -> lxr L_primitive
                 "qualified"        -> lxr L_qualified
@@ -390,7 +394,7 @@ lInteger base isBaseDigit sz w_prefix lf f l c cs =
     (s, cs') ->
       let w = length s + w_prefix
           li = L_integer sz base (readN base $ filter (/= '_') s)
-      in Token (mkPositionFull f l c (lf_is_stdlib lf)) li : lx lf f l (c+w) cs'
+      in Token (lxPos lf f l c) li : lx lf f l (c+w) cs'
 
 lReal :: String -> LFlags -> FileName -> Int -> Int -> String -> [Token]
 lReal s lf f l c cs =
@@ -398,7 +402,7 @@ lReal s lf f l c cs =
                 [(n, "")] -> n
                 _ -> internalError ("lReal: readFloat: " ++ s)
         lr = L_float num
-    in  Token (mkPositionFull f l c (lf_is_stdlib lf)) lr : lx lf f l (c + length s) cs
+    in  Token (lxPos lf f l c) lr : lx lf f l (c + length s) cs
 
 {-
 isUpper_ ('_':cs) = isUpper_ cs

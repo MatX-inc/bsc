@@ -232,8 +232,8 @@ instance TclObjCvt Position where
     toTclObj pos = toTclObj $ tclPosition pos
 
 tclPosition :: Position -> [String]
-tclPosition  (Position fs l c pred) =
-    let f = getFString fs
+tclPosition  (Position sf l c) =
+    let f = getFString (sf_name sf)
         rf = getRelativeFilePath f
         ff = getFullFilePath f
         bf = addBSDir ff
@@ -242,7 +242,7 @@ tclPosition  (Position fs l c pred) =
         lib = dropSuf base_name
     in if l==(-2) && c<0 && f=="" then ["Command","",""] else
            if l<0 && c<0 && f=="" then ["Unknown","",""] else
-               if pred then [pf, show l, show c, "Library " ++ lib] else
+               if sf_is_stdlib sf then [pf, show l, show c, "Library " ++ lib] else
                [pf, show l, show c]
 
 addBSDir :: String -> String
@@ -266,8 +266,7 @@ getPositionPair i =
     in  if isUseful then res else []
 
 isRealPosition :: Position -> Bool
-isRealPosition pos@(Position fs line column pred) =
-    pos /= noPosition
+isRealPosition pos = pos /= noPosition
 
 --------------------------------------------------------------------------
 -- Help functions and structure for dealing with hierarchy trees in an easy way

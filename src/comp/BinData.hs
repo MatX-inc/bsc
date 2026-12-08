@@ -677,17 +677,17 @@ instance {-# OVERLAPPABLE #-} Bin String where
                        return (T.unpack $ TE.decodeUtf8 $ B.pack bs)
 
 instance Bin Position where
-    writeBytes (Position fs l c is_stdlib) = section "Position" $ do
-        toBin fs
+    writeBytes (Position sf l c) = section "Position" $ do
+        toBin (sf_name sf)
         toBin l
         toBin c
-        toBin is_stdlib
+        toBin (sf_is_stdlib sf)
     readBytes = do
         fs <- fromBin
         l <- fromBin
         c <- fromBin
         is_stdlib <- fromBin
-        return (mkPositionFull fs l c is_stdlib)
+        return (mkPositionIn (SourceFile fs is_stdlib) l c)
 
     -- Positions are shared
     toBin p = Out [P p] ()
