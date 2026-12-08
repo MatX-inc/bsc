@@ -22,8 +22,8 @@ test_c_veri_multi PassDirect sysPassDirect {mkPass}
 #    (diamond & >64-bit WideData), and Tuple2 port packing (Bluesim + Verilog)
 test_c_veri_multi ParamPipeTest sysParamPipeTest {mkPipe mkDoublePipe mkWiden mkPairSwap}
 if { $vtest == 1 } {
-    find_regexp mkWiden.v {parameter in\_w \= 1\;}
-    find_regexp mkWiden.v {parameter out\_w \= 1\;}
+    find_regexp mkWiden.v {parameter in\_w \= 2\;}
+    find_regexp mkWiden.v {parameter out\_w \= 2\;}
     find_regexp mkPairSwap.v {input  \[a\_w \+ b\_w \- 1 \: 0\] swap\_1\;}
     find_regexp mkPairSwap.v {output \[a\_w \+ b\_w \- 1 \: 0\] swap\;}
 }
@@ -39,7 +39,7 @@ test_veri_only_bsv_modules ShiftRegBVI {mkShiftReg}
 test_c_veri_bsv_modules AluSliceBSV {mkShiftReg mkSplitJoin}
 if { $vtest == 1 } {
     find_regexp mkSplitJoin.v {parameter hi\_w \= 1\;}
-    find_regexp mkSplitJoin.v {parameter lo\_w \= 1\;}
+    find_regexp mkSplitJoin.v {parameter lo\_w \= 2\;}
     find_regexp mkSplitJoin.v {output \[2 \* hi\_w \- 1 \: 0\] dupHi\;}
 }
 

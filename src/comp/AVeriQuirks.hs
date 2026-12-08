@@ -20,7 +20,7 @@ import Prim
 import DefProp(defPropsHasNoCSE)
 import ASyntax
 import ASyntaxUtil
-import VModInfo(VArgInfo(..))
+import VModInfo(VArgInfo(..), isParam)
 import BackendNamingConventions(isInlinedRegInst)
 import ForeignFunctions(isAVId, fromAVId)
 -- import AOpt(aOptBoolExpr)
@@ -143,7 +143,7 @@ aQDef (ADef i t e p) = do
 -- whose parameters become expressions in the module body.
 aQInst :: Bool -> AVInst -> QQState AVInst
 aQInst inlinedReg avi = do
-  let aQArg (Param _, e) | not inlinedReg = return e
+  let aQArg (ai, e) | isParam ai && not inlinedReg = return e
       aQArg (_, e) = aQExp False e
   args' <- mapM aQArg (getInstArgs avi)
   return (avi { avi_iargs = args' })

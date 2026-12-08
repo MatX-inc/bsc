@@ -56,6 +56,7 @@ package Prelude(
         primConcat, primSplit, PrimPair(..),
         primOrd, primChr,
         primValueOf,
+        primIsZeroWidth,
         primStringOf,
         StringProxy,
         _when_,
@@ -2012,7 +2013,7 @@ vMkReg v =
 --@ \end{libverbatim}
 mkReg :: (IsModule m c, Bits a sa) => a -> m (Reg a)
 mkReg v = liftModule $
-  if valueOf sa == 0 then
+  if primIsZeroWidth (valueOf sa) then
     module
       interface
         _read = unpack 0
@@ -2047,7 +2048,7 @@ vMkRegU =
 --@ \end{libverbatim}
 mkRegU :: (IsModule m c, Bits a sa) => m (Reg a)
 mkRegU = liftModule $
-  if valueOf sa == 0 then
+  if primIsZeroWidth (valueOf sa) then
     module
       interface
         _read = unpack 0
@@ -2082,7 +2083,7 @@ vMkRegA v =
 --@ \end{libverbatim}
 mkRegA :: (IsModule m c, Bits a sa) => a -> m (Reg a)
 mkRegA v = liftModule $
-  if valueOf sa == 0 then
+  if primIsZeroWidth (valueOf sa) then
     module
       interface
         _read = unpack 0
@@ -3088,6 +3089,13 @@ primitive primChr :: Bit n -> a
 
 -- The value n, i.e., the size of the bit vector
 primitive primValueOf :: Bit n -> Integer
+
+-- Hardware width-existence test for zero-width-aware primitives.
+-- Returns True at concrete 0; for symbolic widths, checks the proviso domain
+-- and records a >= 1 width requirement when selecting the non-zero branch.
+primitive primIsZeroWidth_ :: Integer -> Bit 1
+primIsZeroWidth :: Integer -> Bool
+primIsZeroWidth = compose primChr primIsZeroWidth_
 
 -- The string value of a string type (wrapped in a proxy type)
 data (StringProxy :: $ -> *) s = StringProxy
@@ -4839,13 +4847,13 @@ instance (Bits a n, NonEmptyBits n ab, WrapPorts b bb) =>
   unpackPorts p = case splitTuple p of
     (ab, bb) -> (Port (unpack (fromNonEmptyBits ab)), unpackPorts bb)
   savePortTypes _ modName (Cons h t) = do
-    if valueOf n > 0
+    if not (primIsZeroWidth (valueOf n))
       then primSavePortType modName h $ typeOf (_ :: a)
       else return ()
     savePortTypes (_ :: b) modName t
   savePortTypes _ _ Nil = error "savePortTypes: empty port names list"
   filterZeroWidthPorts _ (Cons h t) =
-    if valueOf n > 0
+    if not (primIsZeroWidth (valueOf n))
     then Cons h (filterZeroWidthPorts (_ :: b) t)
     else filterZeroWidthPorts (_ :: b) t
   filterZeroWidthPorts _ Nil = error "filterZeroWidthPorts: empty port names list"
@@ -4856,7 +4864,7 @@ instance (Bits a n, NonEmptyBits n pb) => WrapPorts (Port a) pb where
   savePortTypes _ modName (Cons h Nil) = primSavePortType modName h $ typeOf (_ :: a)
   savePortTypes _ _ _ = error "savePortTypes: expected one port name"
   filterZeroWidthPorts _ (Cons h Nil) =
-    if valueOf n > 0 then Cons h Nil else Nil
+    if not (primIsZeroWidth (valueOf n)) then Cons h Nil else Nil
   filterZeroWidthPorts _ _ = error "filterZeroWidthPorts: expected one port name"
 
 instance WrapPorts () () where

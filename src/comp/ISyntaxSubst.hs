@@ -324,6 +324,7 @@ etSubstIConInfo _ _ ii@(ICValue { }) = Unchanged
 -- the held expressions are heap references; too late to substitute
 etSubstIConInfo _ _ ii@(ICLazyPack { }) = Unchanged
 etSubstIConInfo _ _ ii@(ICLazyUnpack { }) = Unchanged
+etSubstIConInfo _ _ ii@(ICSize { }) = Unchanged
 -- Catch-all: substitute iConType only
 -- We do not have special handling for ICStateVar because we do not enter the
 -- IStateVar it contains. This is because we don't want the IStateVars in ICStateVars

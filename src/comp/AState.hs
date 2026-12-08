@@ -590,6 +590,7 @@ aState' flags pps schedule_info apkg = do
                            aspkg_inout_values    = iot_defs,
                            aspkg_foreign_calls   = fblocks' ,
                            aspkg_inlined_ports   = [],
+                           aspkg_size_reqs       = apkg_size_reqs apkg,
                            aspkg_signal_info     = signal_info,
                            aspkg_comment_info    = comment_info }
 

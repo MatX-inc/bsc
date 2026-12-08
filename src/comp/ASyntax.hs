@@ -163,6 +163,8 @@ data APackage = APackage {
     apkg_backend :: Maybe Backend,
             -- size parameters (names in verilog)
     apkg_size_params :: [AId],
+            -- numeric requirements on size parameters recorded during synthesis
+    apkg_size_reqs :: [SizeReq],
             -- package inputs (ports and parameters)
             -- in the order described by wireinfo
             -- (i.e. clock, reset, inouts, provided method arguments,
@@ -195,8 +197,8 @@ data APackage = APackage {
     } deriving (Eq, Show)
 
 instance NFData APackage where
-    rnf (APackage n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17) =
-        rnf17 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17
+    rnf (APackage n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17 n18) =
+        rnf18 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17 n18
 
 getAPackageFieldInfos :: APackage -> [VFieldInfo]
 getAPackageFieldInfos = map aif_fieldinfo . apkg_interface
@@ -265,6 +267,8 @@ data ASPackage = ASPackage {
         -- parameters (names in Verilog)
         -- (i.e. module args generated as params, size parameters)
         aspkg_parameters :: [AInput],
+        -- numeric requirements on size parameters (for header comments & defaults)
+        aspkg_size_reqs :: [SizeReq],
         -- package outputs (output clocks/resets, method results/RDY)
         aspkg_outputs :: [AOutput],
         -- package inputs (input clocks/resets, method args/EN, module args)
@@ -293,8 +297,8 @@ data ASPackage = ASPackage {
         deriving (Eq, Show)
 
 instance NFData ASPackage where
-    rnf (ASPackage n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14) =
-        rnf14 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14
+    rnf (ASPackage n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15) =
+        rnf15 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15
 
 data ASPSignalInfo = ASPSignalInfo {
         -- input params, ports, clocks, and resets are all in one list
@@ -1504,7 +1508,7 @@ ppVTI :: PDetail -> (VModInfo, [AExpr], [(AId, Integer)]) -> Doc
 ppVTI d (vi, es, ns) = sep [pPrint d 0 (vName vi), pPrint d 0 vi, pPrint d 0 es, pPrint d 0 ns]
 
 instance PPrint ASPackage where
-    pPrint d p pack@(ASPackage mi fmod ps exps is ios ss sos ds iods fs ws ids cmap) =
+    pPrint d p pack@(ASPackage mi fmod ps _sreqs exps is ios ss sos ds iods fs ws ids cmap) =
         (text "ASPackage" <+> ppId d mi <> if fmod then text " -- function" else text "") $+$
         text "-- ASPackage parameters" $+$
         (text "" <+> sep (map (pPrint d 0) ps) <> text ";") $+$

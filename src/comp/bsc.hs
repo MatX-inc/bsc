@@ -958,10 +958,11 @@ genModule
     -- the amod doesn't change beyond this point
     let amod_final = amod_no_undet
 
-    -- save wireinfo (including synthesized size parameters for the wrapper's CmoduleVerilog)
+    -- save wireinfo (including synthesized size parameters and their requirements for the wrapper's CmoduleVerilog)
     let raw_wireinfo = apkg_external_wires amod_final
-        size_param_wargs = [ Param (VName (getIdBaseString p)) | p <- apkg_size_params amod_final ]
-        wireinfo = raw_wireinfo { wArgs = size_param_wargs ++ wArgs raw_wireinfo }
+        size_param_wargs = [ SizeParam (VName (getIdBaseString p)) | p <- apkg_size_params amod_final ]
+        wireinfo = raw_wireinfo { wArgs = size_param_wargs ++ wArgs raw_wireinfo
+                                , wSizeReqs = apkg_size_reqs amod_final }
     let fieldinfo = getAPackageFieldInfos amod_final
 
     blurb <- mkGenFileHeader flags

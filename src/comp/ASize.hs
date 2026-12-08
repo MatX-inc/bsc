@@ -22,9 +22,11 @@ module ASize (
     LitKind(..),
     litKindName,
     minBits,
+    litKindRange,
     SizeReason(..),
     SizeReq(..),
     ppSizeReqCond,
+    showSizeReqCond,
     ppSizeReason
 ) where
 
@@ -44,7 +46,8 @@ import IdPrint ()
 import LinForm (LinForm(..), constLF, atomLF, addLF, subLF, scaleLF,
                 isConstLF, termsLF, constPartLF, normMaxMin)
 import PPrint
-import Position (Position)
+import Position (Position(..))
+import FStringCompat (getFString)
 import Util (itos, divC, log2)
 
 -- Bit-width and array-length expressions in ASyntax and VModInfo.
@@ -404,6 +407,14 @@ minBits LKInt v
     | v > 0     = Just (1 + log2 (v + 1))
     | otherwise = Just (1 + log2 (-v))
 
+-- Inclusive (minVal, maxVal) range of values representable in `k >= 0` bits
+-- under the given LitKind.
+litKindRange :: LitKind -> Integer -> (Integer, Integer)
+litKindRange _ k | k <= 0 = (0, 0)
+litKindRange LKBit  k = (-(2 ^ (k - 1)), 2 ^ k - 1)
+litKindRange LKUInt k = (0,              2 ^ k - 1)
+litKindRange LKInt  k = (-(2 ^ (k - 1)), 2 ^ (k - 1) - 1)
+
 -- Provenance of a numeric requirement recorded during elaboration/codegen.
 data SizeReason
     = SRNonZeroWidth !String
@@ -431,6 +442,16 @@ data SizeReq = SizeReq {
     sr_reason :: !SizeReason
 } deriving (Eq, Show, Generic.Data)
 
+-- Deterministic Ord independent of FString intern order.
+instance Ord SizeReq where
+    compare r1 r2 =
+        case compare (sr_lhs r1, sr_rhs r1, sr_reason r1)
+                     (sr_lhs r2, sr_rhs r2, sr_reason r2) of
+          EQ -> compare (posKey (sr_pos r1)) (posKey (sr_pos r2))
+          o  -> o
+      where
+        posKey p = (getFString (pos_file p), pos_line p, pos_column p)
+
 instance NFData SizeReq where
     rnf (SizeReq l r p rsn) = rnf4 l r p rsn
 
@@ -441,6 +462,12 @@ ppSizeReqCond d req =
           pPrint d 0 rhs <+> text "<=" <+> text (itos n)
       (lhs, rhs) ->
           pPrint d 0 lhs <+> text ">=" <+> pPrint d 0 rhs
+
+showSizeReqCond :: SizeReq -> String
+showSizeReqCond req =
+    case reverse (pretty 100000 100000 (ppSizeReqCond PDReadable req)) of
+      ('\n':rs) -> reverse rs
+      rs        -> reverse rs
 
 ppSizeReason :: SizeReason -> String
 ppSizeReason (SRNonZeroWidth what) = what ++ " must be at least 1 bit"

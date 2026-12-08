@@ -96,6 +96,7 @@ data PrimOp =
 
         | PrimIsStaticInteger
         | PrimAreStaticBits
+        | PrimIsZeroWidth
 
         | PrimValueOf
         | PrimStringOf
@@ -380,6 +381,7 @@ toPrim i = tp (getIdBaseString i)                -- XXXXX
         tp "primIntBitsToInteger"  = PrimIntBitsToInteger
         tp "primIsStaticInteger" = PrimIsStaticInteger
         tp "primAreStaticBits" = PrimAreStaticBits
+        tp "primIsZeroWidth_" = PrimIsZeroWidth
         tp "primWhen" = PrimWhen
         tp "primValueOf" = PrimValueOf
         tp "primStringOf" = PrimStringOf
@@ -710,6 +712,7 @@ instance NFData PrimOp where
     rnf PrimUIntBitsToInteger = ()
     rnf PrimIsStaticInteger = ()
     rnf PrimAreStaticBits = ()
+    rnf PrimIsZeroWidth = ()
     rnf PrimValueOf = ()
     rnf PrimStringOf = ()
     rnf PrimWhen = ()

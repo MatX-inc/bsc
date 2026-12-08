@@ -621,7 +621,7 @@ tiExpr as td exp@(Cmodule modulePos ms) = do
                         _                             -> err(getPosition exp, EMultipleInterfaces)
       t -> err (getPosition exp, ENoTypeSign (pfpString exp))
 
-tiExpr as td exp@(CmoduleVerilog name ui clks rsts args fields sch ps) = do
+tiExpr as td exp@(CmoduleVerilog name ui clks rsts args fields sch ps reqs) = do
     (nps, name') <- tiExpr as tString name
     v <- newTVar "tiExpr CmoduleVerilog" KStar exp
     eq_ps <- unify exp (TAp tModule v) td
@@ -660,7 +660,8 @@ tiExpr as td exp@(CmoduleVerilog name ui clks rsts args fields sch ps) = do
     -- type-check primitive module argument
     let tiArg (a, e) = do
             ((ps, e'), t) <- case a of
-                          (Param _)    -> tiVerilogParam e
+                          (Param _)     -> tiVerilogParam e
+                          (SizeParam _) -> tiExpr as tInteger e >>= (\res -> return (res, tInteger))
                           (Port _ _ _) -> tiVerilogPort e
                           (ClockArg _) -> tiExpr as tClock e >>= (\res -> return (res, tClock))
                           (ResetArg _) -> tiExpr as tReset e >>= (\res -> return (res, tReset))
@@ -871,7 +872,7 @@ tiExpr as td exp@(CmoduleVerilog name ui clks rsts args fields sch ps) = do
                                         name_str name_pos_str)
                         _ -> do fields' <- mapM (chkVeriIfc self_sb_methods) fields
                                 let e' = CmoduleVerilogT ty name' ui clks rsts
-                                                         ses' fields' sch ps
+                                                         ses' fields' sch ps reqs
                                 return (eq_ps ++ nps {- ++ concat pss -} ++ concat qss, e')
      _ -> err (getPosition exp, ENotAnInterface)
 

@@ -82,12 +82,12 @@ wrapRegFile :: (IsModule m c, Bits i si, Bits a sa) =>
                (Bit si -> Bit si -> Module (VRegFile si sa)) ->
                (i -> i -> m (RegFile i a))
 wrapRegFile modname isWCF vMk l h = liftModule $
-  if valueOf sa == 0 then
+  if primIsZeroWidth (valueOf sa) then
     module
       interface
         upd _ _ = action { }
         sub _ = unpack 0
-  else if valueOf si == 0 then
+  else if primIsZeroWidth (valueOf si) then
     module
       _a :: Reg a
       {-# hide #-}

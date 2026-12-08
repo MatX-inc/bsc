@@ -977,6 +977,11 @@ data ErrMsg =
         | EBSimInoutIfc [String]
         | EBSimInoutArg (Maybe String) [String]
         | EBSimSplitMethods [String]
+        -- size-parameterized module requirement errors
+        -- modName, condition, reason, actualDetail, defPos
+        | ESizeRequirementViolated String String String String Position
+        -- modName, requirement summaries
+        | ESizeRequirementImpossible String [String]
 
         | EDivideByZero
         | EIntegerNegativeExponent
@@ -4140,6 +4145,23 @@ getErrorText (WSVStdIdentExternal name) =
             "and cannot be renamed in the generated Verilog.  Some tools " ++
             "(for example verilator) will fail to parse code that uses " ++
             "this name.  Consider renaming it in the source."))
+
+getErrorText (ESizeRequirementViolated mod_name cond reason detail def_pos) =
+    (Generate 140, empty,
+     s2par ("Instantiation of size-parameterized module " ++ quote mod_name ++
+            " violates numeric requirement " ++ quote cond ++
+            " (" ++ reason ++ ").") $+$
+     text "" $+$
+     (if null detail then empty else text "  " <> text detail) $+$
+     (if def_pos == noPosition
+      then empty
+      else text "  Requirement originated at " <> pPrint PDReadable 0 def_pos <> text "."))
+
+getErrorText (ESizeRequirementImpossible mod_name reqs) =
+    (Generate 141, empty,
+     s2par ("Size-parameterized module " ++ quote mod_name ++
+            " has unsatisfiable numeric requirements:") $+$
+     nest 2 (vcat (map text reqs)))
 
 
 ---------------------------------------------------------------------------

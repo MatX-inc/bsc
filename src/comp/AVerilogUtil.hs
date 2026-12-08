@@ -1102,7 +1102,12 @@ vState  flags rewire_map avinst =
             -- except maybe for readability (where we could drop the 32 if
             -- it's size 32, but only if the value isn't so large that we
             -- want to display it in hex).
-            [ (vIdV vn, {-vDropSize-} ve) | (Param vn, ve) <- arges ]
+            [ (vIdV vn, {-vDropSize-} ve)
+            | (ai, ve) <- arges
+            , vn <- case ai of
+                      Param n     -> [n]
+                      SizeParam n -> [n]
+                      _           -> [] ]
 
         -- dynamic module arguments
         port_ps = [ (vIdV vn, ve) | (Port (vn,_) _ _, ve) <- arges ]

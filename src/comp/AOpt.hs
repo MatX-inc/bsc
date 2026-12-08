@@ -40,7 +40,7 @@ import Flags(Flags,
              keepFires,
              optSched,
              optJoinDefs)
-import VModInfo(VArgInfo(..), vArgs)
+import VModInfo(VArgInfo(..), isParam, vArgs)
 import Position(noPosition)
 import FStringCompat(mkFString)
 import Id
@@ -417,7 +417,7 @@ aOptInstDefs bflgs inst =
       return inst {avi_iargs = newArgs}
 
 aOptInstArg :: BFlags -> VArgInfo -> AExpr -> O AExpr
-aOptInstArg bflgs (Param _) =
+aOptInstArg bflgs ai | isParam ai =
     -- We used to do no optimization on parameters, but we should at least
     -- do constant propagation because don't-care values might have been
     -- replaced with constants; we just need to avoid any opts that might

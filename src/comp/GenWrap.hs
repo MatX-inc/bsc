@@ -35,7 +35,7 @@ import Scheme
 import Assump
 import CType(cTNum, cTStr, tyConArgs, getArrows, cTVarNum, isIfc, getRes, typeclassId, getTyVarId)
 import VModInfo(VSchedInfo, VPathInfo(..), VeriPortProp(..), VArgInfo(..),
-                VFieldInfo(..), VName(..), VWireInfo(..), VPort)
+                isSizeParam, VFieldInfo(..), VName(..), VWireInfo(..), VPort)
 -- GenWrap defines its own versions that expand synonyms and use qualEq
 import Type hiding (isPrimAction, isActionValue, getAVType,
                     isReset, isClock, isInout)
@@ -695,7 +695,7 @@ fixVerilogIfc (ds,ts) d = return ((d:ds),ts)
 fixCModuleVerilog :: Id -> ([CMStmt], [IfcTRec], [CPred]) -> CMStmt -> GWMonad ([CMStmt], [IfcTRec], [CPred])
 fixCModuleVerilog n (ss,ts,ps)
        bdy@(CMStmt (CSBindT p@(CPVar mName) mi pprops cq@(CQType qs ty)
-                            def@(CApply _ [CmoduleVerilog _ _ _ _ aes fs _ _]))) = do
+                            def@(CApply _ [CmoduleVerilog _ _ _ _ aes fs _ _ _]))) = do
    let mStmtSPT = savePortTypeStmt (CVar id_x)
        mStmtSPTO = savePortTypeOfStmt (CVar id_x)
    let saveArgTypes (Port vp _ _, e) = [mStmtSPTO vp e]
@@ -1505,10 +1505,10 @@ mkDef iprags pps (CDef i def_cqt@(CQType _ qt) _) cqt = do
       all_size_vars = nub [ v | TyVar v _ KNum <- tv (ts_k, tr_k) ]
       size_var_map = [ (getIdBaseString v, v) | v <- all_size_vars ]
       size_vars =
-          let leading_params = [ v | Param (VName s) <- take (length all_size_vars) (wArgs wire_info)
-                                   , Just v <- [lookup s size_var_map] ]
-          in  if length leading_params == length all_size_vars
-              then leading_params
+          let size_params = [ v | SizeParam (VName s) <- wArgs wire_info
+                                , Just v <- [lookup s size_var_map] ]
+          in  if length size_params == length all_size_vars
+              then size_params
               else all_size_vars
       ifc_size_vars = nub [ v | TyVar v _ KNum <- tv tr_k ]
       st1 = st0 { symtable = symt }
@@ -1563,7 +1563,7 @@ mkDef iprags pps (CDef i def_cqt@(CQType _ qt) _) cqt = do
               [CHasType (anyExprAt pos) (CQType [] (TAp tBit (cTVarNum v)))]
       size_param_exprs = map mkValueOfExpr size_vars
       -- make the arg port-types, for saving in the module
-      arg_pts = mkArgPortTypes (length size_vars) wire_info arg_ts
+      arg_pts = mkArgPortTypes wire_info arg_ts
   let
       fields' = filter (not . (isRdyToRemoveField (iprags ++ pps))) fields
       veriFields = (map (fixupVeriField (iprags ++ pps) ips) fields')
@@ -1586,15 +1586,16 @@ mkDef iprags pps (CDef i def_cqt@(CQType _ qt) _) cqt = do
 mkDef _ _ def _ = internalError ("GenWrap::mkDef unexpected " ++ show def )
 
 
-mkArgPortTypes :: Int -> VWireInfo -> [CType] -> [(VPort, CType)]
-mkArgPortTypes num_size_params wire_info arg_ts =
+mkArgPortTypes :: VWireInfo -> [CType] -> [(VPort, CType)]
+mkArgPortTypes wire_info arg_ts =
     let
         -- xWrapperModuleVerilog will check that the lists are the same length
-        arg_its = zip (drop num_size_params (wArgs wire_info)) arg_ts
+        arg_its = zip (filter (not . isSizeParam) (wArgs wire_info)) arg_ts
         mkPortType (Port vp _ _, t) = [(vp,t)]
         mkPortType (InoutArg vn _ _, t) = [((vn,[]),t)]
         -- XXX fill in info for the rest?
         mkPortType (Param {}, _) = []
+        mkPortType (SizeParam {}, _) = []
         mkPortType (ClockArg {}, _) = [] -- would need the osc and gate
         mkPortType (ResetArg {}, _) = []
     in

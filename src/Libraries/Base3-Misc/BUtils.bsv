@@ -50,7 +50,7 @@ endfunction
 function Bit#(m) zExtend(Bit#(n) value)
    provisos(Add#(n,m,k));
    Bit#(k) out = zeroExtend(value);
-   if (valueOf(m) == 0)
+   if (primIsZeroWidth(valueOf(m)))
       return ?;
    else
       return out[valueOf(m) - 1:0];
@@ -59,7 +59,7 @@ endfunction
 function Bit#(m) sExtend(Bit#(n) value)
    provisos(Add#(n,m,k));
    Bit#(k) out = signExtend(value);
-   if (valueOf(m) == 0)
+   if (primIsZeroWidth(valueOf(m)))
       return ?;
    else
       return out[valueOf(m) - 1:0];
@@ -76,7 +76,7 @@ endfunction
 function Bit#(m) zExtendLSB(Bit#(n) value)
    provisos( Add#(n,m,k) );
    Bit#(k) out = { value, 0 };
-   if (valueOf(m) == 0)
+   if (primIsZeroWidth(valueOf(m)))
       return ?;
    else
       return out[valueof(k)-1:valueof(n)];

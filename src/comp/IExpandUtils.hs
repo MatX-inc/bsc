@@ -56,7 +56,7 @@ module IExpandUtils(
         newIStateLoc, newIStateLocForRule,
         isNoInlinedFunc, isAggressive, setAggressive,
         getPragmas, setPragmas,
-        getSizeParams, setSizeParams,
+        getSizeDomain, setSizeDomain, modifySizeDomain, recordSizeReqG,
         cleanupFinalRules,
         heapCellToHExpr,
         canLiftCond,
@@ -88,6 +88,8 @@ import Error(internalError, EMsg, ErrMsg(..), ErrorHandle, MsgContext,
              bsError, bsWarning, bsErrorWithContext, bsWarningWithContext,
              bsErrorWithContextNoExit, exitFail, closeOpenHandles)
 import Position
+import ASize(SizeReq(..))
+import SizeDomain(SizeDomain, emptySizeDomain, recordReq, getSizeReqs)
 import SymTab(SymTab, getIfcFlatMethodNames)
 import PreStrings(s_unnamed)
 import FStringCompat
@@ -618,8 +620,8 @@ data GState = GState {
 
         atfCache :: !IATFCache,
 
-        -- symbolic size parameters of the top-level module being elaborated
-        g_size_params :: [Id]
+        -- symbolic size domain and accumulated requirements for the module being elaborated
+        g_size_domain :: !SizeDomain
         }
 
 initGState :: ErrorHandle -> Flags ->
@@ -680,15 +682,27 @@ initGState errh flags symt alldefs atf_cache defId is_noinlined_func pps =
                       badEvaluation = False,
                       aggressive_cond = aggImpConds flags,
                       atfCache = atf_cache,
-                      g_size_params = []
+                      g_size_domain = emptySizeDomain
  }
     in  gs
 
-getSizeParams :: G [Id]
-getSizeParams = gets g_size_params
+getSizeDomain :: G SizeDomain
+getSizeDomain = gets g_size_domain
 
-setSizeParams :: [Id] -> G ()
-setSizeParams ps = modify (\s -> s { g_size_params = ps })
+setSizeDomain :: SizeDomain -> G ()
+setSizeDomain sd = modify (\s -> s { g_size_domain = sd })
+
+modifySizeDomain :: (SizeDomain -> SizeDomain) -> G ()
+modifySizeDomain f = modify (\s -> s { g_size_domain = f (g_size_domain s) })
+
+recordSizeReqG :: SizeReq -> G ()
+recordSizeReqG req = do
+    sd <- getSizeDomain
+    case recordReq req sd of
+      Right sd' -> setSizeDomain sd'
+      Left bad  -> do
+          modName <- getModuleName
+          errG (sr_pos bad, ESizeRequirementImpossible modName [ppReadable bad])
 
 data GOutput a = GOutput { go_clock_domains :: [(ClockDomain, [HClock])],
                            go_resets   :: [HReset],
@@ -704,6 +718,7 @@ data GOutput a = GOutput { go_clock_domains :: [(ClockDomain, [HClock])],
                            go_backend_specific :: Bool,
                            go_ffcallNo :: Int,
                            go_atfCache :: IATFCache,
+                           go_size_reqs :: [SizeReq],
                            goutput :: a }
 
 runG :: ErrorHandle -> Flags ->
@@ -761,6 +776,7 @@ runG errh flags symt alldefs atf_cache defId is_noinlined_func pps gFn =
                      go_backend_specific = backend_specific gs',
                      go_ffcallNo = ffcallNo gs',
                      go_atfCache = atfCache gs',
+                     go_size_reqs = getSizeReqs (g_size_domain gs'),
                      goutput = retval
                     })
 
@@ -3123,8 +3139,9 @@ chkModuleArgument inst_id (e, ws, varginfo) =
        e' <- unheapAllNFNoImp e
        let errmsg =
                case varginfo of
-                   Param _    -> EModParameterDynamic inst_name port_name
-                   ClockArg _ -> EDynamicInputClock inst_name port_name
+                   Param _     -> EModParameterDynamic inst_name port_name
+                   SizeParam _ -> EModParameterDynamic inst_name port_name
+                   ClockArg _  -> EDynamicInputClock inst_name port_name
                    ResetArg _ -> EDynamicInputReset inst_name port_name
                    InoutArg {} -> EDynamicArgInout inst_name port_name
                    Port _ _ _ -> internalError "chkModuleArgument: errmsg"

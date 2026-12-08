@@ -82,6 +82,14 @@ import ITransform(iTransExpr)
 import IOUtil(progArgs)
 import ISyntaxXRef(mapIExprPosition)
 import IStateLoc
+import ASize(ASize(..), SizeReq(..), SizeReason(..), LitKind(..), SizeEvalError(..),
+             litKindName, litKindRange, minBits, showSizeReqCond, ppSizeReason)
+import LinForm(termsLF, constPartLF)
+import SizeDomain(SymAtom(..), SymSize(..), SizeDomain(..), CmpOp(..), Itv(..),
+                  ReqViolation(..), emptySizeDomain, mkSizeDomain, iTypeToSymSize,
+                  symSizeToASize, iTypeOpReqs, ssConst, ssAsConst, ssAdd, ssSub,
+                  ssNeg, ssMul, ssQuot, ssRem, ssDiv, ssMod, ssLog2, ssExp2,
+                  evalItv, decideCmp, checkSizeReqsConcreteByName, propagateSizeReqsByName)
 
 -----------------------------------------------------------------------------
 -- Trace Flags
@@ -375,7 +383,7 @@ iExpand errh flags symt alldefs atf_cache is_noinlined_func pps def@(IDef mi _ _
 
       mpdefs = generateMethodPreds ( methodConditions flags ) rules_cleanup
       defs = defs1 ++ mpdefs
-      wi = WireInfo (go_vclockinfo go) (go_vresetinfo go) varginfo
+      wi = WireInfo (go_vclockinfo go) (go_vresetinfo go) varginfo []
       comments_map = go_comments_map go
       mbe = if (go_backend_specific go)
             then Just $ fromJustOrErr "iExpand: backend" (backend flags)
@@ -387,6 +395,7 @@ iExpand errh flags symt alldefs atf_cache is_noinlined_func pps def@(IDef mi _ _
                      insts' (go_port_types go)
                      defs rules_cleanup ifc'
                      (go_ffcallNo go) comments_map
+                     (go_size_reqs go)
       -- if preserving method conditions, then remove the book-keeping info
       imod = removeInlinedPositions flags imod0
 
@@ -617,6 +626,7 @@ removeInlinedPositions flags imod0 =
     rmConInfo ic@(ICAttrib {}) = ic
     rmConInfo ic@(ICPosition {}) = ic
     rmConInfo ic@(ICType {}) = ic
+    rmConInfo ic@(ICSize {}) = ic
 
     rmClock :: HClock -> HClock
     rmClock c = c { ic_wires = rmExpr (ic_wires c) }
@@ -824,8 +834,8 @@ iExpandModuleDef (IDef i t e _) = do
     -- (putting the top-level method names into scope)
     pushTopModuleSchedNameScope t
 
-    (iks, e_stripped) <- prepareParameterizedModule i t e
-    setSizeParams (map fst iks)
+    (iks, sd0, e_stripped) <- prepareParameterizedModule i t e
+    setSizeDomain sd0
     fmod <- isNoInlinedFunc
     pps <- getPragmas
 
@@ -941,18 +951,17 @@ iExpandModuleDef (IDef i t e _) = do
 numericProvisoIds :: [Id]
 numericProvisoIds = [idAdd, idMul, idDiv, idLog, idMax, idMin, idNumEq]
 
-iTExp :: IType
-iTExp = ITCon idTExp (IKNum `IKFun` IKNum) TIabstract
-
 orderedFTVars :: IType -> [Id]
-orderedFTVars ty = nub (go [] ty)
+orderedFTVars ty = reverse (fst (go S.empty [] S.empty ty))
   where
-    go bound (ITVar v)
-        | v `elem` bound = []
-        | otherwise      = [v]
-    go bound (ITAp f a) = go bound f ++ go bound a
-    go bound (ITForAll v _ b) = go (v : bound) b
-    go _ _ = []
+    go bound acc seen (ITVar v)
+        | S.member v bound || S.member v seen = (acc, seen)
+        | otherwise                           = (v : acc, S.insert v seen)
+    go bound acc seen (ITAp f a) =
+        let (acc1, seen1) = go bound acc seen f
+        in  go bound acc1 seen1 a
+    go bound acc seen (ITForAll v _ b) = go (S.insert v bound) acc seen b
+    go _ acc seen _ = (acc, seen)
 
 -- Prepare a size-polymorphic synthesized module for symbolic elaboration:
 -- 1. Strip leading type lambdas (ILAM v IKNum) and numeric proviso dictionary
@@ -964,9 +973,11 @@ orderedFTVars ty = nub (go [] ty)
 --    using type-level numeric operators (TAdd, TSub, TMul, TDiv, TLog, TExp,
 --    TMax, TMin) via solveNumericProvisos, and substitute those solutions into
 --    the module body.
--- 4. Replace the zero-method numeric proviso dictionary arguments with empty
+-- 4. Build the module's initial SizeDomain from the size parameters, solved
+--    auxiliary variable RHSs (each KNum >= 0), and substituted provisos.
+-- 5. Replace the zero-method numeric proviso dictionary arguments with empty
 --    ICTuple constructors so elaboration can proceed to the value lambdas.
-prepareParameterizedModule :: Id -> IType -> HExpr -> G ([(Id, IKind)], HExpr)
+prepareParameterizedModule :: Id -> IType -> HExpr -> G ([(Id, IKind)], SizeDomain, HExpr)
 prepareParameterizedModule modId modType modExpr0 = do
     modExpr <- evaleUH modExpr0
     when (not (null (getNonSynthTypes modExpr))) $
@@ -984,7 +995,7 @@ prepareParameterizedModule modId modType modExpr0 = do
     when (any (\(_, _, cls_id, _) -> cls_id `notElem` numericProvisoIds) dict_lams) $
         errG (reportNonSynthTypeInModuleArg modId modExpr)
     if null ty_vars && null dict_lams
-      then return ([], modExpr)
+      then return ([], emptySizeDomain, modExpr)
       else do
         let dropAllForAll (ITForAll _ _ b) = dropAllForAll b
             dropAllForAll b = b
@@ -992,8 +1003,8 @@ prepareParameterizedModule modId modType modExpr0 = do
             ty_var_ids = map fst ty_vars
             size_params = filter (`elem` ty_var_ids) (orderedFTVars mod_ty)
             aux_vars = [ v | v <- ty_var_ids, v `notElem` size_params ]
-        sols <- solveNumericProvisos modId (S.fromList size_params) aux_vars
-                  [ (cls_id, cls_args) | (_, _, cls_id, cls_args) <- dict_lams ]
+            raw_provisos = [ (cls_id, cls_args) | (_, _, cls_id, cls_args) <- dict_lams ]
+        (sols, subst_provisos) <- solveNumericProvisos modId (S.fromList size_params) aux_vars raw_provisos
         let applyTySols ty = foldl' (\acc (v, s) -> tSubst v s acc) ty sols
             body_ty_subst = foldl' (\acc (v, s) -> etSubst v s acc) body_core sols
             mkEmptyDict d_id d_ty =
@@ -1002,12 +1013,18 @@ prepareParameterizedModule modId modType modExpr0 = do
             body_final = foldl' (\acc (d_id, d_ty, _, _) -> eSubst d_id (mkEmptyDict d_id d_ty) acc)
                                 body_ty_subst dict_lams
             iks = [ (p, IKNum) | p <- size_params ]
-        return (iks, body_final)
+            sd0 = mkSizeDomain (getPosition modId) size_params (map snd sols) subst_provisos
+        return (iks, sd0, body_final)
 
-solveNumericProvisos :: Id -> S.Set Id -> [Id] -> [(Id, [IType])] -> G [(Id, IType)]
+solveNumericProvisos :: Id -> S.Set Id -> [Id] -> [(Id, [IType])]
+                     -> G ([(Id, IType)], [(Id, [IType])])
 solveNumericProvisos modId known0 unsolved0 provisos = go known0 unsolved0 []
   where
-    go _ [] sols = return (reverse sols)
+    go _ [] sols =
+        let sols' = reverse sols
+            applySols ty = foldl' (\acc (v, s) -> tSubst v s acc) ty sols'
+            subst_provisos = [ (cls_id, map applySols args) | (cls_id, args) <- provisos ]
+        in  return (sols', subst_provisos)
     go known unsolved sols =
         let applySols ty = foldl' (\acc (v, s) -> tSubst v s acc) ty (reverse sols)
             provisos' = [ (cls_id, map applySols args) | (cls_id, args) <- provisos ]
@@ -1046,9 +1063,11 @@ solveNumericProvisos modId known0 unsolved0 provisos = go known0 unsolved0 []
         | cls_id == idMin =
             [ ITAp (ITAp iTMin a) b | c == ITVar v ]
     solveOne v cls_id [a, b]
+        -- Note: Log a b means b = ceil(log2 a), which uniquely determines b
+        -- from a, but does NOT uniquely determine a from b (e.g. Log 3 2 and
+        -- Log 4 2 both hold). Only solve b from a.
         | cls_id == idLog =
-            [ ITAp iTLog a | b == ITVar v ] ++
-            [ ITAp iTExp b | a == ITVar v ]
+            [ ITAp iTLog a | b == ITVar v ]
         | cls_id == idNumEq =
             [ b | a == ITVar v ] ++
             [ a | b == ITVar v ]
@@ -1826,16 +1845,19 @@ handlePrim isMFix (curClk, curRstn) ns p
             {- else -} mapAndUnzipM (iExpandSubmodArg inst_id) (zip vargs es)
         (estr, _) <- evalString name
         let info = (vInfo x) { vName = VName estr }
-        --traceM ("new " ++ show x ++ "\n" ++ ppReadable es ++ ppReadable es')
-        when doDebug $ do es'' <- mapM unheapAll es'
+        -- Validate/propagate any numeric size parameter requirements and lower
+        -- SizeParam arguments from exact Integer (ICInt/ICSize) to Bit#(32).
+        es_final <- checkAndLowerSizeParams inst_id estr info vargs es'
+        --traceM ("new " ++ show x ++ "\n" ++ ppReadable es ++ ppReadable es_final)
+        when doDebug $ do es'' <- mapM unheapAll es_final
                           traceM ("handlePrim: module: args " ++ ppReadable es'')
-        e <- newState True isImport mod_type (vMethTs x) info ns es'
+        e <- newState True isImport mod_type (vMethTs x) info ns es_final
         -- now that we have the clockmap, we can check the port uses
         let v = case e of
                     (ICon _ (ICStateVar { iVar = v })) -> v
                     _ -> internalError ("handlePrim: ICVerilog: " ++
                                         "newState didn't return ICStateVar")
-        mapM_ (chkModuleArgumentClkRst inst_id v) (zip3 vargs es' port_infos)
+        mapM_ (chkModuleArgumentClkRst inst_id v) (zip3 vargs es_final port_infos)
         return (P p e)
 
 handlePrim isMFix curClkRstn ns p e@(IAps (ICon _ (ICPrim { primOp = PrimSavePortType })) _ [e_mname, e_port, e_type]) = do
@@ -1985,9 +2007,9 @@ updNStateVars n = do
 -- inside ICStateVar in ISyntaxSubst.
 chkStateVarTypes :: Id -> IType -> [[IType]] -> G ()
 chkStateVarTypes i t tss = do
-    sps <- getSizeParams
+    sd <- getSizeDomain
     let allTypes = t : concat tss
-        ftvs = S.unions (map fTVars allTypes) `S.difference` S.fromList sps
+        ftvs = S.unions (map fTVars allTypes) `S.difference` sd_paramSet sd
         atfs = concatMap findATFs allTypes
     when (not (S.null ftvs)) $
         internalError $ "IExpand.newState: state variable " ++
@@ -2288,6 +2310,13 @@ newState b ui t tss vi ns es = do
 --
 iExpandSubmodArg :: Id -> (VArgInfo, HExpr) ->
                  G (HExpr, Maybe (Maybe Id, Maybe Id, HWireSet))
+iExpandSubmodArg inst_id (varg@(SizeParam _), e) = do
+    (_, P p e') <- evalUH e
+    when (p /= pTrue) $ do
+      let varg_id = getVArgInfoName varg
+      deferErrors [(getPosition inst_id,
+                    EModPortHasImplicit (pfpString inst_id) (pfpString varg_id))]
+    return (e', Nothing)
 iExpandSubmodArg inst_id (varg, e) = do
     -- evaluate the argument
     (e', ws) <- evaleNF_ModArg inst_id (varg, e)
@@ -3688,6 +3717,7 @@ conAp' _ (ICLazyUnpack { }) e as = bldApUH' "ICLazyUnpack" e as
 
 -- Constants
 conAp' _ (ICInt { })    e as = bldApUH' "ICInt" e as
+conAp' _ (ICSize { })   e as = bldApUH' "ICSize" e as
 conAp' _ (ICReal { })   e as = bldApUH' "ICReal" e as
 conAp' _ (ICString { }) e as = bldApUH' "ICString" e as
 conAp' _ (ICChar { })   e as = bldApUH' "ICChar" e as
@@ -4068,11 +4098,38 @@ conAp' i (ICPrim _ PrimValueOf) _ [T (ITNum n), _] =
     return $ pExpr $ iMkLitAt (getPosition i) itInteger n
 -- valueOf on a symbolic numeric type expression containing module size parameters
 conAp' i (ICPrim _ PrimValueOf) _ [T t, _]
-    | Just e <- sizeITypeToIntExpr (getPosition i) t =
-    return $ pExpr e
+    | Just ss <- iTypeToSymSize t = do
+    let pos = getPosition i
+    mapM_ recordSizeReqG (iTypeOpReqs pos t)
+    case ssAsConst ss of
+      Just n  -> return $ pExpr $ iMkLitAt pos itInteger n
+      Nothing -> return $ pExpr $ ICon i (ICSize itInteger ss)
 -- valueOf, for non-expanded type operators
 -- errors here because we handle it in evalAp'
 conAp' i (ICPrim _ PrimValueOf) _ [T t, _] = internalError ("PrimValueOf unsimplified: " ++ ppReadable t)
+
+-- Hardware width-existence check used by zero-width-aware Base primitives
+-- (mkReg, mkWire, mkFIFOF, etc.). Concrete widths test n == 0 directly;
+-- symbolic widths consult the proviso domain first, and if undecided record a
+-- non-zero width requirement (>= 1) and select the non-zero hardware branch.
+conAp' i (ICPrim _ PrimIsZeroWidth) fe [E e] = evalStaticOp e itBit1 handleWidth
+  where
+    pos = getPosition i
+    handleWidth (ICon _ (ICInt { iVal = IntLit { ilValue = n } })) =
+        return $ pExpr $ iMkBoolAt pos (n == 0)
+    handleWidth (ICon _ (ICSize { iSizeVal = ss })) = do
+        sd <- getSizeDomain
+        case decideCmp sd CmpEQ ss (ssConst 0) of
+          Just b  -> return $ pExpr $ iMkBoolAt pos b
+          Nothing ->
+            case symSizeToASize (Just sd) ss of
+              Just sz -> do
+                  recordSizeReqG (SizeReq sz (SizeConst 1) pos
+                                          (SRNonZeroWidth "hardware primitive width"))
+                  return $ pExpr $ iMkBoolAt pos False
+              Nothing ->
+                  nfError "primIsZeroWidth" $ mkAp fe [E (ICon i (ICSize itInteger ss))]
+    handleWidth e' = nfError "primIsZeroWidth" $ mkAp fe [E e']
 
 -- stringOf, fast case for ITStr
 conAp' i (ICPrim _ PrimStringOf) _ [T (ITStr s), _] =
@@ -4187,85 +4244,18 @@ conAp' _ (ICPrim _ PrimUnpack) _ (T _ : T _ : E d : rest) =
         unfoldBitsCoercion "PrimUnpack" idUnpack d rest
 
 -- Special case of doPrimOp that checks bounds and keeps the base.
-conAp' tfs (ICPrim _ PrimIntegerToBit) fe [T ty@(ITNum k), E e] = evalStaticOp e (itBitN k) handleInt
-  where handleInt (ICon i (ICInt { iVal = il@(IntLit { ilValue = l, ilWidth = w, ilBase = b }) }))
-            -- if structure tuned to avoid negative exponents in 2^k
-            | k < 0            = err
-            | k == 0 && l /= 0 = err
-            | k == 0           = result
-            | l >= 2^k         = err
-            | l < -(2^(k-1))   = err
-            | otherwise        = result
-          where err = errG (getIdPosition i, EInvalidLiteral "Bit" k (pfpString il))
-                result = return $ pExpr $ iMkLitWBAt (getIdPosition i) (itBitN k) w b (mask k l)
-        -- a module parameter of type Integer or symbolic size expression
-        -- has no literal value at elaboration time; lower it to a Bit#(k)
-        -- expression referencing the Verilog parameter(s)
-        -- (no range check is possible on a symbolic value)
-        handleInt e'
-            | Just be <- intExprToBitExpr (getIExprPosition fe) ty e' =
-                return $ pExpr be
-        handleInt e' = nfError "primIntegerToBit" $ mkAp fe [T ty, E e']
-conAp' tfs (ICPrim _ PrimIntegerToBit) fe [T ty, E e]
-  | isNumericIType ty = evalStaticOp e (aitBit ty) handleInt
-  where handleInt (ICon i (ICInt { iVal = IntLit { ilValue = l, ilWidth = w, ilBase = b } })) =
-            return $ pExpr $ iMkLitWBAt (getIdPosition i) (aitBit ty) w b l
-        handleInt e'
-            | Just be <- intExprToBitExpr (getIExprPosition fe) ty e' =
-                return $ pExpr be
-        handleInt e' = nfError "primIntegerToBit" $ mkAp fe [T ty, E e']
+conAp' _ (ICPrim _ PrimIntegerToBit) fe [T ty, E e]
+  | isNumericIType ty = handleIntToBits LKBit "primIntegerToBit" fe ty e
 
 -- Special case of doPrimOp that checks bounds and keeps the base.
 -- XXX we can now implement this in the prelude, with primIntegerToBits
-conAp' tfs (ICPrim _ PrimIntegerToUIntBits) fe [T ty@(ITNum k), E e] = evalStaticOp e (itBitN k) handleInt
-  where handleInt (ICon i (ICInt { iVal = il@(IntLit { ilValue = l, ilWidth = w, ilBase = b }) })) =
-          if k < 0 || l >= 2^k || l < 0 then
-            errG (getIdPosition i, EInvalidLiteral "UInt" k (pfpString il))
-          else
-            return $ pExpr $ iMkLitWBAt (getIdPosition i) (itBitN k) w b (mask k l)
-        -- symbolic Integer module parameter or size expression (see PrimIntegerToBit)
-        handleInt e'
-            | Just be <- intExprToBitExpr (getIExprPosition fe) ty e' =
-                return $ pExpr be
-        handleInt e' = nfError "primIntegerToUIntBits" $ mkAp fe [T ty, E e']
-conAp' tfs (ICPrim _ PrimIntegerToUIntBits) fe [T ty, E e]
-  | isNumericIType ty = evalStaticOp e (aitBit ty) handleInt
-  where handleInt (ICon i (ICInt { iVal = il@(IntLit { ilValue = l, ilWidth = w, ilBase = b }) })) =
-          if l < 0 then
-            errG (getIdPosition i, EInvalidLiteral "UInt" 0 (pfpString il))
-          else
-            return $ pExpr $ iMkLitWBAt (getIdPosition i) (aitBit ty) w b l
-        handleInt e'
-            | Just be <- intExprToBitExpr (getIExprPosition fe) ty e' =
-                return $ pExpr be
-        handleInt e' = nfError "primIntegerToUIntBits" $ mkAp fe [T ty, E e']
+conAp' _ (ICPrim _ PrimIntegerToUIntBits) fe [T ty, E e]
+  | isNumericIType ty = handleIntToBits LKUInt "primIntegerToUIntBits" fe ty e
 
 -- Special case of doPrimOp that checks bounds and keeps the base.
 -- XXX we can now implement this in the prelude, with primIntegerToBits
-conAp' tfs (ICPrim _ PrimIntegerToIntBits) fe [T ty@(ITNum k), E e] = evalStaticOp e (itBitN k) handleInt
-  where handleInt (ICon i (ICInt { iVal = il@(IntLit { ilValue = l, ilWidth = w, ilBase = b }) }))
-            -- structure tuned to avoid negative exponents in 2^k
-            | k < 0            = err
-            | k == 0 && l /= 0 = err
-            | k == 0           = result
-            | l >= 2^(k-1)     = err
-            | l < -(2^(k-1))   = err
-            | otherwise        = result
-          where err = errG (getIdPosition i, EInvalidLiteral "Int" k (pfpString il))
-                result = return $ pExpr $ iMkLitWBAt (getIdPosition i) (itBitN k) w b (mask k l)
-        -- symbolic Integer module parameter or size expression (see PrimIntegerToBit)
-        handleInt e'
-            | Just be <- intExprToBitExpr (getIExprPosition fe) ty e' =
-                return $ pExpr be
-        handleInt e' = nfError "primIntegerToIntBits" $ mkAp fe [T ty, E e']
-conAp' tfs (ICPrim _ PrimIntegerToIntBits) fe [T ty, E e]
-  | isNumericIType ty = evalStaticOp e (aitBit ty) handleInt
-  where handleInt (ICon i (ICInt { iVal = IntLit { ilValue = l, ilWidth = w, ilBase = b } })) =
-            return $ pExpr $ iMkLitWBAt (getIdPosition i) (aitBit ty) w b l
-        handleInt e'
-            | Just be <- intExprToBitExpr (getIExprPosition fe) ty e' =
-                return $ pExpr be
-        handleInt e' = nfError "primIntegerToIntBits" $ mkAp fe [T ty, E e']
+conAp' _ (ICPrim _ PrimIntegerToIntBits) fe [T ty, E e]
+  | isNumericIType ty = handleIntToBits LKInt "primIntegerToIntBits" fe ty e
 
 -- XXX This could go in doPrimOp
 conAp' tfs (ICPrim _ PrimIntegerToString) fe [E e] = evalStaticOp e itString handleInt
@@ -4330,40 +4320,28 @@ conAp' i (ICPrim _ PrimUninitBitArray) fe [T (ITNum len), E pos, E name] = do
       arr = Array.listArray (0, len-1) elems
   return (pExpr (ICon i (ICLazyArray (itBitN len) arr (Just (pos', name')))))
 
-conAp' tfs (ICPrim _ PrimBitToInteger) fe [T ty, E e]
-  | isNumericIType ty = evalStaticOp e itInteger handleInt
-  where handleInt (ICon i ci@(ICInt { iVal = IntLit { ilValue = l } }))
-          | l >= 0 = return $ pExpr $ ICon i (ci { iConType = itInteger })
-        handleInt (ICon i (ICModParam _)) = return $ pExpr $ ICon i (ICModParam itInteger)
-        handleInt e' = nfError "primBitToInteger" $ mkAp fe [T ty, E e']
+conAp' _ (ICPrim _ PrimBitToInteger) fe [T ty, E e]
+  | isNumericIType ty = handleUnsignedBitsToInt "primBitToInteger" fe ty e
 
-conAp' tfs (ICPrim _ PrimUIntBitsToInteger) fe [T ty, E e]
-  | isNumericIType ty = evalStaticOp e itInteger handleInt
-  where handleInt (ICon i ci@(ICInt { iVal = IntLit { ilValue = l } }))
-          | l >= 0 = return $ pExpr $ ICon i (ci { iConType = itInteger })
-        handleInt (ICon i (ICModParam _)) = return $ pExpr $ ICon i (ICModParam itInteger)
-        handleInt e' = do -- traceM "primUIntBitsToInteger";
-                          -- traceM (show e ++ "\n")
-                          -- traceM (show e' ++ "\n")
-                          -- XXX consider EDynamicBits for the PrimIf case
-                          nfError "primUIntBitsToInteger" e'
+conAp' _ (ICPrim _ PrimUIntBitsToInteger) fe [T ty, E e]
+  | isNumericIType ty = handleUnsignedBitsToInt "primUIntBitsToInteger" fe ty e
 
-conAp' tfs (ICPrim _ PrimIntBitsToInteger) fe [T (ITNum k), E e] = evalStaticOp e itInteger handleInt
-  where handleInt (ICon i ci@(ICInt { iVal = v@IntLit {ilValue = l} })) = do
-          if l < 2^(k-1) then
-            return $ pExpr $ ICon i (ci {iConType = itInteger})
-           else
-            return $ pExpr $ ICon i (ci {iConType = itInteger, iVal = v {ilValue = l - 2^k}})
-        handleInt (ICon i (ICModParam _)) = return $ pExpr $ ICon i (ICModParam itInteger)
-        handleInt e' = do -- traceM "primIntBitsToInteger";
-                          -- traceM (show e ++ "\n")
-                          -- traceM (show e' ++ "\n")
-                          -- XXX consider EDynamicBits for the PrimIf case
-                          nfError "primIntBitsToInteger" e'
-conAp' tfs (ICPrim _ PrimIntBitsToInteger) fe [T ty, E e]
+conAp' _ (ICPrim _ PrimIntBitsToInteger) fe [T (ITNum k), E e] = evalStaticOp e itInteger handleInt
+  where handleInt (ICon i ci@(ICInt { iVal = v@IntLit { ilValue = l } })) =
+          if k <= 0 || l < 2^(k-1)
+          then return $ pExpr $ ICon i (ci { iConType = itInteger })
+          else return $ pExpr $ ICon i (ci { iConType = itInteger, iVal = v { ilValue = l - 2^k } })
+        handleInt e' = nfError "primIntBitsToInteger" e'
+conAp' _ (ICPrim _ PrimIntBitsToInteger) fe [T ty, E e]
   | isNumericIType ty = evalStaticOp e itInteger handleInt
-  where handleInt (ICon i ci@(ICInt { })) = return $ pExpr $ ICon i (ci { iConType = itInteger })
-        handleInt (ICon i (ICModParam _)) = return $ pExpr $ ICon i (ICModParam itInteger)
+  where handleInt (ICon i ci@(ICInt { iVal = IntLit { ilValue = l } })) = do
+          let pos = getIdPosition i
+          when (l /= 0) $
+            case (iTypeToSymSize ty >>= symSizeToASize Nothing, minBits LKInt l) of
+              (Just sz, Just m) | m > 0 ->
+                  recordSizeReqG (SizeReq sz (SizeConst m) pos (SRLiteralFit LKInt l))
+              _ -> return ()
+          return $ pExpr $ ICon i (ci { iConType = itInteger })
         handleInt e' = nfError "primIntBitsToInteger" e'
 
 conAp' ci prim@(ICPrim _ PrimSetSelPosition) f (T _ : E pos_e : E res_e : as) = do
@@ -4479,12 +4457,17 @@ conAp' _ prim@(ICPrim _ op) fe@(ICon prim_id _) [E e]
             Just (Left errmsg) -> errG (pos, errmsg)
             Nothing -> internalError ("IExpand.conAp' - can't calculate: " ++
                                       ppReadable (op, e'))
-                     | isSymIntOp op && isSymIntExpr e' =
-          return $ pExpr $ mkAp fe [E e']
-                     | otherwise = nfError "integer/realPrim 1" $ mkAp fe [E e']
-        -- if we touch a module parameter we can't evaluate further
-        -- handleLit e' | isIConParam e' = nfError $ mkAp fe [E e']
-        -- handleLit e' = return $ pExpr $ mkAp fe [E e']
+        handleLit (ICon _ (ICSize { iSizeVal = ss })) =
+          case op of
+            PrimIntegerNeg  -> mkICSizeResult pos (ssNeg ss)
+            PrimIntegerLog2 -> do
+                sd <- getSizeDomain
+                case symSizeToASize (Just sd) ss of
+                  Just sz -> recordSizeReqG (SizeReq sz (SizeConst 1) pos (SRTypeOp "log2"))
+                  Nothing -> return ()
+                mkICSizeResult pos (ssLog2 ss)
+            _ -> nfError "integer/realPrim 1" $ mkAp fe [E (ICon prim_id (ICSize itInteger ss))]
+        handleLit e' = nfError "integer/realPrim 1" $ mkAp fe [E e']
         resType = dropArrows 1 (iConType prim)
 
 -- Dynamically unfold and evaluate integer/real primitives of two arguments
@@ -4501,16 +4484,12 @@ conAp' _ prim@(ICPrim _ op) fe@(ICon prim_id _) [E e1, E e2]
             Just (Left errmsg) -> errG (pos, errmsg)
             Nothing -> internalError ("IExpand.conAp' - can't calculate: " ++
                                       ppReadable (op, e1', e2'))
-                           | Just b <- evalSymIntCmp op e1' e2' =
-          return $ pExpr $ iMkBoolAt pos b
-                           | isSymIntOp op &&
-                             ((isSymIntExpr e1' && (isSymIntExpr e2' || isSymIConInt e2')) ||
-                              (isSymIConInt e1' && isSymIntExpr e2')) =
-          return $ pExpr $ mkAp fe [E e1', E e2']
-                           | otherwise = nfError "integer/realPrim 2" $ mkAp fe [E e1', E e2']
-        -- if we touch a module parameter, we can't evaluate further
-        -- handleLit2 e1' e2' | isIConParam e1 || isIConParam e2 = nfError $ mkAp fe [E e1', E e2']
-        -- handleLit2 e1' e2' = return $ pExpr $ mkAp fe [E e1', E e2']
+        handleLit2 e1' e2'
+            | (isIConSize e1' || isIConSize e2')
+            , Just s1 <- exprAsSymSize e1'
+            , Just s2 <- exprAsSymSize e2' =
+              evalSymIntBinOp pos op fe e1' e2' s1 s2
+        handleLit2 e1' e2' = nfError "integer/realPrim 2" $ mkAp fe [E e1', E e2']
         resType = dropArrows 2 (iConType prim)
 
 -- Strict primitives
@@ -6365,277 +6344,313 @@ reportNonSynthTypeInMethod modId methId methExpr =
                      mkEMsg v
 
 
-sizeITypeToIntExpr :: Position -> IType -> Maybe HExpr
-sizeITypeToIntExpr pos (ITNum n) = Just (iMkLitAt pos itInteger n)
-sizeITypeToIntExpr pos (ITVar v) =
-    Just (ICon (setIdPosition pos v) (ICModParam itInteger))
-sizeITypeToIntExpr pos (ITAp (ITAp (ITCon op _ _) t1) t2) = do
-    e1 <- sizeITypeToIntExpr pos t1
-    e2 <- sizeITypeToIntExpr pos t2
-    let mkIntBinOp prim_id prim_op a b =
-            let ty = itInteger `itFun` (itInteger `itFun` itInteger)
-            in  IAps (ICon prim_id (ICPrim ty prim_op)) [] [a, b]
-    if op == idTAdd then Just (mkIntBinOp (idPlusAt pos) PrimIntegerAdd e1 e2)
-      else if op == idTSub then Just (mkIntBinOp (idMinusAt pos) PrimIntegerSub e1 e2)
-      else if op == idTMul then Just (mkIntBinOp (idStarAt pos) PrimIntegerMul e1 e2)
-      else if op == idTDiv then
-          let one = iMkLitAt pos itInteger 1
-              num = mkIntBinOp (idMinusAt pos) PrimIntegerSub
-                        (mkIntBinOp (idPlusAt pos) PrimIntegerAdd e1 e2)
-                        one
-          in  Just (mkIntBinOp (idSlashAt pos) PrimIntegerQuot num e2)
-      else if op == idTMax then
-          case evalSymIntCmp PrimIntegerLT e1 e2 of
-            Just True  -> Just e2
-            Just False -> Just e1
-            Nothing -> do
-              b1 <- intExprToBitExpr pos (ITNum 32) e1
-              b2 <- intExprToBitExpr pos (ITNum 32) e2
-              let cnd = IAps icPrimULT [ITNum 32] [b1, b2]
-              return (IAps icIf [itInteger] [cnd, e2, e1])
-      else if op == idTMin then
-          case evalSymIntCmp PrimIntegerLT e1 e2 of
-            Just True  -> Just e1
-            Just False -> Just e2
-            Nothing -> do
-              b1 <- intExprToBitExpr pos (ITNum 32) e1
-              b2 <- intExprToBitExpr pos (ITNum 32) e2
-              let cnd = IAps icPrimULT [ITNum 32] [b1, b2]
-              return (IAps icIf [itInteger] [cnd, e1, e2])
-      else Nothing
-sizeITypeToIntExpr pos (ITAp (ITCon op _ _) t1)
-  | op == idTExp = do
-      e1 <- sizeITypeToIntExpr pos t1
-      let ty = itInteger `itFun` (itInteger `itFun` itInteger)
-          two = iMkLitAt pos itInteger 2
-      return (IAps (ICon (idStarStarAt pos) (ICPrim ty PrimIntegerExp)) [] [two, e1])
-  | op == idTLog = do
-      e1 <- sizeITypeToIntExpr pos t1
-      let ty = itInteger `itFun` itInteger
-          log2_id = mkId pos (mkFString "primIntegerLog2")
-      return (IAps (ICon log2_id (ICPrim ty PrimIntegerLog2)) [] [e1])
-sizeITypeToIntExpr _ _ = Nothing
+-- Symbolic integer / size helpers (ICSize + SizeDomain)
 
-derefHExpr :: HExpr -> HExpr
-derefHExpr (IRefT _ _ _ r) = derefHExpr (heapCellToHExpr (unsafeDerefHeap r))
-derefHExpr (IAps (ICon _ (ICPrim _ PrimWhenPred)) _ [_, e]) = derefHExpr e
-derefHExpr e = e
+exprAsSymSize :: HExpr -> Maybe SymSize
+exprAsSymSize (ICon _ (ICInt { iVal = IntLit { ilValue = n } })) = Just (ssConst n)
+exprAsSymSize (ICon _ (ICSize { iSizeVal = ss }))               = Just ss
+exprAsSymSize _                                                 = Nothing
 
-derefAllHExpr :: HExpr -> HExpr
-derefAllHExpr e0 =
-  case derefHExpr e0 of
-    IAps f ts es -> IAps (derefAllHExpr f) ts (map derefAllHExpr es)
-    e -> e
+mkICSizeResult :: Position -> SymSize -> G PExpr
+mkICSizeResult pos ss =
+    case ssAsConst ss of
+      Just n  -> return $ pExpr $ iMkLitAt pos itInteger n
+      Nothing -> return $ pExpr $ ICon (mkId pos (mkFString "_size")) (ICSize itInteger ss)
 
-isSymIConInt :: HExpr -> Bool
-isSymIConInt = isIConInt . derefHExpr
+evalSymIntBinOp :: Position -> PrimOp -> HExpr -> HExpr -> HExpr
+                -> SymSize -> SymSize -> G PExpr
+evalSymIntBinOp pos op fe e1' e2' s1 s2 =
+    case op of
+      PrimIntegerEQ -> evalCmp CmpEQ
+      PrimIntegerLE -> evalCmp CmpLE
+      PrimIntegerLT -> evalCmp CmpLT
+      PrimIntegerAdd -> mkICSizeResult pos (ssAdd s1 s2)
+      PrimIntegerSub -> mkICSizeResult pos (ssSub s1 s2)
+      PrimIntegerMul -> mkICSizeResult pos (ssMul s1 s2)
+      PrimIntegerQuot -> do
+          checkDivisor "quot"
+          mkICSizeResult pos (ssQuot s1 s2)
+      PrimIntegerRem -> do
+          checkDivisor "rem"
+          mkICSizeResult pos (ssRem s1 s2)
+      PrimIntegerDiv -> do
+          checkDivisor "div"
+          mkICSizeResult pos (ssDiv s1 s2)
+      PrimIntegerMod -> do
+          checkDivisor "mod"
+          mkICSizeResult pos (ssMod s1 s2)
+      PrimIntegerExp
+          | ssAsConst s2 == Just 0 -> return $ pExpr $ iMkLitAt pos itInteger 1
+          | ssAsConst s2 == Just 1 -> mkICSizeResult pos s1
+          | ssAsConst s1 == Just 2 -> do
+              sd <- getSizeDomain
+              case symSizeToASize (Just sd) s2 of
+                Just sz -> recordSizeReqG (SizeReq sz (SizeConst 0) pos (SRTypeOp "exp"))
+                Nothing -> return ()
+              mkICSizeResult pos (ssExp2 s2)
+      _ -> nfError "integer/realPrim 2" $ mkAp fe [E e1', E e2']
+  where
+    evalCmp cmpOp = do
+        sd <- getSizeDomain
+        case decideCmp sd cmpOp s1 s2 of
+          Just b  -> return $ pExpr $ iMkBoolAt pos b
+          Nothing -> nfError "integer/realPrim 2" $ mkAp fe [E e1', E e2']
+    checkDivisor name = do
+        case ssAsConst s2 of
+          Just 0 -> errG (pos, EDivideByZero)
+          Just _ -> return ()
+          Nothing -> do
+              sd <- getSizeDomain
+              case evalItv sd s2 of
+                Itv (Just lo) _ | lo >= 0 ->
+                    case symSizeToASize (Just sd) s2 of
+                      Just sz -> recordSizeReqG (SizeReq sz (SizeConst 1) pos (SRTypeOp name))
+                      Nothing -> return ()
+                _ -> return ()
 
-isSymIntOp :: PrimOp -> Bool
-isSymIntOp PrimIntegerNeg  = True
-isSymIntOp PrimIntegerAdd  = True
-isSymIntOp PrimIntegerSub  = True
-isSymIntOp PrimIntegerMul  = True
-isSymIntOp PrimIntegerQuot = True
-isSymIntOp PrimIntegerRem  = True
-isSymIntOp PrimIntegerExp  = True
-isSymIntOp PrimIntegerLog2 = True
-isSymIntOp _               = False
+-- Shared handler for PrimIntegerToBit / PrimIntegerToUIntBits / PrimIntegerToIntBits
+-- at both concrete (ITNum k) and symbolic (isNumericIType ty) widths.
+handleIntToBits :: LitKind -> String -> HExpr -> IType -> HExpr -> G PExpr
+handleIntToBits lk fname fe ty@(ITNum k) e = evalStaticOp e (itBitN k) handleInt
+  where
+    pos = getIExprPosition fe
+    handleInt (ICon i (ICInt { iVal = il@(IntLit { ilValue = l, ilWidth = w, ilBase = b }) }))
+        | k < 0 || l < lo || l > hi =
+            errG (getIdPosition i, EInvalidLiteral (litKindName lk) k (pfpString il))
+        | otherwise =
+            return $ pExpr $ iMkLitWBAt (getIdPosition i) (itBitN k) w b (mask k l)
+      where (lo, hi) = litKindRange lk k
+    -- A module parameter of type Integer has no literal value at elaboration
+    -- time; re-type the reference at the target size so it lowers to the
+    -- Verilog parameter.
+    handleInt (ICon i (ICModParam it)) | it == itInteger =
+        return $ pExpr $ ICon i (ICModParam (itBitN k))
+    handleInt (ICon _ (ICSize { iSizeVal = ss })) = do
+        sd <- getSizeDomain
+        let (lo, hi) = litKindRange lk k
+        case symSizeToASize (Just sd) ss of
+          Just sz -> do
+              -- For widths < 32 (narrowing casts), record both range bounds.
+              -- For >= 32-bit Bit/Int (standard 32-bit Verilog parameter width),
+              -- skip the +/-2^31..2^32 bounds so routine parameter conversions
+              -- do not emit noisy 32-bit range constraints; UInt still requires >= 0.
+              when (k < 32 || lk == LKUInt) $
+                  recordSizeReqG (SizeReq sz (SizeConst lo) pos (SRNarrowing lk k))
+              when (k < 32) $
+                  recordSizeReqG (SizeReq (SizeConst hi) sz pos (SRNarrowing lk k))
+          Nothing -> return ()
+        if k == 0
+          then return $ pExpr $ iMkLitAt pos (itBitN 0) 0
+          else case symSizeToBitExpr sd pos ty ss of
+                 Just be -> return $ pExpr be
+                 Nothing -> nfError fname $ mkAp fe [T ty, E (ICon (mkId pos (mkFString "_size")) (ICSize itInteger ss))]
+    handleInt e' = nfError fname $ mkAp fe [T ty, E e']
+handleIntToBits lk fname fe ty e = evalStaticOp e (aitBit ty) handleInt
+  where
+    pos = getIExprPosition fe
+    handleInt (ICon i (ICInt { iVal = il@(IntLit { ilValue = l, ilWidth = w, ilBase = b }) })) =
+        case minBits lk l of
+          Nothing ->
+              errG (getIdPosition i, EInvalidLiteral (litKindName lk) 0 (pfpString il))
+          Just m -> do
+              when (m > 0) $
+                case iTypeToSymSize ty >>= symSizeToASize Nothing of
+                  Just sz -> recordSizeReqG (SizeReq sz (SizeConst m) (getIdPosition i) (SRLiteralFit lk l))
+                  Nothing -> return ()
+              return $ pExpr $ iMkLitWBAt (getIdPosition i) (aitBit ty) w b l
+    handleInt (ICon i (ICModParam it)) | it == itInteger =
+        return $ pExpr $ ICon i (ICModParam (aitBit ty))
+    handleInt (ICon _ (ICSize { iSizeVal = ss })) = do
+        sd <- getSizeDomain
+        case symSizeToBitExpr sd pos ty ss of
+          Just be -> return $ pExpr be
+          Nothing -> nfError fname $ mkAp fe [T ty, E (ICon (mkId pos (mkFString "_size")) (ICSize itInteger ss))]
+    handleInt e' = nfError fname $ mkAp fe [T ty, E e']
 
-isSymIntExpr :: HExpr -> Bool
-isSymIntExpr e0 =
-  case derefHExpr e0 of
-    ICon _ (ICModParam it) -> it == itInteger
-    IAps (ICon _ (ICPrim _ op)) [] [e]
-      | isSymIntOp op -> isSymIntExpr e
-    IAps (ICon _ (ICPrim _ op)) [] [e1, e2]
-      | isSymIntOp op ->
-          (isSymIntExpr e1 && (isSymIntExpr e2 || isSymIConInt e2)) ||
-          (isSymIConInt e1 && isSymIntExpr e2)
-    IAps (ICon _ (ICPrim _ PrimIf)) [it] [_, e1, e2]
-      | it == itInteger ->
-          (isSymIntExpr e1 && (isSymIntExpr e2 || isSymIConInt e2)) ||
-          (isSymIConInt e1 && isSymIntExpr e2)
-    _ -> False
+-- Shared handler for PrimBitToInteger / PrimUIntBitsToInteger.
+handleUnsignedBitsToInt :: String -> HExpr -> IType -> HExpr -> G PExpr
+handleUnsignedBitsToInt fname fe ty e = evalStaticOp e itInteger handleInt
+  where
+    handleInt (ICon i ci@(ICInt { iVal = IntLit { ilValue = l } }))
+        | l >= 0 = return $ pExpr $ ICon i (ci { iConType = itInteger })
+    handleInt e' = nfError fname $ mkAp fe [T ty, E e']
 
-evalSymIntCmp :: PrimOp -> HExpr -> HExpr -> Maybe Bool
-evalSymIntCmp op e1 e2
-  | op `elem` [PrimIntegerEQ, PrimIntegerLE, PrimIntegerLT]
-  , (isSymIntExpr e1 && (isSymIntExpr e2 || isSymIConInt e2)) ||
-    (isSymIConInt e1 && isSymIntExpr e2) =
-      let (lo_bnd, hi_bnd) =
-              let (lo1, hi1) = symIntBounds e1
-                  (lo2, hi2) = symIntBounds e2
-              in  ((-) <$> lo1 <*> hi2, (-) <$> hi1 <*> lo2)
-          (minDiff, maxDiff) =
-              case (symIntLinForm e1, symIntLinForm e2) of
-                (Just (c1, m1), Just (c2, m2)) ->
-                    let c = c1 - c2
-                        m = M.filter (/= 0) $
-                            M.unionWith (+) m1 (M.map negate m2)
-                        ks = M.elems m
-                        lo = if all (> 0) ks then Just (c + sum ks) else lo_bnd
-                        hi = if all (< 0) ks then Just (c + sum ks) else hi_bnd
-                    in  (lo, hi)
-                _ -> (lo_bnd, hi_bnd)
-      in  case op of
-            PrimIntegerEQ
-              | minDiff == Just 0 && maxDiff == Just 0 -> Just True
-              | maybe False (> 0) minDiff || maybe False (< 0) maxDiff -> Just False
-              | otherwise -> Nothing
-            PrimIntegerLE
-              | maybe False (<= 0) maxDiff -> Just True
-              | maybe False (> 0) minDiff  -> Just False
-              | otherwise -> Nothing
-            PrimIntegerLT
-              | maybe False (< 0) maxDiff  -> Just True
-              | maybe False (>= 0) minDiff -> Just False
-              | otherwise -> Nothing
-            _ -> Nothing
-evalSymIntCmp _ _ _ = Nothing
+-- Lower a symbolic SymSize into a Bit#(ty) hardware expression referencing
+-- the module's Verilog size parameters.
+symSizeToBitExpr :: SizeDomain -> Position -> IType -> SymSize -> Maybe HExpr
+symSizeToBitExpr sd pos = go
+  where
+    mkLit ty n =
+        let val = case ty of
+                    ITNum k -> mask k n
+                    _       -> n
+        in  iMkLitAt pos (aitBit ty) val
 
-symIntLinForm :: HExpr -> Maybe (Integer, M.Map Id Integer)
-symIntLinForm e0 =
-  case derefHExpr e0 of
-    ICon _ (ICInt { iVal = IntLit { ilValue = n } }) ->
-        Just (n, M.empty)
-    ICon v (ICModParam it)
-      | it == itInteger ->
-        Just (0, M.singleton v 1)
-    IAps (ICon _ (ICPrim _ PrimIntegerNeg)) [] [e] -> do
-        (c, m) <- symIntLinForm e
-        return (-c, M.map negate m)
-    IAps (ICon _ (ICPrim _ PrimIntegerAdd)) [] [e1, e2] -> do
-        (c1, m1) <- symIntLinForm e1
-        (c2, m2) <- symIntLinForm e2
-        return (c1 + c2, M.filter (/= 0) (M.unionWith (+) m1 m2))
-    IAps (ICon _ (ICPrim _ PrimIntegerSub)) [] [e1, e2] -> do
-        (c1, m1) <- symIntLinForm e1
-        (c2, m2) <- symIntLinForm e2
-        return (c1 - c2, M.filter (/= 0) (M.unionWith (+) m1 (M.map negate m2)))
-    IAps (ICon _ (ICPrim _ PrimIntegerMul)) [] [e1, e2] ->
-        case (symIntLinForm e1, symIntLinForm e2) of
-          (Just (c1, m1), Just (c2, m2))
-            | M.null m1 ->
-                if c1 == 0 then Just (0, M.empty)
-                else Just (c1 * c2, M.map (* c1) m2)
-            | M.null m2 ->
-                if c2 == 0 then Just (0, M.empty)
-                else Just (c1 * c2, M.map (* c2) m1)
+    goAtom ty (SAVar v) = Just (ICon (setIdPosition pos v) (ICModParam (aitBit ty)))
+    goAtom ty (SAMul a b) = do
+        b1 <- go ty a
+        b2 <- go ty b
+        return (IAps icPrimMul [ty, ty, ty] [b1, b2])
+    goAtom ty (SACDiv a b) = do
+        num <- go ty (ssAdd (ssAdd a b) (ssConst (-1)))
+        den <- go ty b
+        return (IAps icPrimQuot [ty, ty] [num, den])
+    goAtom ty (SAQuot a b) = do
+        b1 <- go ty a
+        b2 <- go ty b
+        return (IAps icPrimQuot [ty, ty] [b1, b2])
+    goAtom ty (SARem a b) = do
+        b1 <- go ty a
+        b2 <- go ty b
+        return (IAps icPrimRem [ty, ty] [b1, b2])
+    goAtom ty (SADiv a b) =
+        case (evalItv sd a, evalItv sd b) of
+          (Itv (Just la) _, Itv (Just lb) _) | la >= 0 && lb >= 1 -> do
+              b1 <- go ty a
+              b2 <- go ty b
+              return (IAps icPrimQuot [ty, ty] [b1, b2])
           _ -> Nothing
-    _ -> Nothing
+    goAtom ty (SAMod a b) =
+        case (evalItv sd a, evalItv sd b) of
+          (Itv (Just la) _, Itv (Just lb) _) | la >= 0 && lb >= 1 -> do
+              b1 <- go ty a
+              b2 <- go ty b
+              return (IAps icPrimRem [ty, ty] [b1, b2])
+          _ -> Nothing
+    goAtom ty (SALog2 a) = do
+        be <- go (ITNum 32) a
+        let clog2_fc = ICon (mkId pos (mkFString "$clog2"))
+                            (ICForeign { iConType = itNat `itFun` aitBit ty
+                                       , fName = "$clog2"
+                                       , isC = False
+                                       , foports = Nothing
+                                       , fcallNo = Nothing
+                                       , fTyVarNames = []
+                                       })
+        return (IAps clog2_fc [] [be])
+    goAtom ty (SAExp2 a) = do
+        b2 <- go (ITNum 32) a
+        let one = iMkLitAt pos (aitBit ty) 1
+            (k, m) = take2tmpVarIds
+            sl_ty = ITForAll k IKNum (ITForAll m IKNum
+                      (aitBit (ITVar k) `itFun` aitBit (ITVar m) `itFun` aitBit (ITVar k)))
+            sl_con = ICon (setIdPosition pos idPrimSL) (ICPrim sl_ty PrimSL)
+        return (IAps sl_con [ty, ITNum 32] [one, b2])
+    goAtom ty (SAMax a b) = do
+        c1 <- go (ITNum 32) a
+        c2 <- go (ITNum 32) b
+        b1 <- go ty a
+        b2 <- go ty b
+        let cnd = IAps icPrimULT [ITNum 32] [c1, c2]
+        return (IAps icIf [aitBit ty] [cnd, b2, b1])
+    goAtom ty (SAMin a b) = do
+        c1 <- go (ITNum 32) a
+        c2 <- go (ITNum 32) b
+        b1 <- go ty a
+        b2 <- go ty b
+        let cnd = IAps icPrimULT [ITNum 32] [c1, c2]
+        return (IAps icIf [aitBit ty] [cnd, b1, b2])
 
-symIntBounds :: HExpr -> (Maybe Integer, Maybe Integer)
-symIntBounds e0 =
-  case derefHExpr e0 of
-    ICon _ (ICInt { iVal = IntLit { ilValue = n } }) ->
-        (Just n, Just n)
-    ICon _ (ICModParam it)
-      | it == itInteger ->
-        (Just 1, Nothing)
-    IAps (ICon _ (ICPrim _ PrimIntegerNeg)) [] [e] ->
-        let (lo, hi) = symIntBounds e
-        in  (negate <$> hi, negate <$> lo)
-    IAps (ICon _ (ICPrim _ PrimIntegerAdd)) [] [e1, e2] ->
-        let (lo1, hi1) = symIntBounds e1
-            (lo2, hi2) = symIntBounds e2
-        in  ((+) <$> lo1 <*> lo2, (+) <$> hi1 <*> hi2)
-    IAps (ICon _ (ICPrim _ PrimIntegerSub)) [] [e1, e2] ->
-        let (lo1, hi1) = symIntBounds e1
-            (lo2, hi2) = symIntBounds e2
-            lo = case (lo1, lo2, hi2) of
-                   (Just l1, _, Just h2)
-                     | l1 >= 1 && h2 == 1 -> Just (max 0 (l1 - 1))
-                     | l1 >= 1 && h2 >= 2 -> Just (max 1 (l1 - h2))
-                     | otherwise          -> Just (l1 - h2)
-                   (Just l1, Just l2, Nothing) | l1 >= 1 && l2 >= 1 -> Just 1
-                   _ -> Nothing
-        in  (lo, (-) <$> hi1 <*> lo2)
-    IAps (ICon _ (ICPrim _ PrimIntegerMul)) [] [e1, e2]
-      | (Just l1, hi1) <- symIntBounds e1
-      , (Just l2, hi2) <- symIntBounds e2
-      , l1 >= 0 && l2 >= 0 ->
-        (Just (l1 * l2), (*) <$> hi1 <*> hi2)
-    IAps (ICon _ (ICPrim _ PrimIntegerQuot)) [] [e1, e2]
-      | (Just l1, hi1) <- symIntBounds e1
-      , (Just l2, _)   <- symIntBounds e2
-      , l1 >= 1 && l2 >= 1 ->
-        (Just 1, quot <$> hi1 <*> Just l2)
-    IAps (ICon _ (ICPrim _ PrimIntegerExp)) [] [e1, e2]
-      | (Just l1, hi1) <- symIntBounds e1
-      , (Just l2, hi2) <- symIntBounds e2
-      , l1 >= 1 && l2 >= 0 ->
-        (Just (l1 ^ l2), (^) <$> hi1 <*> hi2)
-    IAps (ICon _ (ICPrim _ PrimIntegerLog2)) [] [_] ->
-        (Just 1, Nothing)
-    IAps (ICon _ (ICPrim _ PrimIf)) [it] [_, e1, e2]
-      | it == itInteger ->
-        let (lo1, hi1) = symIntBounds e1
-            (lo2, hi2) = symIntBounds e2
-        in  (min <$> lo1 <*> lo2, max <$> hi1 <*> hi2)
-    _ -> (Nothing, Nothing)
+    scaleAtom ty (atom, k) = do
+        ea <- goAtom ty atom
+        return (if k == 1 then ea else IAps icPrimMul [ty, ty, ty] [mkLit ty k, ea])
 
-intExprToBitExpr :: Position -> IType -> HExpr -> Maybe HExpr
-intExprToBitExpr pos ty e0 =
-  case derefHExpr e0 of
-    ICon i (ICModParam it)
-      | it == itInteger -> Just (ICon i (ICModParam (aitBit ty)))
-    ICon i (ICInt { iVal = IntLit { ilValue = l, ilWidth = w, ilBase = b } }) ->
-      let val = case ty of
-                  ITNum k -> mask k l
-                  _       -> l
-      in  Just (iMkLitWBAt (getIdPosition i) (aitBit ty) w b val)
-    IAps (ICon _ (ICPrim _ PrimIntegerNeg)) [] [e] -> do
-      be <- intExprToBitExpr pos ty e
-      let neg_ty = ITForAll k IKNum (aitBit (ITVar k) `itFun` aitBit (ITVar k))
-          k = take1tmpVarIds
-          icPrimNeg = ICon (idNegateAt pos) (ICPrim neg_ty PrimNeg)
-      return (IAps icPrimNeg [ty] [be])
-    IAps (ICon _ (ICPrim _ PrimIntegerLog2)) [] [e] -> do
-      be <- intExprToBitExpr pos (ITNum 32) e
-      let clog2_fc = ICon (mkId pos (mkFString "$clog2"))
-                          (ICForeign { iConType = itNat `itFun` aitBit ty
-                                     , fName = "$clog2"
-                                     , isC = False
-                                     , foports = Nothing
-                                     , fcallNo = Nothing
-                                     , fTyVarNames = []
-                                     })
-      return (IAps clog2_fc [] [be])
-    IAps (ICon _ (ICPrim _ PrimIf)) [it] [cnd, e1, e2]
-      | it == itInteger -> do
-          b1 <- intExprToBitExpr pos ty e1
-          b2 <- intExprToBitExpr pos ty e2
-          return (IAps icIf [aitBit ty] [derefAllHExpr cnd, b1, b2])
-    IAps (ICon _ (ICPrim _ op)) [] [e1, e2]
-      | op == PrimIntegerAdd -> do
-          b1 <- intExprToBitExpr pos ty e1
-          b2 <- intExprToBitExpr pos ty e2
-          return (IAps icPrimAdd [ty] [b1, b2])
-      | op == PrimIntegerSub -> do
-          b1 <- intExprToBitExpr pos ty e1
-          b2 <- intExprToBitExpr pos ty e2
-          return (IAps icPrimSub [ty] [b1, b2])
-      | op == PrimIntegerMul -> do
-          b1 <- intExprToBitExpr pos ty e1
-          b2 <- intExprToBitExpr pos ty e2
-          return (IAps icPrimMul [ty, ty, ty] [b1, b2])
-      | op == PrimIntegerQuot -> do
-          b1 <- intExprToBitExpr pos ty e1
-          b2 <- intExprToBitExpr pos ty e2
-          return (IAps icPrimQuot [ty, ty] [b1, b2])
-      | op == PrimIntegerRem -> do
-          b1 <- intExprToBitExpr pos ty e1
-          b2 <- intExprToBitExpr pos ty e2
-          return (IAps icPrimRem [ty, ty] [b1, b2])
-      | op == PrimIntegerExp
-      , ICon _ (ICInt { iVal = IntLit { ilValue = 2 } }) <- derefHExpr e1 -> do
-          b2 <- intExprToBitExpr pos (ITNum 32) e2
-          let one = iMkLitAt pos (aitBit ty) 1
-              (k, m) = take2tmpVarIds
-              sl_ty = ITForAll k IKNum (ITForAll m IKNum (aitBit (ITVar k) `itFun` aitBit (ITVar m) `itFun` aitBit (ITVar k)))
-              sl_con = ICon (setIdPosition pos idPrimSL) (ICPrim sl_ty PrimSL)
-          return (IAps sl_con [ty, ITNum 32] [one, b2])
-    _ -> Nothing
+    sumExprs _  []     = internalError "IExpand.symSizeToBitExpr: empty sum"
+    sumExprs ty (x:xs) = foldl' (\acc e -> IAps icPrimAdd [ty] [acc, e]) x xs
+
+    go ty (SymSize lf) = do
+        let c = constPartLF lf
+            (posT, negT) = partition ((> 0) . snd) (termsLF lf)
+        posEs0 <- mapM (scaleAtom ty) posT
+        negEs0 <- mapM (\(a, k) -> scaleAtom ty (a, -k)) negT
+        let posEs = posEs0 ++ [ mkLit ty c    | c > 0 ]
+            negEs = negEs0 ++ [ mkLit ty (-c) | c < 0 ]
+        case (posEs, negEs) of
+          ([], []) -> Just (mkLit ty 0)
+          (ps, []) -> Just (sumExprs ty ps)
+          ([], ns) ->
+              let k = take1tmpVarIds
+                  neg_ty = ITForAll k IKNum (aitBit (ITVar k) `itFun` aitBit (ITVar k))
+                  icPrimNeg = ICon (idNegateAt pos) (ICPrim neg_ty PrimNeg)
+              in  Just (IAps icPrimNeg [ty] [sumExprs ty ns])
+          (ps, ns) -> Just (IAps icPrimSub [ty] [sumExprs ty ps, sumExprs ty ns])
+
+-- Check (or propagate) a child module's numeric size parameter requirements at
+-- instantiation time, and lower SizeParam arguments from exact Integer
+-- (ICInt / ICSize) to Bit#(32) (itNat) for IStateVar.
+checkAndLowerSizeParams :: Id -> String -> VModInfo -> [VArgInfo] -> [HExpr] -> G [HExpr]
+checkAndLowerSizeParams inst_id modName info vargs es
+    | not (any isSizeParam vargs) = return es
+    | otherwise = do
+        let instPos = getPosition inst_id
+            extractSize (SizeParam (VName pname), e) =
+                case e of
+                  ICon _ (ICInt { iVal = IntLit { ilValue = n } }) -> Just (pname, Left n)
+                  ICon _ (ICSize { iSizeVal = ss })                -> Just (pname, Right ss)
+                  _ -> internalError ("IExpand.checkAndLowerSizeParams: unexpected SizeParam expr for " ++
+                                      modName ++ "." ++ pname ++ ": " ++ ppReadable e)
+            extractSize _ = Nothing
+            sizeVals = mapMaybe extractSize (zip vargs es)
+            reqs = vSizeReqs info
+        when (not (null reqs)) $ do
+            let concPairs = [ (pn, n) | (pn, Left n) <- sizeVals ]
+            if length concPairs == length sizeVals
+              then do
+                let viols = checkSizeReqsConcreteByName (M.fromList concPairs) reqs
+                when (not (null viols)) $
+                    errsG (map (mkViolErr instPos modName) viols)
+              else do
+                sd <- getSizeDomain
+                let toASize (pn, Left n)   = Just (pn, SizeConst n)
+                    toASize (pn, Right ss) = fmap (\sz -> (pn, sz)) (symSizeToASize (Just sd) ss)
+                    symMap = M.fromList (mapMaybe toASize sizeVals)
+                case propagateSizeReqsByName instPos modName symMap reqs sd of
+                  Right sd' -> setSizeDomain sd'
+                  Left bad  ->
+                      let condStr = showSizeReqCond bad
+                          reasonStr = ppSizeReason (sr_reason bad)
+                          detailStr = "Contradicted by the enclosing module's provisos or numeric constraints."
+                      in  errG (instPos, ESizeRequirementViolated modName condStr reasonStr detailStr (sr_pos bad))
+        sd <- getSizeDomain
+        zipWithM (lowerArg sd) vargs es
+  where
+    mkViolErr instPos childName (ReqViolation req detail) =
+        let condStr = showSizeReqCond req
+            reasonStr = ppSizeReason (sr_reason req)
+            detailStr = case detail of
+                          Right (vl, vr) ->
+                              case (sr_lhs req, sr_rhs req) of
+                                (SizeConst _, rhs) ->
+                                    "Evaluated " ++ ppString rhs ++ " = " ++ itos vr ++
+                                    ", which exceeds " ++ itos vl ++ "."
+                                (lhs, SizeConst _) ->
+                                    "Evaluated " ++ ppString lhs ++ " = " ++ itos vl ++
+                                    ", which is less than " ++ itos vr ++ "."
+                                (lhs, rhs) ->
+                                    "Evaluated " ++ ppString lhs ++ " = " ++ itos vl ++
+                                    ", which is less than " ++ ppString rhs ++ " = " ++ itos vr ++ "."
+                          Left (SizeEvalUnbound v) ->
+                              "Size parameter " ++ quote (pfpString v) ++ " was not bound."
+                          Left (SizeEvalDivByZero s) ->
+                              "Division by zero while evaluating " ++ ppString s ++ "."
+                          Left (SizeEvalLogNonPos s v) ->
+                              "Non-positive operand (" ++ itos v ++ ") to TLog in " ++ ppString s ++ "."
+                          Left (SizeEvalNegExp s v) ->
+                              "Negative exponent (" ++ itos v ++ ") to TExp in " ++ ppString s ++ "."
+                          Left (SizeEvalHugeExp s v) ->
+                              "Exponent (" ++ itos v ++ ") too large in " ++ ppString s ++ "."
+        in  (instPos, ESizeRequirementViolated childName condStr reasonStr detailStr (sr_pos req))
+
+    lowerArg sd (SizeParam _) e =
+        case e of
+          ICon cid (ICInt { iVal = IntLit { ilValue = n, ilWidth = w, ilBase = b } }) ->
+              return $ iMkLitWBAt (getIdPosition cid) itNat w b (mask 32 n)
+          ICon cid (ICSize { iSizeVal = ss }) ->
+              case symSizeToBitExpr sd (getIdPosition cid) (ITNum 32) ss of
+                Just be -> return be
+                Nothing -> internalError ("IExpand.checkAndLowerSizeParams: cannot lower size param: " ++ ppReadable ss)
+          _ -> internalError ("IExpand.checkAndLowerSizeParams: unexpected arg: " ++ ppReadable e)
+    lowerArg _ _ e = return e
 
 reportNonSynthTypeInModuleArg :: Id -> IExpr a -> EMsg
 reportNonSynthTypeInModuleArg modId modExpr =

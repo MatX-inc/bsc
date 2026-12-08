@@ -29,7 +29,7 @@ vMkRegTwo v =
 --@ \end{libverbatim}
 mkRegTwo :: (IsModule m c, Bits a sa) => a -> m (RegTwo a)
 mkRegTwo v = liftModule $
-  if valueOf sa == 0 then
+  if primIsZeroWidth (valueOf sa) then
     module
       interface
         get = unpack 0
@@ -66,7 +66,7 @@ vMkRegTwoA v =
 --@ \end{libverbatim}
 mkRegTwoA :: (IsModule m c, Bits a sa) => a -> m (RegTwo a)
 mkRegTwoA v = liftModule $
-  if valueOf sa == 0 then
+  if primIsZeroWidth (valueOf sa) then
     module
       interface
         get = unpack 0
@@ -103,7 +103,7 @@ vMkRegTwoU =
 --@ \end{libverbatim}
 mkRegTwoU :: (IsModule m c, Bits a sa) => m (RegTwo a)
 mkRegTwoU = liftModule $
-  if valueOf sa == 0 then
+  if primIsZeroWidth (valueOf sa) then
     module
       interface
         get = unpack 0

@@ -42,6 +42,7 @@ import InlineReg
 import BackendNamingConventions(isInlinedRegInst, isInoutConnect)
 import ForeignFunctions(ForeignFuncMap, mkDPIDeclarations, getDPIInstantiations)
 import qualified GraphWrapper as G
+import SizeDomain(mkSizeDomainFromReqs, minimalAdmissible)
 
 --import Debug.Trace
 --import Util(traces)
@@ -143,8 +144,16 @@ aVerilog errh flags pps aspack ffmap =
         -- XXX should these attach to the main module instead of the
         -- XXX entire file (attached to file in case of multiple modules)
         topmod_comments = [line | PPdoc comment <- pps, line <- lines comment]
+        size_req_comments =
+            case aspkg_size_reqs aspack of
+              []   -> []
+              reqs -> "Size parameter requirements:" :
+                      [ "  " ++ showSizeReqCond r ++
+                        " (" ++ ppSizeReason (sr_reason r) ++ ")"
+                      | r <- reqs ]
         comments_list = filter (not . null)
                             [topmod_comments,
+                             size_req_comments,
                              inlined_submod_comments,
                              inlined_rule_comments]
         trailer = ["",""]
@@ -445,6 +454,12 @@ aVerilog errh flags pps aspack ffmap =
         -- XXX parameters are always given the default value of 0.
         -- XXX might be good to allow the user to specify a default
 
+        sizeParamIds = [ i | (i, ATAbstract c []) <- ps, c == i ]
+        defaultSizeMap =
+            case minimalAdmissible (mkSizeDomainFromReqs sizeParamIds (aspkg_size_reqs aspack)) of
+              Right m -> m
+              Left _  -> M.empty
+
         args :: [VArg]
         args =        [ VAParameter (vId i) r v isStr
                      | (i, t) <- ps,
@@ -457,7 +472,8 @@ aVerilog errh flags pps aspack ffmap =
                                       ATString _ -> (Nothing, VEString "",
                                                      systemVerilogOutput flags)
                                       ATReal -> (Nothing, VEReal 0.0, False)
-                                      ATAbstract c [] | c == i -> (Nothing, VEConst 1, False)
+                                      ATAbstract c [] | c == i ->
+                                          (Nothing, VEConst (M.findWithDefault 1 i defaultSizeMap), False)
                                       _ -> (Nothing, VEConst 0, False) ] ++
                 [ VAInput (vId i) (vSize t)
                      | (i, t) <- is ] ++

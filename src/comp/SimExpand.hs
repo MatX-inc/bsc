@@ -2192,8 +2192,9 @@ simExpandParams errh apkg =
         dmap = M.fromList [ (i, aSubst dmap e) | ADef i _ e _ <- defs ]
         port_ids = [ i | AAI_Port (i,_) <- apkg_inputs apkg ]
 
-        inlineArg (Param {}, expr) = aSubst dmap expr
-        inlineArg (Port {},  expr) = aSubst dmap expr
+        inlineArg (Param {},     expr) = aSubst dmap expr
+        inlineArg (SizeParam {}, expr) = aSubst dmap expr
+        inlineArg (Port {},      expr) = aSubst dmap expr
         inlineArg (_,        expr) = expr
 
         inlineArgs avi =
@@ -2819,6 +2820,7 @@ specializeAPackage spec_name ps vals apkg =
         pos = getPosition (apkg_name apkg)
     in  apkg { apkg_name            = mkId pos (mkFString spec_name)
              , apkg_size_params     = []
+             , apkg_size_reqs       = []
              , apkg_inputs          = map specAbsInput (apkg_inputs apkg)
              , apkg_clock_domains   = [ (cd, map specClock clks)
                                       | (cd, clks) <- apkg_clock_domains apkg ]

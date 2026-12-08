@@ -3616,6 +3616,8 @@ getModPortInfo apkg pps tifc = do
     let
         getModArg (AAI_Port (i,t), Param v) =
             [getPortsModArgParam i t v]
+        getModArg (AAI_Port (i,t), SizeParam v) =
+            [getPortsModArgParam i t v]
         getModArg (AAI_Port (i,t), Port v mclk mrst) =
             getPortsModArgPort ptmap i t v mclk mrst
         getModArg (AAI_Clock {}, ClockArg i) =
@@ -3681,6 +3683,9 @@ getSubmodPortInfo mtifc avi = do
     -- construct port info for a module argument
     let
         getModArg t (Param v) =
+            let i = vName_to_id v
+            in  [getPortsModArgParam i t v]
+        getModArg t (SizeParam v) =
             let i = vName_to_id v
             in  [getPortsModArgParam i t v]
         getModArg t (Port v mclk mrst) =

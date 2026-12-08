@@ -55,7 +55,7 @@ instance PPrint VIOProps where
 
 -- assuming foreign functions do not affect the IO properties
 getIOProps :: Flags -> ASPackage -> (VIOProps, [VPort])
-getIOProps flags ppp@(ASPackage _ _ _ os is ios vs _ ds io_ds fs _ _ _) =
+getIOProps flags ppp@(ASPackage _ _ _ _ os is ios vs _ ds io_ds fs _ _ _) =
         -- returns the VIOProps structure
         -- and a mapping of Verilog port names to their port properties
         (VIOProps ais, [(VName (getIdString i), ps) | (i, _, _, ps) <- ais ])
@@ -273,7 +273,8 @@ getIOProps flags ppp@(ASPackage _ _ _ os is ios vs _ ds io_ds fs _ _ _) =
                          let pprops =
                                  case a of
                                    (Port (_,pps) _ _) -> pps
-                                   (Param _) -> [VPconst] -- XXX?
+                                   (Param _)     -> [VPconst] -- XXX?
+                                   (SizeParam _) -> [VPconst]
                                    arg -> internalError
                                               ("VIOProps wireMap_in: " ++
                                                "unexpected arg: " ++

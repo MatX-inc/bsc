@@ -965,11 +965,12 @@ instance Bin AInout where
 -- Bin VWireInfo
 
 instance Bin VWireInfo where
-    writeBytes (WireInfo clk rst args) = do toBin clk; toBin rst; toBin args
+    writeBytes (WireInfo clk rst args reqs) = do toBin clk; toBin rst; toBin args; toBin reqs
     readBytes = do clk <- fromBin
                    rst <- fromBin
                    args <- fromBin
-                   return (WireInfo clk rst args)
+                   reqs <- fromBin
+                   return (WireInfo clk rst args reqs)
 
 instance Bin VClockInfo where
     writeBytes (ClockInfo in_cs out_cs as ss) =
@@ -987,11 +988,12 @@ instance Bin VResetInfo where
                    return (ResetInfo in_rs out_rs)
 
 instance Bin VArgInfo where
-    writeBytes (Param a)    = do putI 0; toBin a
-    writeBytes (Port a b c) = do putI 1; toBin a; toBin b; toBin c
-    writeBytes (ClockArg a) = do putI 2; toBin a
-    writeBytes (ResetArg a) = do putI 3; toBin a
+    writeBytes (Param a)      = do putI 0; toBin a
+    writeBytes (Port a b c)   = do putI 1; toBin a; toBin b; toBin c
+    writeBytes (ClockArg a)   = do putI 2; toBin a
+    writeBytes (ResetArg a)   = do putI 3; toBin a
     writeBytes (InoutArg a b c) = do putI 4; toBin a; toBin b; toBin c
+    writeBytes (SizeParam a)  = do putI 5; toBin a
     readBytes = do
         i <- getI
         case i of
@@ -1001,6 +1003,7 @@ instance Bin VArgInfo where
           3 -> do a <- fromBin; return (ResetArg a)
           4 -> do a <- fromBin; b <- fromBin; c <- fromBin;
                   return (InoutArg a b c)
+          5 -> do a <- fromBin; return (SizeParam a)
           n -> internalError $ "BinData.Bin(VArgInfo).readBytes: " ++ show n
 
 instance Bin VName where
@@ -1035,6 +1038,41 @@ instance Bin ASize where
           8 -> do a <- fromBin; b <- fromBin; return (SizeMax a b)
           9 -> do a <- fromBin; b <- fromBin; return (SizeMin a b)
           n -> internalError $ "BinData.Bin(ASize).readBytes: " ++ show n
+
+instance Bin LitKind where
+    writeBytes LKBit  = putI 0
+    writeBytes LKUInt = putI 1
+    writeBytes LKInt  = putI 2
+    readBytes = do
+        i <- getI
+        case i of
+          0 -> return LKBit
+          1 -> return LKUInt
+          2 -> return LKInt
+          n -> internalError $ "BinData.Bin(LitKind).readBytes: " ++ show n
+
+instance Bin SizeReason where
+    writeBytes (SRNonZeroWidth s) = do putI 0; toBin s
+    writeBytes (SRLiteralFit k v) = do putI 1; toBin k; toBin v
+    writeBytes (SRNarrowing k w)  = do putI 2; toBin k; toBin w
+    writeBytes (SRTypeOp s)       = do putI 3; toBin s
+    writeBytes SRExtractBounds    = putI 4
+    writeBytes (SRChildReq m r)   = do putI 5; toBin m; toBin r
+    readBytes = do
+        i <- getI
+        case i of
+          0 -> do s <- fromBin; return (SRNonZeroWidth s)
+          1 -> do k <- fromBin; v <- fromBin; return (SRLiteralFit k v)
+          2 -> do k <- fromBin; w <- fromBin; return (SRNarrowing k w)
+          3 -> do s <- fromBin; return (SRTypeOp s)
+          4 -> return SRExtractBounds
+          5 -> do m <- fromBin; r <- fromBin; return (SRChildReq m r)
+          n -> internalError $ "BinData.Bin(SizeReason).readBytes: " ++ show n
+
+instance Bin SizeReq where
+    writeBytes (SizeReq l r p rsn) = do toBin l; toBin r; toBin p; toBin rsn
+    readBytes = do l <- fromBin; r <- fromBin; p <- fromBin; rsn <- fromBin
+                   return (SizeReq l r p rsn)
 
 -- ----------
 -- Bin AType
@@ -1184,11 +1222,11 @@ instance Bin VModInfo where
     writeBytes x = section "VModInfo" $
                    do { toBin (vName x); toBin (vClk x); toBin (vRst x);
                         toBin (vArgs x); toBin (vFields x); toBin (vSched x);
-                        toBin (vPath x); }
+                        toBin (vPath x); toBin (vSizeReqs x); }
     readBytes = do { name <- fromBin; clk <- fromBin; rst <- fromBin;
                      args <- fromBin; meths <- fromBin; sch <- fromBin;
-                     p <- fromBin;
-                     return (mkVModInfo name clk rst args meths sch p); }
+                     p <- fromBin; reqs <- fromBin;
+                     return (mkVModInfoWithReqs name clk rst args meths sch p reqs); }
 
 instance Bin VFieldInfo where
     writeBytes (Method a b c d e f g) =

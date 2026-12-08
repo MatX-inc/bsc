@@ -66,7 +66,7 @@ inlineParams dmap (inst, svar) =
 
         -- for each parameter instantiation argument,
         -- inline variables references in its instantiation expression
-        inlineParam (Param {}, expr) = iSubst dmap expr
+        inlineParam (ai, expr) | isParam ai = iSubst dmap expr
         inlineParam (_, expr) = expr
 
         -- create the new IStateVar to return
@@ -92,7 +92,7 @@ checkParams (inst, svar) =
 
         -- check a single param
         checkParam :: (Integer, VArgInfo, IExpr a) -> [EMsg]
-        checkParam (n, varginfo@(Param {}), expr) =
+        checkParam (n, varginfo, expr) | isParam varginfo =
             if (not (isConstIExpr expr))
             then let port_name = getIdString (getVArgInfoName varginfo)
                      inst_name = getIdString inst

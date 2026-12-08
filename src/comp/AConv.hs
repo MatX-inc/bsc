@@ -3,7 +3,7 @@ module AConv (aConv, aTypeConv, isLocalAId) where
 import Util(itos, headOrErr, initOrErr, lastOrErr, log2, concatMapM, makePairs)
 import qualified Data.Map as M
 import qualified Data.Set as S
-import Control.Monad(when, liftM, forM, zipWithM)
+import Control.Monad(when, liftM, forM, zipWithM, foldM)
 import Control.Monad.Except(throwError)
 import Control.Monad.State(StateT, runStateT, gets, get, put)
 import Control.Monad.Reader(ReaderT, runReaderT, withReaderT, ask)
@@ -34,6 +34,7 @@ import VModInfo(lookupOutputClockWires, lookupOutputResetWire,
                 lookupIfcInoutWire, vArgs, VArgInfo(..))
 import SignalNaming
 import InstNodes(mkInstTree)
+import SizeDomain(mkSizeDomainFromReqs, recordReq, getSizeReqs, checkSatisfiable, aSizeOpReqs)
 
 -- import Wires
 
@@ -73,6 +74,7 @@ data AState = AState {
         ieDefMap :: IEDefMap, -- accumulated definitions
         flags :: Flags, -- to hold the flags on the Monad
         sizeParamSet :: S.Set Id, -- module size parameter Ids
+        sizeReqs :: [SizeReq], -- size requirements collected during AConv
         wmsgs :: [WMsg] -- to hold accumulated warnings
         }
 
@@ -90,6 +92,7 @@ aInitState errh svm flags spset =
              ieDefMap = M.empty,
              flags = flags,
              sizeParamSet = spset,
+             sizeReqs = [],
              wmsgs = []
            }
 
@@ -132,6 +135,10 @@ addDA i e p = do s <- get
 addWarning :: WMsg -> M ()
 addWarning w = do s <- get
                   put (s {wmsgs = w:(wmsgs s)})
+
+addSizeReq :: SizeReq -> M ()
+addSizeReq r = do s <- get
+                  put (s { sizeReqs = r : sizeReqs s })
 
 
 getFlags :: M Flags
@@ -187,7 +194,7 @@ checkForeignInRules method rs =
 
 
 aDo :: IModule a -> M APackage
-aDo imod@(IModule mi fmod be wi ps iks its clks rsts itvs pts idefs rs ifc ffcalNo cmap) = do
+aDo imod@(IModule mi fmod be wi ps iks its clks rsts itvs pts idefs rs ifc ffcalNo cmap imod_reqs) = do
         flags <- getFlags
 
         -- AVInst keeps the types of method ports
@@ -314,20 +321,49 @@ aDo imod@(IModule mi fmod be wi ps iks its clks rsts itvs pts idefs rs ifc ffcal
                                                return (d, acs))
                               clks
 
-        return  (APackage { apkg_name = unQualId (dropGenSuffixId mi),
+        let modName = unQualId (dropGenSuffixId mi)
+            apkg_inps = map aAbstractInput its
+            apkg_insts = aSubst subst_map aitvs
+            apkg_ifcs = aSubst subst_map aifc
+            paramIds = [ i | (i, _) <- iks ]
+
+        aconv_reqs <- gets sizeReqs
+        final_reqs <-
+            if null paramIds
+            then return []
+            else let sweep_reqs = collectAPackageSizeReqs apkg_inps apkg_ifcs apkg_insts local_defs
+                     allRawReqs = imod_reqs ++ reverse aconv_reqs ++ sweep_reqs
+                     baseSd = mkSizeDomainFromReqs paramIds []
+                     addReq r sd =
+                         case recordReq r sd of
+                           Right sd' -> Right sd'
+                           Left bad  -> Left [bad]
+                     res = do sd <- foldM (flip addReq) baseSd allRawReqs
+                              _ <- checkSatisfiable sd
+                              return (getSizeReqs sd)
+                 in  case res of
+                       Right reqs -> return reqs
+                       Left bads  ->
+                           let fmtReq r = showSizeReqCond r ++ " (" ++ ppSizeReason (sr_reason r) ++ ")"
+                           in  throwError (getPosition mi,
+                                           ESizeRequirementImpossible (getIdBaseString modName)
+                                                                      (map fmtReq bads))
+
+        return  (APackage { apkg_name = modName,
                             apkg_is_wrapped = fmod,
                             apkg_backend = be,
-                            apkg_size_params = [ i | (i, k) <- iks ],
-                            apkg_inputs = map aAbstractInput its,
+                            apkg_size_params = paramIds,
+                            apkg_size_reqs = final_reqs,
+                            apkg_inputs = apkg_inps,
                             apkg_external_wires = wi,
                             apkg_external_wire_types = lookupInstPorts Nothing,
                             apkg_clock_domains = clock_domains,
                             apkg_reset_list = reset_list,
-                            apkg_state_instances = aSubst subst_map aitvs,
+                            apkg_state_instances = apkg_insts,
                             apkg_local_defs = local_defs,
                             apkg_rules = aSubst subst_map arule_list,
                             apkg_schedule_pragmas = sps,
-                            apkg_interface = aSubst subst_map aifc,
+                            apkg_interface = apkg_ifcs,
                             apkg_inst_comments = cmap,
                             apkg_inst_tree = mkInstTree imod,
                             apkg_proof_obligations = [] })
@@ -485,8 +521,9 @@ aSExpr e = do
                 return (ASDef t i)
 
 aExprArg :: VArgInfo -> IExpr a -> M AExpr
-aExprArg (Param _) = aExprNoCSE
-aExprArg _         = aExpr
+aExprArg (Param _)     = aExprNoCSE
+aExprArg (SizeParam _) = aExprNoCSE
+aExprArg _             = aExpr
 
 aExprNoCSE :: IExpr a -> M AExpr
 aExprNoCSE e = withReaderT (const True) (aExpr e)
@@ -528,6 +565,7 @@ mkStaticExtractM :: Id -> ASize -> AExpr -> ASize -> ASize -> M AExpr
 mkStaticExtractM i sz2 e' hi lo = do
     let r = hi - lo + 1
         pos = getIdPosition i
+        srcSz = aSize e'
         mkSimple expr = do
             noCSE <- ask
             if noCSE
@@ -535,6 +573,10 @@ mkStaticExtractM i sz2 e' hi lo = do
               else do
                 (aid, ty, _) <- find expr (aType expr) pos
                 return (ASDef ty aid)
+    when (not (isConcreteSize lo && isConcreteSize hi && isConcreteSize srcSz)) $ do
+        addSizeReq (SizeReq lo (SizeConst 0) pos SRExtractBounds)
+        addSizeReq (SizeReq hi lo pos SRExtractBounds)
+        addSizeReq (SizeReq (srcSz - 1) hi pos SRExtractBounds)
     case compareSize r 0 of
       SizeEQ -> return (ASInt i (ATBit sz2) (ilDec 0))
       _ ->
@@ -561,13 +603,23 @@ aExpr exp@(IAps (ICon isel (ICPrim _ PrimSelect)) [ITNum i1, ITNum i2, ITNum i3]
            else
             internalError ("aExpr select: bad bit selection\n" ++
                            ppReadable (getIdPosition isel) ++ ppReadable exp)
-aExpr exp@(IAps (ICon isel (ICPrim _ PrimSelect)) [t1, t2, _] [e])
+aExpr exp@(IAps (ICon isel (ICPrim _ PrimSelect)) [t1, t2, t3] [e])
     | Just k <- iTypeToSizeExpr t1
     , Just i <- iTypeToSizeExpr t2 = do
         e' <- aSExpr e
-        let hi = sizeToAExpr (k + i - 1)
+        let pos = getIdPosition isel
+            hi = sizeToAExpr (k + i - 1)
             lo = sizeToAExpr i
-        return $ APrim isel (ATBit k) PrimExtract [e', hi, lo]
+        if k == SizeConst 0
+          then return $ ASInt isel (ATBit (SizeConst 0)) (ilDec 0)
+          else do
+            case iTypeToSizeExpr t3 of
+              Just tot | not (isConcreteSize k && isConcreteSize i && isConcreteSize tot) -> do
+                  addSizeReq (SizeReq k (SizeConst 1) pos SRExtractBounds)
+                  addSizeReq (SizeReq i (SizeConst 0) pos SRExtractBounds)
+                  addSizeReq (SizeReq tot (k + i) pos SRExtractBounds)
+              _ -> return ()
+            return $ APrim isel (ATBit k) PrimExtract [e', hi, lo]
 aExpr (IAps (ICon i (ICPrim _ PrimExtract)) [t1, _, t2] [e,h,l])
     | Just sz2 <- iTypeToSizeExpr t2 = do
         spset <- gets sizeParamSet
@@ -1163,3 +1215,64 @@ eTrunc errh n e =
           in  fst (iTransExpr errh e')
       ATBit _ -> e
       _ -> internalError "AConv.eTrunc: unexpected type"
+
+-- Collect numeric requirements from every symbolic width that sizes a Verilog
+-- port, wire, array, or inout in the converted APackage, plus operator domain
+-- requirements (TLog >= 1, TDiv divisor >= 1, TExp >= 0) from all ASize trees.
+collectAPackageSizeReqs :: [AAbstractInput] -> [AIFace] -> [AVInst] -> [ADef] -> [SizeReq]
+collectAPackageSizeReqs inps ifcs insts defs =
+    concatMap inpReqs inps ++
+    concatMap ifcReqs ifcs ++
+    concatMap instReqs insts ++
+    concatMap defReqs defs
+  where
+    typeBitReqs pos what ty =
+        bitReqs ty ++ concatMap (aSizeOpReqs pos) (aTypeSizes ty)
+      where
+        bitReqs (ATBit sz)
+            | not (isConcreteSize sz) = [SizeReq sz (SizeConst 1) pos (SRNonZeroWidth what)]
+            | otherwise               = []
+        bitReqs (ATArray sz ety) =
+            [ SizeReq sz (SizeConst 1) pos (SRNonZeroWidth "array length")
+            | not (isConcreteSize sz) ] ++ bitReqs ety
+        bitReqs (ATTuple ts) = concatMap bitReqs ts
+        bitReqs _            = []
+
+    inpReqs (AAI_Port (i, t)) = typeBitReqs (getPosition i) "port width" t
+    inpReqs (AAI_Inout i sz)
+        | not (isConcreteSize sz) =
+            SizeReq sz (SizeConst 1) (getPosition i) (SRNonZeroWidth "inout width") :
+            aSizeOpReqs (getPosition i) sz
+        | otherwise = []
+    inpReqs _ = []
+
+    ifcReqs (AIDef { aif_inputs = grps, aif_value = ADef i t _ _ }) =
+        argReqs grps ++ typeBitReqs (getPosition i) "method return width" t
+    ifcReqs (AIActionValue { aif_inputs = grps, aif_value = ADef i t _ _ }) =
+        argReqs grps ++ typeBitReqs (getPosition i) "method return width" t
+    ifcReqs (AIAction { aif_inputs = grps }) =
+        argReqs grps
+    ifcReqs (AIInout { aif_name = i, aif_inout = AInout { ainout_wire = w } }) =
+        case aType w of
+          ATAbstract _ [sz] | not (isConcreteSize sz) ->
+              SizeReq sz (SizeConst 1) (getPosition i) (SRNonZeroWidth "inout width") :
+              aSizeOpReqs (getPosition i) sz
+          _ -> []
+    ifcReqs _ = []
+
+    argReqs grps =
+        [ r
+        | grp <- grps
+        , (arg_i, arg_t) <- grp
+        , r <- typeBitReqs (getPosition arg_i) "method argument width" arg_t ]
+
+    instReqs avi =
+        let pos = getPosition (avi_vname avi)
+            vtypeOpReqs = concatMap (aSizeOpReqs pos) (aTypeSizes (avi_type avi))
+            methReqs = [ r
+                       | (ins, men, outs) <- avi_meth_types avi
+                       , t <- concat ins ++ maybe [] (:[]) men ++ outs
+                       , r <- typeBitReqs pos "submodule port width" t ]
+        in  vtypeOpReqs ++ methReqs
+
+    defReqs (ADef i t _ _) = typeBitReqs (getPosition i) "signal width" t

@@ -34,7 +34,7 @@ import qualified Data.ByteString as B
 -- .ba file tag -- change this whenever the .ba format changes
 -- See also GenBin.header
 header :: [Byte]
-header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-ba-20261104-1"
+header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-ba-20261208-1"
 
 headerBS :: B.ByteString
 headerBS = B.pack header
@@ -137,6 +137,7 @@ instance Bin APackage where
                apkg_is_wrapped = is_wrap,
                apkg_backend = be,
                apkg_size_params = ps,
+               apkg_size_reqs = sreqs,
                apkg_inputs = inps,
                apkg_clock_domains = clks,
                apkg_external_wires = wi,
@@ -156,6 +157,7 @@ instance Bin APackage where
                         toBin is_wrap
                         toBin be
                         toBin ps
+                        toBin sreqs
                         toBin inps
                         toBin clks
                         toBin wi
@@ -174,6 +176,7 @@ instance Bin APackage where
                    is_wrap <- fromBin
                    be <- fromBin
                    ps <- fromBin
+                   sreqs <- fromBin
                    inps <- fromBin
                    clks <- fromBin
                    wi <- fromBin
@@ -191,6 +194,7 @@ instance Bin APackage where
                              apkg_is_wrapped = is_wrap,
                              apkg_backend = be,
                              apkg_size_params = ps,
+                             apkg_size_reqs = sreqs,
                              apkg_inputs = inps,
                              apkg_clock_domains = clks,
                              apkg_external_wires = wi,

@@ -172,7 +172,7 @@ import "BVI" RWire0 =
 module mkRWire (RWire#(a))
    provisos (Bits #(a, sa)) ;
    RWire#(a) ifc;
-   if (valueOf(sa) == 0)
+   if (primIsZeroWidth(valueOf(sa)))
       begin
          (* hide *)
          VRWire0 _r <- vMkRWire0;
@@ -208,7 +208,7 @@ endmodule: mkRWire
 module mkRWireSBR (RWire#(a))
    provisos (Bits #(a, sa)) ;
    RWire#(a) ifc;
-   if (valueOf(sa) == 0)
+   if (primIsZeroWidth(valueOf(sa)))
       begin
          (* hide *)
          VRWire0 _r <- vMkRWire0SBR;
@@ -327,7 +327,7 @@ module mkBypassWire(Wire#(data_t)) provisos (Bits#(data_t, data_t_size));
    // using VWire is an ugly hack to work around
    // the _read desugaring
    VWire#(data_t) ifc;
-   if (valueOf(data_t_size) == 0)
+   if (primIsZeroWidth(valueOf(data_t_size)))
       begin
          (* hide *)
          VWire0 _r <- vMkBypassWire0;
@@ -480,7 +480,7 @@ import "BVI" RWire0 =
 module mkUnsafeRWire (RWire#(a))
    provisos (Bits #(a, sa)) ;
    RWire#(a) ifc;
-   if (valueOf(sa) == 0)
+   if (primIsZeroWidth(valueOf(sa)))
       begin
          (* hide *)
          VRWire0 _r <- vMkUnsafeRWire0;
@@ -516,7 +516,7 @@ endmodule: mkUnsafeRWire
 module mkUnsafeRWireSBR (RWire#(a))
    provisos (Bits #(a, sa)) ;
    RWire#(a) ifc;
-   if (valueOf(sa) == 0)
+   if (primIsZeroWidth(valueOf(sa)))
       begin
          (* hide *)
          VRWire0 _r <- vMkUnsafeRWire0SBR;
@@ -613,7 +613,7 @@ module mkUnsafeBypassWire(Wire#(data_t)) provisos (Bits#(data_t, data_t_size));
    // using VWire is an ugly hack to work around
    // the _read desugaring
    VWire#(data_t) ifc;
-   if (valueOf(data_t_size) == 0)
+   if (primIsZeroWidth(valueOf(data_t_size)))
       begin
          (* hide *)
          VWire0 _r <- vMkBypassWire0;
@@ -983,7 +983,7 @@ module mkCReg#(parameter Integer n, parameter a_type init)(Reg#(a_type) ifc[])
    if (n<0) error(quote("mkCReg") + " cannot have a negative number of ports");
 
    CReg5#(a_type) _ifc = ?;
-   if (valueOf(sizea) > 0)
+   if (!primIsZeroWidth(valueOf(sizea)))
       (* hide *) _ifc <- vMkCReg5(init);
 
    Reg#(a_type) v[n];
@@ -1002,7 +1002,7 @@ module mkCRegU#(parameter Integer n)(Reg#(a_type) ifc[])
    if (n<0) error(quote("mkCRegU") + " cannot have a negative number of ports");
 
    CReg5#(a_type) _ifc = ?;
-   if (valueOf(sizea) > 0)
+   if (!primIsZeroWidth(valueOf(sizea)))
       (* hide *) _ifc <- vMkCRegU5;
 
    Reg#(a_type) v[n];
@@ -1021,7 +1021,7 @@ module mkCRegA#(parameter Integer n, parameter a_type init)(Reg#(a_type) ifc[])
    if (n<0) error(quote("mkCRegA") + " cannot have a negative number of ports");
 
    CReg5#(a_type) _ifc = ?;
-   if (valueOf(sizea) > 0)
+   if (!primIsZeroWidth(valueOf(sizea)))
       (* hide *) _ifc <- vMkCRegA5(init);
 
    Reg#(a_type) v[n];

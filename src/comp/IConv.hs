@@ -33,7 +33,7 @@ import SymTab
 import Type(tPrimPair, tBit, HasKind(..))
 import CType(cTVarKind, typeclassId, cTVarNum)
 import TIMonad(CATFCache)
-import VModInfo(mkVModInfo, VName(..), VFieldInfo(..))
+import VModInfo(mkVModInfoWithReqs, VName(..), VFieldInfo(..))
 import Type(tString, fn, tName, tAttributes)
 import TCMisc(expandSynN)
 import ISyntax
@@ -577,14 +577,14 @@ iConvE errh flags r env pvs (Crules sps rs) =
         rs_final = foldr ieJoinR icNoRules rs''
         sps_final = iConvSchedulePragmas sps
     in  iAps icAddSchedPragmas [] [sps_final, rs_final]
-iConvE errh flags r env pvs e@(CmoduleVerilogT ty name ui clks rst args meths sch ps) =
+iConvE errh flags r env pvs e@(CmoduleVerilogT ty name ui clks rst args meths sch ps reqs) =
         let vinf = -- traces( "=== iConvE: " ++ show name ++ " " ++ show e ) $
-                   mkVModInfo
+                   mkVModInfoWithReqs
                     (VName "???")
                     clks
                     rst
                     (map fst args)
-                    meths sch ps
+                    meths sch ps reqs
             es' = map (iConvE errh flags r env pvs . snd) args
             getMethodName (Method { vf_name = i }) = i
             getMethodName (Clock i) = i

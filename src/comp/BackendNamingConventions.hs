@@ -245,7 +245,11 @@ findParam :: VName -> AVInst -> AExpr
 findParam lookupname (AVInst { avi_vmi = vi, avi_iargs = es }) =
     let pairs :: [(VArgInfo, AExpr)]
         pairs = zip (vArgs vi) es
-        exprs = [ e | (Param name, e) <- pairs,
+        exprs = [ e | (ai, e) <- pairs,
+                      name <- case ai of
+                                Param n     -> [n]
+                                SizeParam n -> [n]
+                                _           -> [],
                       name == lookupname ]
     in  case (exprs) of
           [e] -> e

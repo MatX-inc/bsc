@@ -389,7 +389,7 @@ mcp4_unitF f src changed =                       -- src and changed are run-time
 
 mkMcpRegU :: (IsModule m c, Bits a sa) => Integer -> m (Reg a)
 mkMcpRegU d = liftModule $
-  if valueOf sa == 0 then
+  if primIsZeroWidth (valueOf sa) then
     module
       interface
         _read = unpack 0

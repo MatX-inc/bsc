@@ -617,7 +617,7 @@ instance PVPrint CExpr where
     pvPrint d p (Cinterface pos (Just i) ds) =
         (t"interface" <+> pp d i) $+$
         (pBlock d 2 False (map (ppM d) ds)  empty (t"endinterface:" <+> pp d i))
-    pvPrint d p (CmoduleVerilog m ui c r ses fs sch ps) =
+    pvPrint d p (CmoduleVerilog m ui c r ses fs sch ps _reqs) =
         sep [
           t"(unexpected) module verilog" <+> pp d m <> t";",
           (if c==(ClockInfo [][][][]) then empty else pPrint d p c),
@@ -653,8 +653,8 @@ instance PVPrint CExpr where
     pvPrint d p (CSelectT _ i) = text "." <> pvpId d i
     pvPrint d p (CLitT _ l) = pvPrint d p l
     pvPrint d p (CAnyT pos uk t) = text "?"
-    pvPrint d p (CmoduleVerilogT _ m ui c r ses fs sch ps) =
-        pvPrint d p (CmoduleVerilog m ui c r ses fs sch ps)
+    pvPrint d p (CmoduleVerilogT _ m ui c r ses fs sch ps reqs) =
+        pvPrint d p (CmoduleVerilog m ui c r ses fs sch ps reqs)
     pvPrint d p (CForeignFuncCT i prim_ty) =
         t"(unexpected) ForeignFuncC" <+> pp d i
     pvPrint d p (CTApply e ts) = pparen (p>(maxPrec-1)) $
@@ -813,6 +813,7 @@ ppVeriPort d (s, prs) = t s <> t"{" <> sepList (map (pvPrint d 0) prs) (t",") <>
 
 ppVeriArg :: PDetail -> (VArgInfo, CExpr) -> Doc
 ppVeriArg d (Param (VName s), e) = t("parameter " ++ s ++ " = ")<> pvPrint d 0 e
+ppVeriArg d (SizeParam (VName s), e) = t("parameter " ++ s ++ " = ")<> pvPrint d 0 e
 ppVeriArg d (Port ((VName s), pps) mclk mrst, e) =
     let clk_name = case mclk of
                        Nothing  -> t "no_clock"
@@ -884,7 +885,7 @@ instance PVPrint CDef where
 
     -- XXX this seems out of date with the BSV parser
     pvPrint d p (CDef i (CQType ps ty) [CClause cps []
-        (CmoduleVerilog m ui c r args meths sch pts)]) | all isVar cps =
+        (CmoduleVerilog m ui c r args meths sch pts _)]) | all isVar cps =
       let (ys, x) = getArrows ty
           ity = case x of (TAp (TCon _) y) -> y;
                           z -> z

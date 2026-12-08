@@ -331,7 +331,7 @@ module mkUGAlignedFIFO( Bool ugenq
    // Next head and tail values
    i next_tail;
    i next_head;
-   if (valueOf(w) == 0)
+   if (primIsZeroWidth(valueOf(w)))
    begin
       next_tail = tail;
       next_head = head;
