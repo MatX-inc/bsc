@@ -1,0 +1,456 @@
+{-# LANGUAGE CPP #-}
+{-# LANGUAGE DeriveDataTypeable #-}
+module ASize (
+    ASize(..),
+    isConcreteSize,
+    concreteSize,
+    instantiatedSize,
+    fromConcreteSize,
+    SizeRel(..),
+    compareSize,
+    normSizeExpr,
+    sizeDiv,
+    sizeLog2,
+    sizeExp2,
+    sizeMax,
+    sizeMin,
+    sizeDivNumerator,
+    substSizeExpr,
+    freeSizeVars,
+    SizeEvalError(..),
+    evalSizeConcrete,
+    LitKind(..),
+    litKindName,
+    minBits,
+    SizeReason(..),
+    SizeReq(..),
+    ppSizeReqCond,
+    ppSizeReason
+) where
+
+#if defined(__GLASGOW_HASKELL__) && (__GLASGOW_HASKELL__ >= 804)
+import Prelude hiding ((<>))
+#endif
+
+import qualified Data.List as L
+import qualified Data.Map.Strict as M
+import qualified Data.Set as S
+import qualified Data.Generics as Generic
+
+import Eval (NFData(..), rnf2, rnf4)
+import ErrorUtil (internalError)
+import Id (Id, getIdBaseString, getIdQualString)
+import IdPrint ()
+import LinForm (LinForm(..), constLF, atomLF, addLF, subLF, scaleLF,
+                isConstLF, termsLF, constPartLF, normMaxMin)
+import PPrint
+import Position (Position)
+import Util (itos, divC, log2)
+
+-- Bit-width and array-length expressions in ASyntax and VModInfo.
+-- Concrete widths use SizeConst; size-parameterized modules carry symbolic
+-- expressions over module size parameters (SizeVar) and type-level numeric
+-- operators (SizeAdd, SizeSub, SizeMul, SizeDiv, SizeLog2, SizeExp2, SizeMax,
+-- SizeMin).
+--
+-- Algebraic operations (+, -, *) and the smart constructors (sizeDiv, sizeLog2,
+-- sizeExp2, sizeMax, sizeMin) normalize via normSizeExpr so that equal linear
+-- combinations (e.g. (w + 1) - 1 and w) and reassociated/dominated max/min
+-- expressions compare equal under (==).
+--
+-- The Ord instance is a deterministic structural ordering (comparing SizeVar
+-- by base and qualifier name rather than intern order) for Map/Set keys and
+-- canonical term ordering; it is NOT semantic numeric ordering. Use compareSize
+-- (or SizeDomain for proviso-aware reasoning) for semantic comparisons.
+data ASize
+    = SizeConst !Integer
+    | SizeVar   !Id
+    | SizeAdd   !ASize !ASize
+    | SizeSub   !ASize !ASize
+    | SizeMul   !ASize !ASize
+    | SizeDiv   !ASize !ASize
+    | SizeLog2  !ASize
+    | SizeExp2  !ASize
+    | SizeMax   !ASize !ASize
+    | SizeMin   !ASize !ASize
+    deriving (Eq, Show, Generic.Data)
+
+-- Deterministic Id comparison by name parts, with O(1) equality fast path.
+cmpIdDet :: Id -> Id -> Ordering
+cmpIdDet i1 i2
+    | i1 == i2  = EQ
+    | otherwise = compare (getIdBaseString i1, getIdQualString i1)
+                          (getIdBaseString i2, getIdQualString i2)
+
+sizeTag :: ASize -> Int
+sizeTag (SizeConst _) = 0
+sizeTag (SizeVar _)   = 1
+sizeTag (SizeAdd _ _) = 2
+sizeTag (SizeSub _ _) = 3
+sizeTag (SizeMul _ _) = 4
+sizeTag (SizeDiv _ _) = 5
+sizeTag (SizeLog2 _)  = 6
+sizeTag (SizeExp2 _)  = 7
+sizeTag (SizeMax _ _) = 8
+sizeTag (SizeMin _ _) = 9
+
+cmpASize :: ASize -> ASize -> Ordering
+cmpASize (SizeConst a) (SizeConst b) = compare a b
+cmpASize (SizeVar a)   (SizeVar b)   = cmpIdDet a b
+cmpASize (SizeAdd a1 b1) (SizeAdd a2 b2) =
+    case cmpASize a1 a2 of { EQ -> cmpASize b1 b2; o -> o }
+cmpASize (SizeSub a1 b1) (SizeSub a2 b2) =
+    case cmpASize a1 a2 of { EQ -> cmpASize b1 b2; o -> o }
+cmpASize (SizeMul a1 b1) (SizeMul a2 b2) =
+    case cmpASize a1 a2 of { EQ -> cmpASize b1 b2; o -> o }
+cmpASize (SizeDiv a1 b1) (SizeDiv a2 b2) =
+    case cmpASize a1 a2 of { EQ -> cmpASize b1 b2; o -> o }
+cmpASize (SizeLog2 a)  (SizeLog2 b)  = cmpASize a b
+cmpASize (SizeExp2 a)  (SizeExp2 b)  = cmpASize a b
+cmpASize (SizeMax a1 b1) (SizeMax a2 b2) =
+    case cmpASize a1 a2 of { EQ -> cmpASize b1 b2; o -> o }
+cmpASize (SizeMin a1 b1) (SizeMin a2 b2) =
+    case cmpASize a1 a2 of { EQ -> cmpASize b1 b2; o -> o }
+cmpASize a b = compare (sizeTag a) (sizeTag b)
+
+instance Ord ASize where
+    compare = cmpASize
+
+instance NFData ASize where
+    rnf (SizeConst n) = rnf n
+    rnf (SizeVar v)   = rnf v
+    rnf (SizeAdd a b) = rnf2 a b
+    rnf (SizeSub a b) = rnf2 a b
+    rnf (SizeMul a b) = rnf2 a b
+    rnf (SizeDiv a b) = rnf2 a b
+    rnf (SizeLog2 a)  = rnf a
+    rnf (SizeExp2 a)  = rnf a
+    rnf (SizeMax a b) = rnf2 a b
+    rnf (SizeMin a b) = rnf2 a b
+
+instance Num ASize where
+    a + b                = normSizeExpr (SizeAdd a b)
+    a - b                = normSizeExpr (SizeSub a b)
+    a * b                = normSizeExpr (SizeMul a b)
+    negate (SizeConst n) = SizeConst (negate n)
+    negate a             = normSizeExpr (SizeSub (SizeConst 0) a)
+    abs a                = a
+    signum (SizeConst n) = SizeConst (signum n)
+    signum _             = SizeConst 1
+    fromInteger n        = SizeConst n
+
+instance PPrint ASize where
+    pPrint _ _ (SizeConst n) = text (itos n)
+    pPrint d p (SizeVar v)   = pPrint d p v
+    pPrint d p (SizeAdd a b) = pparen (p > 6) (pPrint d 6 a <+> text "+" <+> pPrint d 7 b)
+    pPrint d p (SizeSub a b) = pparen (p > 6) (pPrint d 6 a <+> text "-" <+> pPrint d 7 b)
+    pPrint d p (SizeMul a b) = pparen (p > 7) (pPrint d 7 a <+> text "*" <+> pPrint d 8 b)
+    pPrint d _ (SizeDiv a b) = text "TDiv#(" <> pPrint d 0 a <> text ", " <> pPrint d 0 b <> text ")"
+    pPrint d _ (SizeLog2 a)  = text "TLog#(" <> pPrint d 0 a <> text ")"
+    pPrint d _ (SizeExp2 a)  = text "TExp#(" <> pPrint d 0 a <> text ")"
+    pPrint d _ (SizeMax a b) = text "TMax#(" <> pPrint d 0 a <> text ", " <> pPrint d 0 b <> text ")"
+    pPrint d _ (SizeMin a b) = text "TMin#(" <> pPrint d 0 a <> text ", " <> pPrint d 0 b <> text ")"
+
+-- ----------
+-- Total size queries and post-instantiation assertions
+
+isConcreteSize :: ASize -> Bool
+isConcreteSize (SizeConst _) = True
+isConcreteSize _             = False
+
+concreteSize :: ASize -> Maybe Integer
+concreteSize (SizeConst n) = Just n
+concreteSize _             = Nothing
+
+-- Assert that a size has already been instantiated to a concrete integer.
+-- Use only in passes that run strictly after specialization (e.g., Bluesim C++
+-- code generation after SimExpand). Passes that may encounter symbolic sizes
+-- must use concreteSize or compareSize instead.
+instantiatedSize :: String -> ASize -> Integer
+instantiatedSize _      (SizeConst n) = n
+instantiatedSize caller s =
+    internalError (caller ++ ": unexpected symbolic ASize after instantiation: " ++ ppReadable s)
+
+-- Legacy alias retained while migrating callers to concreteSize / instantiatedSize.
+fromConcreteSize :: String -> ASize -> Integer
+fromConcreteSize = instantiatedSize
+
+data SizeRel
+    = SizeLT
+    | SizeEQ
+    | SizeGT
+    | SizeUnknown
+    deriving (Eq, Ord, Show)
+
+-- Algebraically compare two sizes by normalizing their difference.
+compareSize :: ASize -> ASize -> SizeRel
+compareSize a b =
+    case normSizeExpr (SizeSub a b) of
+      SizeConst d
+          | d < 0     -> SizeLT
+          | d == 0    -> SizeEQ
+          | otherwise -> SizeGT
+      _ -> SizeUnknown
+
+-- ----------
+-- Normalization and smart constructors
+
+toSizeLin :: ASize -> LinForm ASize
+toSizeLin (SizeConst n) = constLF n
+toSizeLin (SizeAdd a b) = addLF (toSizeLin a) (toSizeLin b)
+toSizeLin (SizeSub a b) = subLF (toSizeLin a) (toSizeLin b)
+toSizeLin (SizeMul a b) =
+    case (normSizeExpr a, normSizeExpr b) of
+      (SizeConst k, b') -> scaleLF k (toSizeLin b')
+      (a', SizeConst k) -> scaleLF k (toSizeLin a')
+      (a', b')          -> atomLF (SizeMul (min a' b') (max a' b'))
+toSizeLin s =
+    case normSizeAtom s of
+      SizeConst n -> constLF n
+      s'          -> atomLF s'
+
+flattenMax :: ASize -> [ASize]
+flattenMax (SizeMax a b) = flattenMax a ++ flattenMax b
+flattenMax x             = [x]
+
+flattenMin :: ASize -> [ASize]
+flattenMin (SizeMin a b) = flattenMin a ++ flattenMin b
+flattenMin x             = [x]
+
+normSizeAtom :: ASize -> ASize
+normSizeAtom s@(SizeConst _) = s
+normSizeAtom s@(SizeVar _)   = s
+normSizeAtom (SizeDiv a b) =
+    case (normSizeExpr a, normSizeExpr b) of
+      (SizeConst x, SizeConst y) | y > 0 -> SizeConst (divC x y)
+      (x, SizeConst 1)                   -> x
+      (a', b')                           -> SizeDiv a' b'
+normSizeAtom (SizeLog2 a) =
+    case normSizeExpr a of
+      SizeConst x | x > 0 -> SizeConst (log2 x)
+      SizeExp2 x -> case x of
+                      SizeConst n | n < 0 -> SizeLog2 (SizeExp2 x)
+                      _                   -> x
+      a'                  -> SizeLog2 a'
+normSizeAtom (SizeExp2 a) =
+    case normSizeExpr a of
+      SizeConst x | x >= 0 -> SizeConst (2 ^ x)
+      a'                   -> SizeExp2 a'
+normSizeAtom (SizeMax a b) =
+    normMaxMin True flattenMax toSizeLin compare SizeMax (normSizeExpr a) (normSizeExpr b)
+normSizeAtom (SizeMin a b) =
+    normMaxMin False flattenMin toSizeLin compare SizeMin (normSizeExpr a) (normSizeExpr b)
+normSizeAtom s = normSizeExpr s
+
+fromSizeLin :: LinForm ASize -> ASize
+fromSizeLin lf
+    | isConstLF lf = SizeConst (constPartLF lf)
+    | otherwise =
+        let c = constPartLF lf
+            ts = termsLF lf
+            mkTerm a 1 = a
+            mkTerm a k = SizeMul (SizeConst k) a
+            posAtoms = [ mkTerm a k | (a, k) <- ts, k > 0 ]
+            negAtoms = [ mkTerm a (-k) | (a, k) <- ts, k < 0 ]
+            posAll = if c > 0 then posAtoms ++ [SizeConst c] else posAtoms
+            negAll = if c < 0 then negAtoms ++ [SizeConst (-c)] else negAtoms
+            sumTerms []     = SizeConst 0
+            sumTerms (t:us) = L.foldl' SizeAdd t us
+        in  if null negAll
+            then sumTerms posAll
+            else SizeSub (sumTerms posAll) (sumTerms negAll)
+
+normSizeExpr :: ASize -> ASize
+normSizeExpr s@(SizeConst _) = s
+normSizeExpr s@(SizeVar _)   = s
+normSizeExpr s@(SizeAdd _ _) = fromSizeLin (toSizeLin s)
+normSizeExpr s@(SizeSub _ _) = fromSizeLin (toSizeLin s)
+normSizeExpr s@(SizeMul _ _) = fromSizeLin (toSizeLin s)
+normSizeExpr s               = normSizeAtom s
+
+sizeDiv :: ASize -> ASize -> ASize
+sizeDiv a b = normSizeExpr (SizeDiv a b)
+
+sizeLog2 :: ASize -> ASize
+sizeLog2 a = normSizeExpr (SizeLog2 a)
+
+sizeExp2 :: ASize -> ASize
+sizeExp2 a = normSizeExpr (SizeExp2 a)
+
+sizeMax :: ASize -> ASize -> ASize
+sizeMax a b = normSizeExpr (SizeMax a b)
+
+sizeMin :: ASize -> ASize -> ASize
+sizeMin a b = normSizeExpr (SizeMin a b)
+
+-- TDiv#(a, b) is ceiling division ceil(a / b). In Verilog and ASyntax, integer
+-- division truncates toward zero, so ceiling division is encoded as
+-- ((a + b - 1) / b) for positive b.
+sizeDivNumerator :: ASize -> ASize -> ASize
+sizeDivNumerator a b = normSizeExpr (SizeAdd a (SizeSub b (SizeConst 1)))
+
+substSizeExpr :: M.Map Id ASize -> ASize -> ASize
+substSizeExpr env = normSizeExpr . go
+  where
+    go s@(SizeConst _) = s
+    go (SizeVar v)     = M.findWithDefault (SizeVar v) v env
+    go (SizeAdd a b)   = SizeAdd (go a) (go b)
+    go (SizeSub a b)   = SizeSub (go a) (go b)
+    go (SizeMul a b)   = SizeMul (go a) (go b)
+    go (SizeDiv a b)   = SizeDiv (go a) (go b)
+    go (SizeLog2 a)    = SizeLog2 (go a)
+    go (SizeExp2 a)    = SizeExp2 (go a)
+    go (SizeMax a b)   = SizeMax (go a) (go b)
+    go (SizeMin a b)   = SizeMin (go a) (go b)
+
+freeSizeVars :: ASize -> S.Set Id
+freeSizeVars (SizeConst _) = S.empty
+freeSizeVars (SizeVar v)   = S.singleton v
+freeSizeVars (SizeAdd a b) = S.union (freeSizeVars a) (freeSizeVars b)
+freeSizeVars (SizeSub a b) = S.union (freeSizeVars a) (freeSizeVars b)
+freeSizeVars (SizeMul a b) = S.union (freeSizeVars a) (freeSizeVars b)
+freeSizeVars (SizeDiv a b) = S.union (freeSizeVars a) (freeSizeVars b)
+freeSizeVars (SizeLog2 a)  = freeSizeVars a
+freeSizeVars (SizeExp2 a)  = freeSizeVars a
+freeSizeVars (SizeMax a b) = S.union (freeSizeVars a) (freeSizeVars b)
+freeSizeVars (SizeMin a b) = S.union (freeSizeVars a) (freeSizeVars b)
+
+-- ----------
+-- Total concrete evaluation
+
+data SizeEvalError
+    = SizeEvalUnbound !Id
+    | SizeEvalDivByZero !ASize
+    | SizeEvalLogNonPos !ASize !Integer
+    | SizeEvalNegExp !ASize !Integer
+    | SizeEvalHugeExp !ASize !Integer
+    deriving (Eq, Show)
+
+-- Upper bound on exponent in SizeExp2 during concrete evaluation to prevent
+-- out-of-memory blowups on bogus parameter values (e.g., 2^4294967295).
+maxConcreteExp :: Integer
+maxConcreteExp = 65536
+
+evalSizeConcrete :: M.Map Id Integer -> ASize -> Either SizeEvalError Integer
+evalSizeConcrete env = go
+  where
+    go (SizeConst n) = Right n
+    go (SizeVar v) =
+        case M.lookup v env of
+          Just n  -> Right n
+          Nothing -> Left (SizeEvalUnbound v)
+    go (SizeAdd a b) = (+) <$> go a <*> go b
+    go (SizeSub a b) = (-) <$> go a <*> go b
+    go (SizeMul a b) = (*) <$> go a <*> go b
+    go s@(SizeDiv a b) = do
+        va <- go a
+        vb <- go b
+        if vb <= 0
+          then Left (SizeEvalDivByZero s)
+          else Right (divC va vb)
+    go s@(SizeLog2 a) = do
+        va <- go a
+        if va <= 0
+          then Left (SizeEvalLogNonPos s va)
+          else Right (log2 va)
+    go s@(SizeExp2 a) = do
+        va <- go a
+        if va < 0
+          then Left (SizeEvalNegExp s va)
+          else if va > maxConcreteExp
+               then Left (SizeEvalHugeExp s va)
+               else Right (2 ^ va)
+    go (SizeMax a b) = max <$> go a <*> go b
+    go (SizeMin a b) = min <$> go a <*> go b
+
+-- ----------
+-- Numeric requirements (module contract carrier)
+
+-- Literal type category for width-fit checks, matching IExpand's
+-- PrimIntegerToBit / PrimIntegerToUIntBits / PrimIntegerToIntBits semantics:
+--   LKBit:  0 fits at w = 0; at w >= 1, -(2^(w-1)) <= v < 2^w
+--   LKUInt: 0 fits at w = 0; at w >= 1, 0          <= v < 2^w
+--   LKInt:  0 fits at w = 0; at w >= 1, -(2^(w-1)) <= v < 2^(w-1)
+data LitKind
+    = LKBit
+    | LKUInt
+    | LKInt
+    deriving (Eq, Ord, Show, Generic.Data)
+
+instance NFData LitKind where
+    rnf LKBit  = ()
+    rnf LKUInt = ()
+    rnf LKInt  = ()
+
+litKindName :: LitKind -> String
+litKindName LKBit  = "Bit"
+litKindName LKUInt = "UInt"
+litKindName LKInt  = "Int"
+
+-- Minimum non-negative bit width required to represent integer `v` in a value
+-- of the given LitKind. Returns Nothing if `v` is out of range at every width
+-- (negative values for LKUInt).
+minBits :: LitKind -> Integer -> Maybe Integer
+minBits LKBit v
+    | v == 0    = Just 0
+    | v > 0     = Just (log2 (v + 1))
+    | otherwise = Just (1 + log2 (-v))
+minBits LKUInt v
+    | v < 0     = Nothing
+    | v == 0    = Just 0
+    | otherwise = Just (log2 (v + 1))
+minBits LKInt v
+    | v == 0    = Just 0
+    | v > 0     = Just (1 + log2 (v + 1))
+    | otherwise = Just (1 + log2 (-v))
+
+-- Provenance of a numeric requirement recorded during elaboration/codegen.
+data SizeReason
+    = SRNonZeroWidth !String
+    | SRLiteralFit !LitKind !Integer
+    | SRNarrowing !LitKind !Integer
+    | SRTypeOp !String
+    | SRExtractBounds
+    | SRChildReq !String !SizeReason
+    deriving (Eq, Ord, Show, Generic.Data)
+
+instance NFData SizeReason where
+    rnf (SRNonZeroWidth s) = rnf s
+    rnf (SRLiteralFit k v) = rnf2 k v
+    rnf (SRNarrowing k w)  = rnf2 k w
+    rnf (SRTypeOp s)       = rnf s
+    rnf SRExtractBounds    = ()
+    rnf (SRChildReq m r)   = rnf2 m r
+
+-- A numeric inequality requirement (sr_lhs >= sr_rhs) recorded by a
+-- size-parameterized synthesized module and checked at instantiation sites.
+data SizeReq = SizeReq {
+    sr_lhs    :: !ASize,
+    sr_rhs    :: !ASize,
+    sr_pos    :: !Position,
+    sr_reason :: !SizeReason
+} deriving (Eq, Show, Generic.Data)
+
+instance NFData SizeReq where
+    rnf (SizeReq l r p rsn) = rnf4 l r p rsn
+
+ppSizeReqCond :: PDetail -> SizeReq -> Doc
+ppSizeReqCond d req =
+    case (sr_lhs req, sr_rhs req) of
+      (SizeConst n, rhs) | not (isConcreteSize rhs) ->
+          pPrint d 0 rhs <+> text "<=" <+> text (itos n)
+      (lhs, rhs) ->
+          pPrint d 0 lhs <+> text ">=" <+> pPrint d 0 rhs
+
+ppSizeReason :: SizeReason -> String
+ppSizeReason (SRNonZeroWidth what) = what ++ " must be at least 1 bit"
+ppSizeReason (SRLiteralFit lk v)   =
+    "literal " ++ itos v ++ " must fit in " ++ litKindName lk
+ppSizeReason (SRNarrowing lk w)    =
+    "size expression must fit in " ++ litKindName lk ++ "#(" ++ itos w ++ ")"
+ppSizeReason (SRTypeOp op)         = op ++ " operand must be in domain"
+ppSizeReason SRExtractBounds       = "bit-slice bounds must be valid"
+ppSizeReason (SRChildReq m r)      = "required by submodule " ++ m ++ " (" ++ ppSizeReason r ++ ")"
+
+instance PPrint SizeReq where
+    pPrint d _ req = ppSizeReqCond d req <+> parens (text (ppSizeReason (sr_reason req)))

@@ -23,6 +23,8 @@ import SymTab(SymTab, mustFindClass, findSClass, getAllTypes, TypeInfo(..))
 
 import Pred
 import CType
+import LinForm(constLF, atomLF, addLF, subLF, scaleLF)
+import Subst(apSub)
 import TCMisc
 import TIMonad
 
@@ -129,9 +131,39 @@ eqTypeNum flags symt r@(E _ _ ecRaw _) t1 t2
           addExplPreds (eqs ++ ecEqs)
           vp <- mkVPredFromPred [] (IsIn numEqCls [t1', t2'])
           satisfyFV boundTVs (eqs ++ ecEqs) [vp]
+        -- IType.mkITAp canonicalizes linear combinations via LinForm (e.g.
+        -- TAdd x x -> TMul 2 x), whereas CSyntax satisfyFV does not equate
+        -- TAdd x x with TMul 2 x when discharging NumEq/Add goals (causing
+        -- backtracking across ATF reductions such as SizeOf (a, a)).
+        -- When direct NumEq fails on numeric types, resolve each side
+        -- independently against a fresh metavariable so ATFs expand to
+        -- TAdd/TSub/TMul expressions, then compare in LinForm.
+        resolveLinEq = do
+          eqs <- mapM mkEPred (S.toList s)
+          ecEqs <- mapM (\(a, b) -> mkEPred (IsIn numEqCls [a, b]))
+                        ecNumEqTypes
+          let allEqs = eqs ++ ecEqs
+          addBoundTVs boundTVs
+          addExplPreds allEqs
+          let resolveSide t = do
+                (vps, t_exp) <- expTFun t
+                if null vps
+                  then return t_exp
+                  else do (remVPs, _) <- satisfyFV boundTVs allEqs vps
+                          if null remVPs
+                            then do sub <- getSubst
+                                    return (apSub sub t_exp)
+                            else return t
+          r1 <- resolveSide t1'
+          r2 <- resolveSide t2'
+          return (toCTLin r1 == toCTLin r2)
         ti_result = tiResult (runTI flags False symt satisfyEq)
         result = case ti_result of
                    Right ([],_) -> True
+                   _ | kCheck r t1 == Just IKNum && kCheck r t2 == Just IKNum ->
+                       case tiResult (runTI flags False symt resolveLinEq) of
+                         Right True -> True
+                         _          -> False
                    _ -> False
     in  trace_icheck ("eqTypeNum: " ++ ppReadable t1 ++ " =?= " ++ ppReadable t2
                       ++ " preds=" ++ ppReadable (S.toList s)
@@ -142,6 +174,13 @@ eqTypeNum flags symt r@(E _ _ ecRaw _) t1 t2
         result
  where isITAp (ITAp _ _) = True
        isITAp _          = False
+       toCTLin (TCon (TyNum n _)) = constLF n
+       toCTLin (TAp (TAp (TCon (TyCon op _ _)) a) b)
+         | op == idTAdd = addLF (toCTLin a) (toCTLin b)
+         | op == idTSub = subLF (toCTLin a) (toCTLin b)
+         | op == idTMul, TCon (TyNum k _) <- a = scaleLF k (toCTLin b)
+         | op == idTMul, TCon (TyNum k _) <- b = scaleLF k (toCTLin a)
+       toCTLin t = atomLF t
 eqTypeNum _ _ _ _ _ = False
 
 -------

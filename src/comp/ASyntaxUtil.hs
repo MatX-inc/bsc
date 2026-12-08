@@ -246,8 +246,14 @@ class ATypeC a where
     aSize :: a -> ASize
     aSize e = aSize (aType e)
 
+aSizeConcrete :: (ATypeC a) => a -> Maybe Integer
+aSizeConcrete = concreteSize . aSize
+
+aSizeIntInst :: (ATypeC a) => String -> a -> Integer
+aSizeIntInst caller e = instantiatedSize caller (aSize e)
+
 aSizeInt :: (ATypeC a) => a -> Integer
-aSizeInt e = fromConcreteSize "aSizeInt" (aSize e)
+aSizeInt e = instantiatedSize "aSizeInt" (aSize e)
 
 instance ATypeC AType where
     aSize e =

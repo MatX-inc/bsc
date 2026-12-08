@@ -55,7 +55,7 @@ if { $vtest == 1 } {
 }
 test_c_veri_bsv_modules NumericProvisosBSV {mkPacketFramer}
 if { $vtest == 1 } {
-    find_regexp mkPacketFramer.v {output \[\(\(payload\_w \>\= lane\_w\) \? payload\_w \: lane\_w\) \- 1 \: 0\] widerVal\;}
+    find_regexp mkPacketFramer.v {output \[\(\(lane\_w \>\= payload\_w\) \? lane\_w \: payload\_w\) \- 1 \: 0\] widerVal\;}
     find_regexp mkPacketFramer.v {output \[2 \* payload\_w \- \(lane\_w \+ 1\) \: 0\] stretchBits\;}
 }
 

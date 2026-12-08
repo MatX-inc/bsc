@@ -12,12 +12,10 @@ module ASyntax(
         AId,
         AMethodId,
         AType(..),
-        ASize(..),
-        isConcreteSize,
-        fromConcreteSize,
-        normSizeExpr,
-        substSizeExpr,
-        freeSizeVars,
+        aTypeSizes,
+        aTypeHasSymbolicSize,
+        mapATypeSizes,
+        module ASize,
         iTypeToSizeExpr,
         aExprToSizeExpr,
         ARule(..),
@@ -126,8 +124,9 @@ module ASyntax(
 import Prelude hiding ((<>))
 #endif
 
-import Data.List(nub, intersect, (\\), partition, foldl')
+import Data.List(nub, intersect, (\\), partition)
 -- import IntegerUtil(integerFormatPref)
+import ASize
 import Eval
 import PPrint
 import IntLit
@@ -145,16 +144,13 @@ import FStringCompat
 -- import Position(noPosition)
 import Position
 import Data.Maybe
-import qualified Data.Generics as Generic
-import qualified Data.Set as S
-import Util(itos, divC, log2)
+import Util(itos)
 import VModInfo
 import Wires
 import ProofObligation(ProofObligation, MsgFn)
 import Flags
 import qualified Data.Map as M
-import CType(TISort(TIabstract))
-import ISyntax(IType(..), IKind(..))
+import ISyntax(IType(..))
 import InstNodes(InstTree)
 
 -- packages converted from ISyntax
@@ -268,8 +264,6 @@ data ASPackage = ASPackage {
         aspkg_is_wrapped :: Bool,
         -- parameters (names in Verilog)
         -- (i.e. module args generated as params, size parameters)
-        -- XXX there are no size parameters because we don't support
-        -- XXX synthesis of size-polymorphic modules
         aspkg_parameters :: [AInput],
         -- package outputs (output clocks/resets, method results/RDY)
         aspkg_outputs :: [AOutput],
@@ -530,206 +524,38 @@ isTupleType :: AType -> Bool
 isTupleType (ATTuple _) = True
 isTupleType _           = False
 
--- Bit-width and array-length expressions in ASyntax.
--- Concrete widths use SizeConst; size-parameterized modules carry symbolic
--- expressions over module size parameters (SizeVar) and type-level numeric
--- operators (SizeAdd, SizeSub, SizeMul, SizeDiv, SizeLog2, SizeExp2, SizeMax,
--- SizeMin).
---
--- Algebraic operations (+, -, *) normalize via normSizeExpr so that equal
--- linear combinations (e.g. (w + 1) - 1 and w) compare equal under (==).
--- Note that the derived Ord instance is syntactic structural ordering (for
--- Map/Set keys), NOT semantic numeric ordering on symbolic expressions:
--- code that tests semantic inequalities (such as s1 < s2) must pattern-match
--- SizeConst or inspect the normalized difference (s1 - s2).
-data ASize
-    = SizeConst !Integer
-    | SizeVar   !Id
-    | SizeAdd   !ASize !ASize
-    | SizeSub   !ASize !ASize
-    | SizeMul   !ASize !ASize
-    | SizeDiv   !ASize !ASize
-    | SizeLog2  !ASize
-    | SizeExp2  !ASize
-    | SizeMax   !ASize !ASize
-    | SizeMin   !ASize !ASize
-    deriving (Eq, Ord, Show, Generic.Data, Generic.Typeable)
+aTypeSizes :: AType -> [ASize]
+aTypeSizes (ATBit sz)         = [sz]
+aTypeSizes (ATString msz)     = maybeToList msz
+aTypeSizes ATReal             = []
+aTypeSizes (ATArray len ety)  = len : aTypeSizes ety
+aTypeSizes (ATTuple ts)       = concatMap aTypeSizes ts
+aTypeSizes (ATAbstract _ szs) = szs
 
-instance NFData ASize where
-    rnf (SizeConst n) = rnf n
-    rnf (SizeVar v)   = rnf v
-    rnf (SizeAdd a b) = rnf2 a b
-    rnf (SizeSub a b) = rnf2 a b
-    rnf (SizeMul a b) = rnf2 a b
-    rnf (SizeDiv a b) = rnf2 a b
-    rnf (SizeLog2 a)  = rnf a
-    rnf (SizeExp2 a)  = rnf a
-    rnf (SizeMax a b) = rnf2 a b
-    rnf (SizeMin a b) = rnf2 a b
+aTypeHasSymbolicSize :: AType -> Bool
+aTypeHasSymbolicSize = any (not . isConcreteSize) . aTypeSizes
 
-instance Num ASize where
-    a + b         = normSizeExpr (SizeAdd a b)
-    a - b         = normSizeExpr (SizeSub a b)
-    a * b         = normSizeExpr (SizeMul a b)
-    negate (SizeConst n) = SizeConst (negate n)
-    negate a      = normSizeExpr (SizeSub (SizeConst 0) a)
-    abs a         = a
-    signum (SizeConst n) = SizeConst (signum n)
-    signum _      = SizeConst 1
-    fromInteger n = SizeConst n
-
-instance PPrint ASize where
-    pPrint _ _ (SizeConst n) = text (itos n)
-    pPrint d p (SizeVar v)   = pPrint d p v
-    pPrint d p (SizeAdd a b) = pparen (p > 6) (pPrint d 6 a <+> text "+" <+> pPrint d 7 b)
-    pPrint d p (SizeSub a b) = pparen (p > 6) (pPrint d 6 a <+> text "-" <+> pPrint d 7 b)
-    pPrint d p (SizeMul a b) = pparen (p > 7) (pPrint d 7 a <+> text "*" <+> pPrint d 8 b)
-    pPrint d p (SizeDiv a b) = text "TDiv#(" <> pPrint d 0 a <> text ", " <> pPrint d 0 b <> text ")"
-    pPrint d _ (SizeLog2 a)  = text "TLog#(" <> pPrint d 0 a <> text ")"
-    pPrint d _ (SizeExp2 a)  = text "TExp#(" <> pPrint d 0 a <> text ")"
-    pPrint d _ (SizeMax a b) = text "TMax#(" <> pPrint d 0 a <> text ", " <> pPrint d 0 b <> text ")"
-    pPrint d _ (SizeMin a b) = text "TMin#(" <> pPrint d 0 a <> text ", " <> pPrint d 0 b <> text ")"
-
-isConcreteSize :: ASize -> Bool
-isConcreteSize (SizeConst _) = True
-isConcreteSize _             = False
-
-fromConcreteSize :: String -> ASize -> Integer
-fromConcreteSize _      (SizeConst n) = n
-fromConcreteSize caller s =
-    internalError (caller ++ ": unexpected symbolic ASize: " ++ ppReadable s)
-
-type SizeLin = (M.Map ASize Integer, Integer)
-
-cleanSizeLinMap :: M.Map ASize Integer -> M.Map ASize Integer
-cleanSizeLinMap = M.filter (/= 0)
-
-addSizeLin :: SizeLin -> SizeLin -> SizeLin
-addSizeLin (m1, c1) (m2, c2) =
-    (cleanSizeLinMap (M.unionWith (+) m1 m2), c1 + c2)
-
-subSizeLin :: SizeLin -> SizeLin -> SizeLin
-subSizeLin (m1, c1) (m2, c2) =
-    (cleanSizeLinMap (M.unionWith (+) m1 (M.map negate m2)), c1 - c2)
-
-scaleSizeLin :: Integer -> SizeLin -> SizeLin
-scaleSizeLin 0 _ = (M.empty, 0)
-scaleSizeLin k (m, c) =
-    (cleanSizeLinMap (M.map (* k) m), k * c)
-
-toSizeLin :: ASize -> SizeLin
-toSizeLin (SizeConst n) = (M.empty, n)
-toSizeLin (SizeAdd a b) = addSizeLin (toSizeLin a) (toSizeLin b)
-toSizeLin (SizeSub a b) = subSizeLin (toSizeLin a) (toSizeLin b)
-toSizeLin (SizeMul a b) =
-    case (normSizeExpr a, normSizeExpr b) of
-      (SizeConst k, b') -> scaleSizeLin k (toSizeLin b')
-      (a', SizeConst k) -> scaleSizeLin k (toSizeLin a')
-      (a', b') -> (M.singleton (SizeMul (min a' b') (max a' b')) 1, 0)
-toSizeLin s =
-    case normSizeAtom s of
-      SizeConst n -> (M.empty, n)
-      s'          -> (M.singleton s' 1, 0)
-
-normSizeAtom :: ASize -> ASize
-normSizeAtom s@(SizeConst _) = s
-normSizeAtom s@(SizeVar _)   = s
-normSizeAtom (SizeDiv a b) =
-    case (normSizeExpr a, normSizeExpr b) of
-      (SizeConst x, SizeConst y) | y > 0 -> SizeConst (divC x y)
-      (x, SizeConst 1)                   -> x
-      (a', b') -> SizeDiv a' b'
-normSizeAtom (SizeLog2 a) =
-    case normSizeExpr a of
-      SizeConst x | x > 0 -> SizeConst (log2 x)
-      SizeExp2 x          -> x
-      a'                  -> SizeLog2 a'
-normSizeAtom (SizeExp2 a) =
-    case normSizeExpr a of
-      SizeConst x | x >= 0 -> SizeConst (2 ^ x)
-      a'                   -> SizeExp2 a'
-normSizeAtom (SizeMax a b) =
-    case (normSizeExpr a, normSizeExpr b) of
-      (SizeConst x, SizeConst y) -> SizeConst (max x y)
-      (x, y) | x == y            -> x
-      (x, y) | x > y             -> SizeMax y x
-      (a', b') -> SizeMax a' b'
-normSizeAtom (SizeMin a b) =
-    case (normSizeExpr a, normSizeExpr b) of
-      (SizeConst x, SizeConst y) -> SizeConst (min x y)
-      (x, y) | x == y            -> x
-      (x, y) | x > y             -> SizeMin y x
-      (a', b') -> SizeMin a' b'
-normSizeAtom s = normSizeExpr s
-
-fromSizeLin :: SizeLin -> ASize
-fromSizeLin (m, c)
-  | M.null m = SizeConst c
-  | otherwise =
-      let mkTerm a 1 = a
-          mkTerm a k = SizeMul (SizeConst k) a
-          posAtoms = [ mkTerm a k | (a, k) <- M.toAscList m, k > 0 ]
-          negAtoms = [ mkTerm a (-k) | (a, k) <- M.toAscList m, k < 0 ]
-          posAll = if c > 0 then posAtoms ++ [SizeConst c] else posAtoms
-          negAll = if c < 0 then negAtoms ++ [SizeConst (-c)] else negAtoms
-          sumTerms [] = SizeConst 0
-          sumTerms (t:ts) = foldl' SizeAdd t ts
-      in  if null negAll
-          then sumTerms posAll
-          else SizeSub (sumTerms posAll) (sumTerms negAll)
-
-normSizeExpr :: ASize -> ASize
-normSizeExpr s@(SizeConst _) = s
-normSizeExpr s@(SizeVar _)   = s
-normSizeExpr s@(SizeAdd _ _) = fromSizeLin (toSizeLin s)
-normSizeExpr s@(SizeSub _ _) = fromSizeLin (toSizeLin s)
-normSizeExpr s@(SizeMul _ _) = fromSizeLin (toSizeLin s)
-normSizeExpr s = normSizeAtom s
-
-substSizeExpr :: M.Map Id ASize -> ASize -> ASize
-substSizeExpr env = normSizeExpr . go
-  where
-    go s@(SizeConst _) = s
-    go (SizeVar v)     = M.findWithDefault (SizeVar v) v env
-    go (SizeAdd a b)   = SizeAdd (go a) (go b)
-    go (SizeSub a b)   = SizeSub (go a) (go b)
-    go (SizeMul a b)   = SizeMul (go a) (go b)
-    go (SizeDiv a b)   = SizeDiv (go a) (go b)
-    go (SizeLog2 a)    = SizeLog2 (go a)
-    go (SizeExp2 a)    = SizeExp2 (go a)
-    go (SizeMax a b)   = SizeMax (go a) (go b)
-    go (SizeMin a b)   = SizeMin (go a) (go b)
-
-freeSizeVars :: ASize -> S.Set Id
-freeSizeVars (SizeConst _) = S.empty
-freeSizeVars (SizeVar v)   = S.singleton v
-freeSizeVars (SizeAdd a b) = S.union (freeSizeVars a) (freeSizeVars b)
-freeSizeVars (SizeSub a b) = S.union (freeSizeVars a) (freeSizeVars b)
-freeSizeVars (SizeMul a b) = S.union (freeSizeVars a) (freeSizeVars b)
-freeSizeVars (SizeDiv a b) = S.union (freeSizeVars a) (freeSizeVars b)
-freeSizeVars (SizeLog2 a)  = freeSizeVars a
-freeSizeVars (SizeExp2 a)  = freeSizeVars a
-freeSizeVars (SizeMax a b) = S.union (freeSizeVars a) (freeSizeVars b)
-freeSizeVars (SizeMin a b) = S.union (freeSizeVars a) (freeSizeVars b)
+mapATypeSizes :: (ASize -> ASize) -> AType -> AType
+mapATypeSizes f (ATBit sz)         = ATBit (f sz)
+mapATypeSizes f (ATString msz)     = ATString (fmap f msz)
+mapATypeSizes _ ATReal             = ATReal
+mapATypeSizes f (ATArray len ety)  = ATArray (f len) (mapATypeSizes f ety)
+mapATypeSizes f (ATTuple ts)       = ATTuple (map (mapATypeSizes f) ts)
+mapATypeSizes f (ATAbstract i szs) = ATAbstract i (map f szs)
 
 iTypeToSizeExpr :: IType -> Maybe ASize
 iTypeToSizeExpr (ITNum n) = Just (SizeConst n)
 iTypeToSizeExpr (ITVar i) = Just (SizeVar i)
 iTypeToSizeExpr (ITAp (ITCon op _ _) a)
-  | op == idTLog = fmap (normSizeExpr . SizeLog2) (iTypeToSizeExpr a)
-  | op == idTExp = fmap (normSizeExpr . SizeExp2) (iTypeToSizeExpr a)
+  | op == idTLog = sizeLog2 <$> iTypeToSizeExpr a
+  | op == idTExp = sizeExp2 <$> iTypeToSizeExpr a
 iTypeToSizeExpr (ITAp (ITAp (ITCon op _ _) a) b)
-  | op == idTAdd = liftBin SizeAdd a b
-  | op == idTSub = liftBin SizeSub a b
-  | op == idTMul = liftBin SizeMul a b
-  | op == idTDiv = liftBin SizeDiv a b
-  | op == idTMax = liftBin SizeMax a b
-  | op == idTMin = liftBin SizeMin a b
-  where
-    liftBin f x y = do
-      sx <- iTypeToSizeExpr x
-      sy <- iTypeToSizeExpr y
-      return (normSizeExpr (f sx sy))
+  | op == idTAdd = (+)     <$> iTypeToSizeExpr a <*> iTypeToSizeExpr b
+  | op == idTSub = (-)     <$> iTypeToSizeExpr a <*> iTypeToSizeExpr b
+  | op == idTMul = (*)     <$> iTypeToSizeExpr a <*> iTypeToSizeExpr b
+  | op == idTDiv = sizeDiv <$> iTypeToSizeExpr a <*> iTypeToSizeExpr b
+  | op == idTMax = sizeMax <$> iTypeToSizeExpr a <*> iTypeToSizeExpr b
+  | op == idTMin = sizeMin <$> iTypeToSizeExpr a <*> iTypeToSizeExpr b
 iTypeToSizeExpr _ = Nothing
 
 getArrayElemType :: AType -> AType
@@ -1551,7 +1377,9 @@ sizeToAExpr (SizeAdd a b) = APrim defaultAId aTNat PrimAdd [sizeToAExpr a, sizeT
 sizeToAExpr (SizeSub a b) = APrim defaultAId aTNat PrimSub [sizeToAExpr a, sizeToAExpr b]
 sizeToAExpr (SizeMul a b) = APrim defaultAId aTNat PrimMul [sizeToAExpr a, sizeToAExpr b]
 sizeToAExpr (SizeDiv a b) =
-    let num = sizeToAExpr (normSizeExpr (SizeAdd a (SizeSub b (SizeConst 1))))
+    -- TDiv#(a, b) rounds up (ceil(a / b)), so encode as (a + b - 1) / b
+    -- for ASyntax/Verilog truncating division (PrimQuot).
+    let num = sizeToAExpr (sizeDivNumerator a b)
     in  APrim defaultAId aTNat PrimQuot [num, sizeToAExpr b]
 sizeToAExpr (SizeLog2 a)  = AFunCall aTNat defaultAId "$clog2" False [sizeToAExpr a]
 sizeToAExpr (SizeExp2 a)  = APrim defaultAId aTNat PrimSL [aNat 1, sizeToAExpr a]
@@ -1567,22 +1395,23 @@ sizeToAExpr (SizeMin a b) =
 aExprToSizeExpr :: AExpr -> Maybe ASize
 aExprToSizeExpr (ASInt _ _ (IntLit _ _ n)) = Just (SizeConst n)
 aExprToSizeExpr (ASParam _ v)              = Just (SizeVar v)
-aExprToSizeExpr (APrim _ _ PrimAdd [a, b]) = fmap normSizeExpr (SizeAdd <$> aExprToSizeExpr a <*> aExprToSizeExpr b)
-aExprToSizeExpr (APrim _ _ PrimSub [a, b]) = fmap normSizeExpr (SizeSub <$> aExprToSizeExpr a <*> aExprToSizeExpr b)
-aExprToSizeExpr (APrim _ _ PrimMul [a, b]) = fmap normSizeExpr (SizeMul <$> aExprToSizeExpr a <*> aExprToSizeExpr b)
-aExprToSizeExpr (APrim _ _ PrimQuot [a, b]) =
-    case (aExprToSizeExpr a, aExprToSizeExpr b) of
-      (Just num, Just den) ->
-        let a' = normSizeExpr (SizeSub (SizeAdd num (SizeConst 1)) den)
-        in  Just (normSizeExpr (SizeDiv a' den))
-      _ -> Nothing
-aExprToSizeExpr (AFunCall _ _ "$clog2" False [a]) = fmap (normSizeExpr . SizeLog2) (aExprToSizeExpr a)
-aExprToSizeExpr (APrim _ _ PrimSL [ASInt _ _ (IntLit _ _ 1), a]) = fmap (normSizeExpr . SizeExp2) (aExprToSizeExpr a)
+aExprToSizeExpr (APrim _ _ PrimAdd [a, b]) = (+) <$> aExprToSizeExpr a <*> aExprToSizeExpr b
+aExprToSizeExpr (APrim _ _ PrimSub [a, b]) = (-) <$> aExprToSizeExpr a <*> aExprToSizeExpr b
+aExprToSizeExpr (APrim _ _ PrimMul [a, b]) = (*) <$> aExprToSizeExpr a <*> aExprToSizeExpr b
+aExprToSizeExpr (APrim _ _ PrimQuot [a, b]) = do
+    -- Inverse of sizeToAExpr's ceiling-division encoding: PrimQuot rounds
+    -- down (floor(num / den) for non-negative num and positive den), while
+    -- SizeDiv rounds up, so floor(num / den) = ceil((num + 1 - den) / den).
+    num <- aExprToSizeExpr a
+    den <- aExprToSizeExpr b
+    return (sizeDiv (num + 1 - den) den)
+aExprToSizeExpr (AFunCall _ _ "$clog2" False [a]) = sizeLog2 <$> aExprToSizeExpr a
+aExprToSizeExpr (APrim _ _ PrimSL [ASInt _ _ (IntLit _ _ 1), a]) = sizeExp2 <$> aExprToSizeExpr a
 aExprToSizeExpr (APrim _ _ PrimSL [a, ASInt _ _ (IntLit _ _ k)])
-    | k >= 0 = fmap normSizeExpr (SizeMul <$> aExprToSizeExpr a <*> Just (SizeConst (2^k)))
+    | k >= 0 = (* SizeConst (2 ^ k)) <$> aExprToSizeExpr a
 aExprToSizeExpr (APrim _ _ PrimIf [APrim _ _ PrimULT [ea, eb], et, ef])
-    | et == eb && ef == ea = fmap normSizeExpr (SizeMax <$> aExprToSizeExpr ea <*> aExprToSizeExpr eb)
-    | et == ea && ef == eb = fmap normSizeExpr (SizeMin <$> aExprToSizeExpr ea <*> aExprToSizeExpr eb)
+    | et == eb && ef == ea = sizeMax <$> aExprToSizeExpr ea <*> aExprToSizeExpr eb
+    | et == ea && ef == eb = sizeMin <$> aExprToSizeExpr ea <*> aExprToSizeExpr eb
 aExprToSizeExpr _ = Nothing
 
 

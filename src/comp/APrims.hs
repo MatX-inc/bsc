@@ -1,4 +1,4 @@
-module APrims(evalAExprToInteger) where
+module APrims(evalAExprToInteger, evalPrim, getOpSizes) where
 
 import PPrint(ppReadable)
 import ASyntax
@@ -8,9 +8,6 @@ import IntLit(IntLit(..))
 import Util(separate)
 import Error(ErrMsg)
 import ErrorUtil(internalError)
-
--- import Debug.Trace
-
 
 -- This is an evaluation function for AExprs on Integers.
 -- It takes a value function which tries to determine an Integer
@@ -34,7 +31,9 @@ evalAExprToInteger valfn exprfn methfn (ASDef _ i) =
 evalAExprToInteger valfn exprfn methfn e@(APrim _ _ op args) =
     let (errs,vs) = separate $ map (evalAExprToInteger valfn exprfn methfn) args
     in if (null errs)
-       then evalPrim op (getOpSizes op e) vs
+       then case getOpSizes op e of
+              Just ss -> evalPrim op ss vs
+              Nothing -> Left $ "evalAExprToInteger: symbolic size in " ++ (ppReadable e)
        else Left $ unlines errs
 evalAExprToInteger valfn exprfn methfn e@(AMethCall t oid mid []) =
     let alts = [ ASDef t i | i <- methfn (oid,mid) ]
@@ -63,31 +62,38 @@ evalPrim op ss vs | op `elem` boolOps
                   = use asBool (primResult op ss (map I vs)) op
 evalPrim op ss vs = use asInteger (primResult op ss (map I vs)) op
 
--- See Prim.hs::evalIntPrimToBool
+-- See Prim.hs::evalPrimToBool
 boolOps :: [PrimOp]
-boolOps = [ PrimEQ, PrimULE, PrimULT, PrimSLE, PrimSLT
+boolOps = [ PrimEQ, PrimEQ3, PrimULE, PrimULT, PrimSLE, PrimSLT
           , PrimBNot, PrimBAnd, PrimBOr
           , PrimIntegerEQ, PrimIntegerLE, PrimIntegerLT
           ]
 
 -- An unused size, which will generate an error if it is ever actually used
 unused :: Integer
-unused = internalError "size parameter used unexpectedly"
+unused = internalError "APrims: size parameter used unexpectedly"
 
--- Get the list of size parameters needed to evaluate a primitive.
--- These must match the patterns in Prim.hs
-getOpSizes :: PrimOp -> AExpr -> [Integer]
-getOpSizes PrimMul     e = [unused, unused, aSizeInt e]
-getOpSizes PrimQuot    e = [aSizeInt e, unused]
-getOpSizes PrimRem     e = [unused, aSizeInt e]
-getOpSizes PrimSL      e = [aSizeInt e, unused]
-getOpSizes PrimSRL     e = [aSizeInt e, unused]
-getOpSizes PrimSRA     e = [aSizeInt e, unused]
-getOpSizes PrimZeroExt _ = [unused, unused, unused]
-getOpSizes PrimSignExt e = [unused, aSizeInt ((ae_args e)!!0), aSizeInt e]
-getOpSizes PrimTrunc   e = [unused, aSizeInt e, unused]
-getOpSizes PrimExtract e = [aSizeInt ((ae_args e)!!0), unused, aSizeInt e]
-getOpSizes PrimConcat  e = [aSizeInt ((ae_args e)!!0), aSizeInt ((ae_args e)!!1), aSizeInt e]
-getOpSizes PrimSelect  e = internalError $ "APrims: PrimSelect should not occur"
-getOpSizes _           e = [aSizeInt e]  -- by default just give the result size
+-- Get the list of concrete size parameters needed to evaluate a primitive.
+-- These must match the patterns in Prim.hs. Returns Nothing if any required
+-- width is symbolic or the argument count does not match.
+getOpSizes :: PrimOp -> AExpr -> Maybe [Integer]
+getOpSizes PrimMul     e = (\s -> [unused, unused, s]) <$> aSizeConcrete e
+getOpSizes PrimQuot    e = (\s -> [s, unused]) <$> aSizeConcrete e
+getOpSizes PrimRem     e = (\s -> [unused, s]) <$> aSizeConcrete e
+getOpSizes PrimSL      e = (\s -> [s, unused]) <$> aSizeConcrete e
+getOpSizes PrimSRL     e = (\s -> [s, unused]) <$> aSizeConcrete e
+getOpSizes PrimSRA     e = (\s -> [s, unused]) <$> aSizeConcrete e
+getOpSizes PrimZeroExt _ = Just [unused, unused, unused]
+getOpSizes PrimSignExt (APrim _ ty _ [a]) =
+    (\s1 s2 -> [unused, s1, s2]) <$> aSizeConcrete a <*> aSizeConcrete ty
+getOpSizes PrimTrunc   e = (\s -> [unused, s, unused]) <$> aSizeConcrete e
+getOpSizes PrimExtract (APrim _ ty _ [a, _, _]) =
+    (\s1 s2 -> [s1, unused, s2]) <$> aSizeConcrete a <*> aSizeConcrete ty
+getOpSizes PrimConcat  (APrim _ ty _ [a, b]) =
+    (\s1 s2 s3 -> [s1, s2, s3]) <$> aSizeConcrete a <*> aSizeConcrete b <*> aSizeConcrete ty
+getOpSizes PrimSelect  _ = internalError "APrims: PrimSelect should not occur"
+getOpSizes op (APrim _ _ _ (a:_))
+    | op `elem` [PrimEQ, PrimEQ3, PrimULE, PrimULT, PrimSLE, PrimSLT] =
+        (:[]) <$> aSizeConcrete a
+getOpSizes _           e = (:[]) <$> aSizeConcrete e
 

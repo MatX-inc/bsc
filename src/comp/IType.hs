@@ -25,14 +25,17 @@ import Prelude hiding ((<>))
 
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
-import Data.List(foldl')
+import qualified Data.List as L
 import Data.IORef(IORef, newIORef, readIORef, atomicModifyIORef')
 import Data.Maybe(isJust, fromJust)
 import System.IO.Unsafe(unsafePerformIO)
 
 import ErrorUtil(internalError)
 import IOUtil(progArgs)
-import Id(Id, getIdBase, getIdQual, setIdPosition, setIdProps, setIdQual)
+import Id(Id, getIdBase, getIdBaseString, getIdQual, getIdQualString,
+          setIdPosition, setIdProps, setIdQual)
+import LinForm(LinForm(..), constLF, atomLF, addLF, subLF, scaleLF,
+               isConstLF, asConstLF, termsLF, constPartLF, normMaxMin)
 import PreIds(idArrow, idId, idTNumToStr,
               idTAdd, idTSub, idTMul, idTDiv, idTMax, idTMin)
 import TypeOps(opNumT, opStrT)
@@ -46,7 +49,7 @@ import PPrint
 import PFPrint
 import Position(noPosition)
 import Util(itos)
-import FStringCompat(FString, mkNumFString)
+import FStringCompat(FString, getFString, mkNumFString)
 import PreStrings(fsEmpty)
 
 -- ==============================
@@ -480,62 +483,113 @@ mkITAp (ITAp_ _ _ (ITCon op _ _) x) y
   | op == idTMul && (x == ITNum 0 || y == ITNum 0) = ITNum 0
   | op == idTMul && x == ITNum 1 = y
   | op == idTMul && y == ITNum 1 = x
-  | op == idTMul && x > y =
+  | op == idTMul
+  , ITNum k <- x
+  , Just t' <- fromITLin (scaleLF k (toITLin y)) = t'
+  | op == idTMul
+  , ITNum k <- y
+  , Just t' <- fromITLin (scaleLF k (toITLin x)) = t'
+  | op == idTMul && cmpITypeByName x y == GT =
       rawBinIT itTMulCon y x
   | op == idTDiv && y == ITNum 1 = x
-  | (op == idTMax || op == idTMin) && x == y = x
-  | (op == idTMax || op == idTMin) && x > y =
-      rawBinIT (ITCon op kNNN TIabstract) y x
+  | op == idTMax =
+      normMaxMin True (flattenITBin idTMax) toITLin cmpITypeByName (rawBinIT itTMaxCon) x y
+  | op == idTMin =
+      normMaxMin False (flattenITBin idTMin) toITLin cmpITypeByName (rawBinIT itTMinCon) x y
 
 mkITAp f a = internAp f a
-
-type ITLin = (M.Map IType Integer, Integer)
 
 kNNN :: IKind
 kNNN = IKNum `IKFun` (IKNum `IKFun` IKNum)
 
-itTAddCon, itTSubCon, itTMulCon :: IType
+itTAddCon, itTSubCon, itTMulCon, itTMaxCon, itTMinCon :: IType
 itTAddCon = ITCon idTAdd kNNN TIabstract
 itTSubCon = ITCon idTSub kNNN TIabstract
 itTMulCon = ITCon idTMul kNNN TIabstract
+itTMaxCon = ITCon idTMax kNNN TIabstract
+itTMinCon = ITCon idTMin kNNN TIabstract
 
 rawBinIT :: IType -> IType -> IType -> IType
 rawBinIT con x y = internAp (internAp con x) y
 
-cleanITLinMap :: M.Map IType Integer -> M.Map IType Integer
-cleanITLinMap = M.filter (/= 0)
+flattenITBin :: Id -> IType -> [IType]
+flattenITBin op (ITAp_ _ _ (ITAp_ _ _ (ITCon op' _ _) a) b)
+  | op' == op = flattenITBin op a ++ flattenITBin op b
+flattenITBin _ t = [t]
 
-addITLin :: ITLin -> ITLin -> ITLin
-addITLin (m1, c1) (m2, c2) =
-    (cleanITLinMap (M.unionWith (+) m1 m2), c1 + c2)
+-- Deterministic ordering by identifier/string spelling (independent of
+-- FString intern order) for canonical term sorting in normalized numeric types.
+cmpIdByNameParts :: Id -> Id -> Ordering
+cmpIdByNameParts i1 i2
+  | i1 == i2  = EQ
+  | otherwise = compare (getIdBaseString i1, getIdQualString i1)
+                        (getIdBaseString i2, getIdQualString i2)
 
-subITLin :: ITLin -> ITLin -> ITLin
-subITLin (m1, c1) (m2, c2) =
-    (cleanITLinMap (M.unionWith (+) m1 (M.map negate m2)), c1 - c2)
+cmpITypeByName :: IType -> IType -> Ordering
+cmpITypeByName (ITForAll_ u1 _ i1 _ t1) (ITForAll_ u2 _ i2 _ t2)
+  | u1 == u2  = EQ
+  | otherwise = case cmpIdByNameParts i1 i2 of
+                  EQ -> cmpITypeByName t1 t2
+                  o  -> o
+cmpITypeByName (ITForAll _ _ _) _ = LT
+cmpITypeByName (ITAp _ _) (ITForAll _ _ _) = GT
+cmpITypeByName (ITAp_ u1 _ f1 a1) (ITAp_ u2 _ f2 a2)
+  | u1 == u2  = EQ
+  | otherwise = case cmpITypeByName f1 f2 of
+                  EQ -> cmpITypeByName a1 a2
+                  o  -> o
+cmpITypeByName (ITAp _ _) _ = LT
+cmpITypeByName (ITVar _) (ITForAll _ _ _) = GT
+cmpITypeByName (ITVar _) (ITAp _ _) = GT
+cmpITypeByName (ITVar i1) (ITVar i2) = cmpIdByNameParts i1 i2
+cmpITypeByName (ITVar _) _ = LT
+cmpITypeByName (ITCon _ _ _) (ITForAll _ _ _) = GT
+cmpITypeByName (ITCon _ _ _) (ITAp _ _) = GT
+cmpITypeByName (ITCon _ _ _) (ITVar _) = GT
+cmpITypeByName (ITCon i1 _ _) (ITCon i2 _ _) = cmpIdByNameParts i1 i2
+cmpITypeByName (ITCon _ _ _) _ = LT
+cmpITypeByName (ITNum _) (ITForAll _ _ _) = GT
+cmpITypeByName (ITNum _) (ITAp _ _) = GT
+cmpITypeByName (ITNum _) (ITVar _) = GT
+cmpITypeByName (ITNum _) (ITCon _ _ _) = GT
+cmpITypeByName (ITNum n1) (ITNum n2) = compare n1 n2
+cmpITypeByName (ITNum _) _ = LT
+cmpITypeByName (ITStr s1) (ITStr s2)
+  | s1 == s2  = EQ
+  | otherwise = compare (getFString s1) (getFString s2)
+cmpITypeByName (ITStr _) _ = GT
 
-toITLin :: IType -> ITLin
-toITLin (ITNum n) = (M.empty, n)
+toITLin :: IType -> LinForm IType
+toITLin (ITNum n) = constLF n
 toITLin (ITAp_ _ _ (ITAp_ _ _ (ITCon op _ _) a) b)
-  | op == idTAdd = addITLin (toITLin a) (toITLin b)
-  | op == idTSub = subITLin (toITLin a) (toITLin b)
-toITLin t = (M.singleton t 1, 0)
+  | op == idTAdd = addLF (toITLin a) (toITLin b)
+  | op == idTSub = subLF (toITLin a) (toITLin b)
+  | op == idTMul, ITNum k <- a = scaleLF k (toITLin b)
+  | op == idTMul, ITNum k <- b = scaleLF k (toITLin a)
+toITLin t = atomLF t
 
-toITLinOp :: Id -> IType -> IType -> ITLin
+toITLinOp :: Id -> IType -> IType -> LinForm IType
 toITLinOp op x y
-  | op == idTAdd = addITLin (toITLin x) (toITLin y)
-  | op == idTSub = subITLin (toITLin x) (toITLin y)
-  | otherwise = (M.singleton (rawBinIT (ITCon op kNNN TIabstract) x y) 1, 0)
+  | op == idTAdd = addLF (toITLin x) (toITLin y)
+  | op == idTSub = subLF (toITLin x) (toITLin y)
+  | otherwise = atomLF (rawBinIT (ITCon op kNNN TIabstract) x y)
 
-fromITLin :: ITLin -> Maybe IType
-fromITLin (m, c)
-  | M.null m = if c >= 0 then Just (mkNumConT c) else Nothing
+fromITLin :: LinForm IType -> Maybe IType
+fromITLin lf
+  | isConstLF lf =
+      let c = constPartLF lf
+      in  if c >= 0 then Just (mkNumConT c) else Nothing
   | otherwise =
-      let posAtoms = concat [ replicate (fromInteger k) a | (a, k) <- M.toAscList m, k > 0 ]
-          negAtoms = concat [ replicate (fromInteger (-k)) a | (a, k) <- M.toAscList m, k < 0 ]
+      let c = constPartLF lf
+          ts = L.sortBy (\(a, _) (b, _) -> cmpITypeByName a b) (termsLF lf)
+          mkTerm a 1 = a
+          mkTerm a k = rawBinIT itTMulCon (ITNum k) a
+          posAtoms = [ mkTerm a k    | (a, k) <- ts, k > 0 ]
+          negAtoms = [ mkTerm a (-k) | (a, k) <- ts, k < 0 ]
           posAll = if c > 0 then posAtoms ++ [ITNum c] else posAtoms
           negAll = if c < 0 then negAtoms ++ [ITNum (-c)] else negAtoms
-          sumTerms [] = ITNum 0
-          sumTerms (t:ts) = foldl' (rawBinIT itTAddCon) t ts
+          sumTerms []     = ITNum 0
+          sumTerms (t:us) = L.foldl' (rawBinIT itTAddCon) t us
       in  if null posAll
           then Nothing
           else if null negAll
@@ -545,18 +599,15 @@ fromITLin (m, c)
 -- If (a - b) simplifies to a constant integer (positive, zero, or negative),
 -- return Just (a - b).
 iTypeDiff :: IType -> IType -> Maybe Integer
-iTypeDiff a b =
-    case subITLin (toITLin a) (toITLin b) of
-      (m, c) | M.null m -> Just c
-      _ -> Nothing
+iTypeDiff a b = asConstLF (subLF (toITLin a) (toITLin b))
 
 -- If (a - b) is provably non-negative (a sum of non-negative size terms with
 -- non-negative constant term), return Just the simplified IType for (a - b).
 iTypeSubNonNeg :: IType -> IType -> Maybe IType
 iTypeSubNonNeg a b =
-    let (m, c) = subITLin (toITLin a) (toITLin b)
-    in  if c >= 0 && all (> 0) (M.elems m)
-        then fromITLin (m, c)
+    let lf = subLF (toITLin a) (toITLin b)
+    in  if constPartLF lf >= 0 && all ((> 0) . snd) (termsLF lf)
+        then fromITLin lf
         else Nothing
 
 mkNumConT :: Integer -> IType
