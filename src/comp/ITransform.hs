@@ -679,25 +679,29 @@ iTrAp ctx p@(ICon _ (ICPrim _ PrimXor)) [ITNum n] [ICon _ (ICInt {iVal = IntLit 
 
 iTrAp ctx p@(ICon _ (ICPrim _ PrimXor)) t@[ITNum n] [e, c@(ICon _ (ICInt {}))] = iTrAp ctx p t [c, e]
 
-iTrAp ctx (ICon _ (ICPrim _ PrimOr))  _ [c, e] | isZero    c = (e, True)
-iTrAp ctx (ICon _ (ICPrim _ PrimOr))  _ [e, c] | isZero    c = (e, True)
-iTrAp ctx (ICon _ (ICPrim _ PrimOr))  _ [c, e] | isAllOnes c = (c, True)
-iTrAp ctx (ICon _ (ICPrim _ PrimOr))  _ [e, c] | isAllOnes c = (c, True)
+-- Bitwise identities for symbolic widths. Disabled since the open-source
+-- import in favor of the getMaskTail rules above (which need concrete ITNum
+-- widths); enabled here for symbolic widths so e.g. x | 0 and x & '1 simplify
+-- on Bit w.
+iTrAp ctx (ICon _ (ICPrim _ PrimOr))  [t] [c, e] | not (isNumConT t) && isZero    (expVal c) = (e, True)
+iTrAp ctx (ICon _ (ICPrim _ PrimOr))  [t] [e, c] | not (isNumConT t) && isZero    (expVal c) = (e, True)
+iTrAp ctx (ICon _ (ICPrim _ PrimOr))  [t] [c, _] | not (isNumConT t) && isAllOnes (expVal c) = (mkAllOnes t, True)
+iTrAp ctx (ICon _ (ICPrim _ PrimOr))  [t] [_, c] | not (isNumConT t) && isAllOnes (expVal c) = (mkAllOnes t, True)
 
-iTrAp ctx (ICon _ (ICPrim _ PrimAnd)) _ [c, e] | isZero    c = (c, True)
-iTrAp ctx (ICon _ (ICPrim _ PrimAnd)) _ [e, c] | isZero    c = (c, True)
-iTrAp ctx (ICon _ (ICPrim _ PrimAnd)) _ [c, e] | isAllOnes c = (e, True)
-iTrAp ctx (ICon _ (ICPrim _ PrimAnd)) _ [e, c] | isAllOnes c = (e, True)
+iTrAp ctx (ICon _ (ICPrim _ PrimAnd)) [t] [c, _] | not (isNumConT t) && isZero    (expVal c) = (mkZero t, True)
+iTrAp ctx (ICon _ (ICPrim _ PrimAnd)) [t] [_, c] | not (isNumConT t) && isZero    (expVal c) = (mkZero t, True)
+iTrAp ctx (ICon _ (ICPrim _ PrimAnd)) [t] [c, e] | not (isNumConT t) && isAllOnes (expVal c) = (e, True)
+iTrAp ctx (ICon _ (ICPrim _ PrimAnd)) [t] [e, c] | not (isNumConT t) && isAllOnes (expVal c) = (e, True)
 
 -- 0 ^ e  -->  e
 -- e ^ 0  -->  e
-iTrAp ctx (ICon _ (ICPrim _ PrimXor)) _ [c, e] | isZero c = (e, True)
-iTrAp ctx (ICon _ (ICPrim _ PrimXor)) _ [e, c] | isZero c = (e, True)
+iTrAp ctx (ICon _ (ICPrim _ PrimXor)) [t] [c, e] | not (isNumConT t) && isZero (expVal c) = (e, True)
+iTrAp ctx (ICon _ (ICPrim _ PrimXor)) [t] [e, c] | not (isNumConT t) && isZero (expVal c) = (e, True)
 
 -- 1 ^ e  -->  ~e
 -- e ^ 1  -->  ~e
-iTrAp ctx (ICon _ (ICPrim _ PrimXor)) [t] [c, e] | isAllOnes c = iTrAp2 ctx icPrimInv [t] [e]
-iTrAp ctx (ICon _ (ICPrim _ PrimXor)) [t] [e, c] | isAllOnes c = iTrAp2 ctx icPrimInv [t] [e]
+iTrAp ctx (ICon _ (ICPrim _ PrimXor)) [t] [c, e] | not (isNumConT t) && isAllOnes (expVal c) = iTrAp2 ctx icPrimInv [t] [e]
+iTrAp ctx (ICon _ (ICPrim _ PrimXor)) [t] [e, c] | not (isNumConT t) && isAllOnes (expVal c) = iTrAp2 ctx icPrimInv [t] [e]
 
 -- 0 + e  -->  e
 -- e + 0  -->  e
@@ -777,7 +781,7 @@ iTrAp ctx (ICon _ (ICPrim _ p)) [ITNum 0] _ | ltOp p = (iFalse, True)
 iTrAp ctx (ICon _ (ICPrim _ PrimSignExt)) [_, ITNum 0, s] _ = (mkZero s, True)
 iTrAp ctx (ICon _ (ICPrim _ PrimSignExt)) ts@[_, _, s] [e]
   | not (all isNumConT ts) && isZero (expVal e) = (mkZero s, True)
-  | not (all isNumConT ts) && isAllOnes (expVal e) = (iMkLit (aitBit s) (-1), True)
+  | not (all isNumConT ts) && isAllOnes (expVal e) = (mkAllOnes s, True)
 
 -- --e --> e
 -- ~~e --> e
@@ -942,7 +946,7 @@ iTrAp ctx p@(ICon _ (ICPrim _ PrimConcat)) ts@[s1, s2, s3] as@[e1, e2] =
     -- 0 ++ 0  -->  0 (for symbolic widths where doPrimOp does not fold)
     [c1, c2] | not (all isNumConT ts) && isZero c1 && isZero c2 -> (mkZero s3, True)
     -- (-1) ++ (-1)  -->  -1 (for symbolic widths)
-    [c1, c2] | not (all isNumConT ts) && isAllOnes c1 && isAllOnes c2 -> (iMkLit (aitBit s3) (-1), True)
+    [c1, c2] | not (all isNumConT ts) && isAllOnes c1 && isAllOnes c2 -> (mkAllOnes s3, True)
     -- _ ++ _  --> _
     [ICon _ (ICUndet { imVal = Nothing }), ICon _ (ICUndet { iuKind = u, imVal = Nothing })]
         -> (icUndet (aitBit s3) u, True)
@@ -1039,7 +1043,7 @@ iTrAp ctx ps@(ICon _ (ICPrim _ PrimSelect)) ts@[k, m, n] [e] =
     -- select k m n 0  -->  0 (for symbolic widths where doPrimOp does not fold)
     c | not (all isNumConT ts) && isZero c -> (mkZero k, True)
     -- select k m n (-1)  -->  -1 (for symbolic widths)
-    c | not (all isNumConT ts) && isAllOnes c -> (iMkLit (aitBit k) (-1), True)
+    c | not (all isNumConT ts) && isAllOnes c -> (mkAllOnes k, True)
 
     -- select k m n (select n p q e)  -->  select k (m+p) q e
     IAps (ICon _ (ICPrim _ PrimSelect)) [n', p, q] [e]
@@ -1383,6 +1387,10 @@ inc iexpr = internalError ("ITransform.inc: " ++ ppString iexpr)
 
 mkZero :: IType -> IExpr a
 mkZero t = iMkLit (aitBit t) 0
+
+mkAllOnes :: IType -> IExpr a
+mkAllOnes (ITNum n) = iMkLitSize n (2^n - 1)
+mkAllOnes t         = iMkLit (aitBit t) (-1)
 
 isNumConT :: IType -> Bool
 isNumConT (ITNum _) = True

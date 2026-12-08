@@ -39,6 +39,7 @@ module Verilog(
                getVIdString,
                mkVEOp,
                mkVEUnOp,
+               mkVEAAAA, mkVEAAAASym,
                mkEqualsReset, mkNotEqualsReset, mkEdgeReset,
                mkReset, mkNotReset,
                defaultVId,
@@ -884,8 +885,7 @@ instance PPrint VExpr where
         pPrint d p (VEUnknown w val) = pPrint d p v <> text " /* unspecified value */ "
             where wint = fromInteger w
                   v = case val of
-                        "A" -> (VEWConst (mkVId (itos (aaaa w)))
-                                         w 2 (aaaa w))
+                        "A" -> mkVEAAAA 2 w
                         "0" ->  (VEWConst (mkVId (itos (0::Integer)))
                                          w 2 (0))
                         "1" ->  VETriConst (replicate wint V1)
@@ -894,10 +894,7 @@ instance PPrint VExpr where
                         _   ->  internalError( "Verilog::pPrint: " ++ ppReadable val)
         pPrint d p (VEUnknownSym w val) = pPrint d p v <> text " /* unspecified value */ "
             where v = case val of
-                        "A" -> VEConcat [VERepeat (mkVEOp w VRem (VEConst 2))
-                                                  (VEWConst (mkVId "0") 1 2 0),
-                                         VERepeat (mkVEOp w VQuot (VEConst 2))
-                                                  (VEWConst (mkVId "2") 2 2 2)]
+                        "A" -> mkVEAAAASym w
                         "0" -> VERepeat w (VEWConst (mkVId "0") 1 2 0)
                         "1" -> VERepeat w (VETriConst [V1])
                         "X" -> VERepeat w (VETriConst [Vx])
@@ -1265,6 +1262,23 @@ subSymWidth (VEOp _ e VAdd (VEConst c)) k
 subSymWidth (VEOp _ e VSub (VEConst c)) k =
     mkVEOp e VSub (VEConst (c + k))
 subSymWidth w k = mkVEOp w VSub (VEConst k)
+
+-- The "AAAA" pattern (bits ...1010, least significant bit 0) used for
+-- -unspecified-to A and for the initial value of inlined registers
+-- (InlineReg); both must produce the same bits. mkVEAAAA gives it as a
+-- literal of a concrete width in the given radix; mkVEAAAASym gives it for a
+-- width known only as a Verilog expression, as
+-- { {(w % 2){1'b0}}, {(w / 2){2'b10}} }, which has the same bits as
+-- IntegerUtil.aaaa.
+mkVEAAAA :: Integer -> Integer -> VExpr
+mkVEAAAA base w = let v = aaaa w in VEWConst (mkVId (itos v)) w base v
+
+mkVEAAAASym :: VExpr -> VExpr
+mkVEAAAASym w =
+    VEConcat [VERepeat (mkVEOp w VRem (VEConst 2))
+                       (VEWConst (mkVId "0") 1 2 0),
+              VERepeat (mkVEOp w VQuot (VEConst 2))
+                       (VEWConst (mkVId "2") 2 2 2)]
 
 mkVEUnOp :: VOp -> VExpr -> VExpr
 mkVEUnOp vop vexpr = VEUnOp defaultVId vop vexpr

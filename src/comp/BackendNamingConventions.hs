@@ -5,7 +5,7 @@ module BackendNamingConventions
      xLateIdUsingFStringMap,
      xLateFStringUsingFStringMap,
 
-     isRegInst, isClockCrossingRegInst,
+     isRegInst, isClockCrossingRegInst, isInlinedRegInst,
      isRegN, isRegUN, isRegA, isRegAligned,
      getRegClock, getRegReset, getRegInit, getRegWidth,
      mkDIN, mkEN, mkQOUT,
@@ -195,6 +195,16 @@ isRegInst avi = (isRegN avi) || (isRegUN avi) || (isRegA avi)
 
 isClockCrossingRegInst :: AVInst -> Bool
 isClockCrossingRegInst avi = isRegInst avi && (length(getAVInputClocks avi) > 1)
+
+-- Whether the Verilog backend inlines this register instance as a Verilog reg
+-- in the parent module (InlineReg) instead of instantiating a Reg* module:
+-- -inline-reg, except that clock-crossing registers also need -inline-cross.
+-- AVerilog (which instances to inline), AVeriQuirks (whose parameters become
+-- expressions in the module body) and the name map below must agree on this.
+isInlinedRegInst :: Flags -> AVInst -> Bool
+isInlinedRegInst flags avi =
+    removeReg flags && isRegInst avi &&
+    (not (isClockCrossingRegInst avi) || removeCross flags)
 
 -- ---------------
 -- Names of ports and parameters on primtive registers
@@ -460,7 +470,7 @@ createVerilogNameMapForAVInst flags avi@(AVInst { avi_vname = inst_id,
         -- create a special map for register instance (without $Q_OUT)
         reg_map = updateVerilogNameMapForReg avi default_map
         -- choose which to return
-        result = if ((removeReg flags) && (isRegInst avi) && ((not (isClockCrossingRegInst avi)) || (removeCross flags)))
+        result = if isInlinedRegInst flags avi
                  then reg_map
                  else default_map
     in  -- trace("result =" ++ (ppReadable result)) $

@@ -27,6 +27,8 @@ module AVerilogUtil (
                      -- size routine
                      vSize,
                      sizeToVExpr,
+                     sizeToVRange,
+                     vWConst,
                      isNotZeroSized,
                      flagsToVco,
                      VConvtOpts(..)
@@ -754,20 +756,13 @@ vExpr vco (APrim _ _ PrimConcat es@(e:_)) | allSame es = VERepeat (VEConst (gene
 vExpr vco (APrim _ _ PrimConcat es) = VEConcat (map (vExpr vco) es)
 -- Avoid repetition syntax for strings
 vExpr vco (APrim _ _ PrimStringConcat es) = VEConcat (map (vExpr vco) es)
-vExpr vco (APrim _ _ PrimExtract [e1, e2, e3]) | e2 == e3 = VESelect1 (vExpr vco e1) (vExprC vco e2)
-vExpr vco (APrim _ _ PrimExtract [e1, e2, e3]) | isConstOrParamExpr e2 && isConstOrParamExpr e3 = VESelect (vExpr vco e1) (vExprC vco e2) (vExprC vco e3)
+vExpr vco (APrim _ t PrimExtract [e1, e2, e3]) | e2 == e3 && aSize t == SizeConst 1 = VESelect1 (vExpr vco e1) (vExprC vco e2)
+vExpr vco (APrim _ t PrimExtract [e1, e2, e3]) | isExactPartSelect t e2 e3 = VESelect (vExpr vco e1) (vExprC vco e2) (vExprC vco e3)
 vExpr vco (APrim _ _ PrimIf [e1, e2, e3]) = VEIf (vExpr vco e1) (vExpr vco e2) (vExpr vco e3)
 vExpr vco (APrim _ _ PrimBNot [e]) = vNot (vExpr vco e)
 vExpr vco (APrim _ _ PrimRange [_,_,e]) = vExpr vco e
 vExpr vco (APrim _ t PrimZeroExt [e]) =
-    case aSize t - aSize e of
-      SizeConst pad ->
-        VEConcat [VEWConst (mkVId "0") pad 10 0, vExpr vco e]
-      pad ->
-        VEConcat [VERepeat (sizeToVExpr pad) (VEWConst (mkVId "0") 1 2 0),
-                  vExpr vco e]
-vExpr vco (APrim _ t PrimSignExt [e]) | aSize e == 1, SizeConst wt <- aSize t, wt > 0 =
-    VERepeat (VEConst wt) (vExpr vco e)
+    VEConcat [vWConst (mkVId "0") (aSize t - aSize e) 10 0, vExpr vco e]
 vExpr vco (APrim _ t PrimSignExt [e]) | aSize e == 1 =
     VERepeat (sizeToVExpr (aSize t)) (vExpr vco e)
 -- Replicate the sign bit.
@@ -799,8 +794,7 @@ vExpr vco e@(AFunCall t _ n isC es) =
                     else vNameToTask False n
       name = if isC then foreignName else n
   in VEFctCall (mkVId name) (map (vExpr vco) es)
-vExpr vco (ASInt idt (ATBit (SizeConst w)) (IntLit _ b i)) = VEWConst (idToVId idt) w b i
-vExpr vco (ASInt _   (ATBit w)             (IntLit _ b i)) = VEWConstSym (sizeToVExpr w) b i
+vExpr vco (ASInt idt (ATBit w) (IntLit _ b i))  = vWConst (idToVId idt) w b i
 vExpr vco (ASReal _ _ r)                        = VEReal r
 vExpr vco (ASStr _ _ s)                         = VEString s
 -- The only ATuple nodes are built during I->A conversion from tuples of port values.
@@ -811,8 +805,7 @@ vExpr vco (ASDef (ATTuple ts) i) =
 vExpr vco (ASDef _ i)                           = VEVar (vId i)
 vExpr vco (ASPort _ i)                          = VEVar (vId i)
 vExpr vco (ASParam _ i)                         = VEVar (vId i)
-vExpr vco (ASAny (ATBit (SizeConst w)) _)       = VEUnknown w (vco_unspec vco)
-vExpr vco (ASAny (ATBit w) _)                   = VEUnknownSym (sizeToVExpr w) (vco_unspec vco)
+vExpr vco (ASAny (ATBit w) _)                   = vUnknown w (vco_unspec vco)
 
 -- See above: a reassembled ATuple is always element-selected or split into
 -- per-element wires, so a whole ATuple never reaches vExpr -- this is an
@@ -1186,9 +1179,8 @@ sizeToVExpr (SizeAdd a b) = mkVEOp (sizeToVExpr a) VAdd (sizeToVExpr b)
 sizeToVExpr (SizeSub a b) = mkVEOp (sizeToVExpr a) VSub (sizeToVExpr b)
 sizeToVExpr (SizeMul a b) = mkVEOp (sizeToVExpr a) VMul (sizeToVExpr b)
 sizeToVExpr (SizeDiv a b) =
-    let va = sizeToVExpr a
-        vb = sizeToVExpr b
-    in mkVEOp (mkVEOp (mkVEOp va VAdd vb) VSub (VEConst 1)) VQuot vb
+    -- TDiv#(a, b) rounds up; Verilog / rounds down (see sizeDivNumerator).
+    mkVEOp (sizeToVExpr (sizeDivNumerator a b)) VQuot (sizeToVExpr b)
 sizeToVExpr (SizeLog2 a)  = VEFctCall (mkVId "$clog2") [sizeToVExpr a]
 sizeToVExpr (SizeExp2 a)  = mkVEOp (VEConst 1) VShL (sizeToVExpr a)
 sizeToVExpr (SizeMax a b) =
@@ -1200,15 +1192,35 @@ sizeToVExpr (SizeMin a b) =
         vb = sizeToVExpr b
     in VEIf (mkVEOp va VULE vb) va vb
 
+-- The range [n-1:0] of a value of n bits. Unlike vSize, which gives no
+-- range for a single bit, this always gives a range, as needed for a
+-- parameter declaration (parameter [0:0] p).
+sizeToVRange :: ASize -> VRange
+sizeToVRange n = (sizeToVExpr (n - 1), VEConst 0)
+
+-- A literal of type Bit n. For a concrete size this is the usual sized
+-- literal. For a symbolic size it is a VEWConstSym, printed as the literal's
+-- own bits padded with a replication of 0s (or 1s for a negative value) to
+-- the size; this assumes the size is at least the width of those bits (see
+-- Verilog.subSymWidth), and has no VId to carry.
+vWConst :: VId -> ASize -> Integer -> Integer -> VExpr
+vWConst vi (SizeConst w) b v = VEWConst vi w b v
+vWConst _  n             b v = VEWConstSym (sizeToVExpr n) b v
+
+-- The unspecified value of type Bit n, in the -unspecified-to style s.
+vUnknown :: ASize -> String -> VExpr
+vUnknown (SizeConst w) s = VEUnknown w s
+vUnknown n             s = VEUnknownSym (sizeToVExpr n) s
+
 vSize :: AType -> Maybe VRange
 vSize (ATBit (SizeConst 1)) = Nothing
-vSize (ATBit n) = Just (sizeToVExpr (n - 1), VEConst 0)
+vSize (ATBit n) = Just (sizeToVRange n)
 vSize (ATAbstract i [SizeConst 1]) | i==idInout_ = Nothing
-vSize (ATAbstract i [n]) | i==idInout_ = Just (sizeToVExpr (n - 1), VEConst 0)
-vSize t@(ATString (Just _)) = Just (sizeToVExpr (aSize t - 1), VEConst 0)
+vSize (ATAbstract i [n]) | i==idInout_ = Just (sizeToVRange n)
+vSize t@(ATString (Just _)) = Just (sizeToVRange (aSize t))
 vSize (ATString Nothing)  = Just (VEConst (dummy_string_size - 1::Integer), VEConst 0)
 -- A tuple is represented as a bit-concat of its elements.
-vSize t@(ATTuple _) = Just (sizeToVExpr (aSize t - 1), VEConst 0)
+vSize t@(ATTuple _) = Just (sizeToVRange (aSize t))
 vSize t = internalError("Attempt to get size of non-Bit type: " ++ ppReadable t)
 
 -- Looks at VRange to determine if Verilog expression is 0 size [-1:0]  yuck.

@@ -21,10 +21,12 @@ signalNameFromAExpr expr =
     let orig_name = signalNameFromAExpr' expr
         name | length orig_name < signal_length_limit = orig_name
              | otherwise = take (signal_length_limit - 4) orig_name ++ "_ETC"
-        dropBadChars str = [c | c <- str, not (c `elem` "$.'")]
+        -- Keep only ASCII identifier characters (legal in both Verilog and C++).
+        keepIdentChars str = [c | c <- str, isAscii c && (isAlphaNum c || c == '_')]
+        escapeBadStart "" = "_"
         escapeBadStart signal@(c:_) | c `elem` ['0'..'9'] = '_':signal
         escapeBadStart signal = signal
-    in  escapeBadStart (dropBadChars name)
+    in  escapeBadStart (keepIdentChars name)
 
 signalNameFromAExpr' :: AExpr -> String
 signalNameFromAExpr' (expr@APrim { aprim_prim = PrimZeroExt,
@@ -94,15 +96,9 @@ signalNameFromAExpr' (expr@ASParam { }) =
 signalNameFromAExpr' (expr@ASDef { }) =
     dropGeneratedSuffixes (ppString (ae_objid expr))
 signalNameFromAExpr' (expr@ASInt { }) =
-    dropGeneratedSuffixes (ppString (ae_ival expr))
+    dropGeneratedSuffixes (sanitizeNumber (ppString (ae_ival expr)))
 signalNameFromAExpr' (expr@ASReal { }) =
-    -- replace decimal point with 'd'
-    -- replace negative sign with 'neg' (for example in "1e-2")
-    dropGeneratedSuffixes (sanitize (ppString (ae_rval expr)))
-    where sanitize "" = ""
-          sanitize ('.':cs) = 'd' : sanitize cs
-          sanitize ('-':cs) = 'n' : 'e' : 'g' : sanitize cs
-          sanitize (c:cs) = c : sanitize cs
+    dropGeneratedSuffixes (sanitizeNumber (ppString (ae_rval expr)))
 signalNameFromAExpr' (expr@ASStr { }) =
     dropGeneratedSuffixes ("STR_" ++ sanitize (ae_strval expr))
     where sanitize "" = ""
@@ -119,6 +115,14 @@ signalNameFromAExpr' (expr@ASInout { }) =
 signalNameFromAExpr' (expr@AMGate { }) =
     ppString (ae_objid expr) ++ "_" ++
     ppString (unQualId (ae_clkid expr)) ++ "_" ++ "GATE"
+
+-- Make a printed integer or real number usable inside a Verilog/C++ identifier:
+-- replace decimal point with 'd' and negative sign with 'neg' (e.g. "-1", "1e-2").
+sanitizeNumber :: String -> String
+sanitizeNumber = concatMap fix
+  where fix '.' = "d"
+        fix '-' = "neg"
+        fix c   = [c]
 
 -- XXX assumes that "__[a-z][0-9]*" suffices are compiler-generated
 dropGeneratedSuffixes :: String -> String

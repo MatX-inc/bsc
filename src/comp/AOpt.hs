@@ -693,21 +693,31 @@ aExp bflags etop@(ASDef t aid) =
            aggInline = ao_aggInline bflags
        return $
          case (aggInline, e ) of
-           (True,  el@(APrim _ _ PrimExtract [ _, h, l ]))
-             | isConstOrParamExpr h && isConstOrParamExpr l
+           (True,  el@(APrim _ ety PrimExtract [ _, h, l ]))
+             | isExactPartSelect ety h l
                                         -> el
            (True,  el@(AMethValue {} )) -> el
            (True,  el@(ASPort {} ))     -> el
            (True,  el@(ASParam {} ))    -> el
            (True,  el@(ASDef {} ))      -> el
            (_,     el@(ASInt {} ))      -> el
-           (_,     el) | hasParamExpr el && isConstOrParamExpr el
+           (_,     el) | isInlineableParamExpr el
                                         -> el
            (_,     el@(ASStr {} ))      -> el
            -- Do not inline in other cases.
            -- In particular, ATaskValue must stay toplevel,
            -- with the same def name.
            _                            -> etop
+  where
+    isInlineableParamExpr el =
+        hasParamExpr el && isConstOrParamExpr el && isOkOp el
+      where
+        isOkOp (APrim _ ty op es)
+            | op `elem` [PrimMul, PrimQuot, PrimRem] = isSameWidthConstArith ty es
+            | op == PrimExtract = case es of
+                [_, h, l] -> isExactPartSelect ty h l
+                _         -> False
+        isOkOp _ = True
 
 aExp bflags etop@(ASPort t aid)  = -- port can be constant,  check here
     do me <- lookupDef aid
@@ -875,27 +885,31 @@ aPrim bflags aid dty op [x,y]
           return $ if (x == y) then aTrue else aFalse
 
 -- extract of a const can be simplified
-aPrim bflags aid dty PrimExtract [e@(ASInt _ _ c), h@(ASInt _ _ hi), l@(ASInt _ _ lo)]  = do
+aPrim bflags aid dty PrimExtract [e@(ASInt _ _ c), h@(ASInt _ _ hi), l@(ASInt _ _ lo)]
+    | isExactPartSelect dty h l = do
     let
         vhi = ilValue hi
         vlo = ilValue lo
-        finalSize = vhi - vlo + 1
-    return (ASInt aid (ATBit (SizeConst finalSize)) (truncateInteger (ilValue c) vhi vlo))
+    return (ASInt aid dty (truncateInteger (ilValue c) vhi vlo))
 aPrim _ aid dty PrimExtract [ASAny _ _, _, _] =
     return (ASAny dty Nothing)
 aPrim _ aid dty PrimExtract [ASInt _ _ (IntLit _ b 0), _, _] =
     return (ASInt aid dty (IntLit Nothing b 0))
-aPrim _ aid dty PrimExtract [ASInt _ _ (IntLit _ b (-1)), _, _] =
-    return (ASInt aid dty (IntLit Nothing b (-1)))
+aPrim _ aid dty PrimExtract [ASInt _ _ (IntLit _ b (-1)), h, l]
+    | isExactPartSelect dty h l =
+    return (aAllOnesBase aid b (aSize dty))
 aPrim _ _ dty PrimExtract [e, h, l]
-    | Just 0 <- aExprToSizeExpr l
+    | isExactPartSelect dty h l
+    , Just 0 <- aExprToSizeExpr l
     , Just hi <- aExprToSizeExpr h
-    , hi + 1 == aSize e && aType e == dty =
+    , compareSize (hi + 1) (aSize e) == SizeEQ && aType e == dty =
     return e
-aPrim bflags aid dty PrimExtract [APrim _ _ PrimExtract [e, _, l1], h2, l2]
-    | Just lo1 <- aExprToSizeExpr l1
-    , Just hi2 <- aExprToSizeExpr h2
-    , Just lo2 <- aExprToSizeExpr l2 =
+aPrim bflags aid dty PrimExtract [inner, h2, l2]
+    | Just (e, hi1, lo1) <- staticSlice inner
+    , Just (hi2, lo2) <- extractBounds h2 l2
+    , ATBit k <- dty
+    , compareSize k (hi2 - lo2 + 1) == SizeEQ
+    , compareSize (hi1 - lo1) hi2 `elem` [SizeEQ, SizeGT] =
     aPrim bflags aid dty PrimExtract [e, sizeToAExpr (lo1 + hi2), sizeToAExpr (lo1 + lo2)]
 
 -- Always do bool simplification for 1 bit opt!?
@@ -1140,9 +1154,9 @@ complete t@(ATBit (SizeConst nx)) d cepairs =
      else
          sortedPairs
 
-complete (ATBit _) _ cepairs =
-    let cmpIndex (x,_) (y,_) = cmpASInt x y
-    in  sortBy cmpIndex cepairs
+-- Preserve source order at symbolic widths so arm priority does not change
+-- if literal widths depend on the parameter.
+complete (ATBit _) _ cepairs = cepairs
 complete _ _ _ = internalError( "AOpt::complete" )
 
 rmDupsInCasePairs :: [(AExpr,AExpr)] ->  [(AExpr,AExpr)]
@@ -1286,10 +1300,14 @@ muxOpt bflgs aidx dty op esIn | ao_muxExpand bflgs  = do
     ess' <- if all (all (isConcreteSize . aSize)) ess
             then let szs = (remOrdDup . sort . concatMap (scanr (+) 0 . map aSizeInt)) ess
                  in  return (map (reverse . splitEs 0 szs . reverse) ess)
-            else case ess of
-                   [] -> return []
+            else let real = filter (not . all isASAny) ess
+                     sameSizes es0 es = map aSize es == map aSize es0
+                     anyPieces es0 = [ ASAny (aType e) Nothing | e <- es0 ]
+                 in case real of
+                   [] -> return ess
                    (es0:rest)
-                     | all (\es -> map aSize es == map aSize es0) rest -> return ess
+                     | all (sameSizes es0) rest ->
+                         return [ if all isASAny es then anyPieces es0 else es | es <- ess ]
                      | otherwise -> mapM (\a -> (:[]) <$> mkDefS a) asIn
     let
          -- to turn mux of concats into a concat of muxes, transpose the
@@ -1405,15 +1423,11 @@ splitEs _ _ _ = []
 aConcat :: [AExpr] -> AExpr
 aConcat exs =
     let joinPairs :: [AExpr] -> [AExpr]
-        joinPairs ((APrim aid _ PrimExtract [e, hi_e, lo_e]) :
-                   (APrim aid' _ PrimExtract [e', hi_e', lo_e']) :
-                as)
-            | e == e'
-            , Just hi <- aExprToSizeExpr hi_e
-            , Just lo <- aExprToSizeExpr lo_e
-            , Just hi' <- aExprToSizeExpr hi_e'
-            , Just lo' <- aExprToSizeExpr lo_e'
-            , lo == hi' + 1 =
+        joinPairs (e1 : e2 : as)
+            | Just (e, hi, lo) <- staticSlice e1
+            , Just (e', hi', lo') <- staticSlice e2
+            , e == e'
+            , compareSize lo (hi' + 1) == SizeEQ =
                         joinPairs (aExtract e hi lo' : as)
         joinPairs ((ASInt aid (ATBit (SizeConst s)) (IntLit _ b i)) : (ASInt aid' (ATBit (SizeConst s')) (IntLit _ _ i')) : as) =
                         -- XXX the literal has no width
@@ -1421,7 +1435,7 @@ aConcat exs =
         joinPairs ((ASInt aid (ATBit s) (IntLit _ b 0)) : (ASInt _ (ATBit s') (IntLit _ _ 0)) : as) =
                         joinPairs ((ASInt aid (ATBit (s+s')) (IntLit Nothing b 0)) : as)
         joinPairs ((ASInt aid (ATBit s) (IntLit _ b (-1))) : (ASInt _ (ATBit s') (IntLit _ _ (-1))) : as) =
-                        joinPairs ((ASInt aid (ATBit (s+s')) (IntLit Nothing b (-1))) : as)
+                        joinPairs (aAllOnesBase aid b (s+s') : as)
         joinPairs (a:as) = a : joinPairs as
         joinPairs [] = []
         flat (APrim _ _ PrimConcat es) = concatMap flat es

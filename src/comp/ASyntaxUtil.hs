@@ -32,7 +32,32 @@ isLiteral (ASAny {}) = True
 isLiteral (APrim {ae_args = es}) = all isLiteral es
 isLiteral _ = False
 
--- utility function to check if you have a bare constant
+-- What counts as a constant when generating Verilog. The Verilog backend
+-- uses these to decide what it may print where Verilog requires a constant
+-- expression (part-select bounds, replication counts, parameter values) and
+-- what may stay inline instead of being bound to a wire.
+--
+--  * isConst: a literal (ASInt) or an unspecified value (ASAny), whose value
+--    bsc knows (or may choose).
+--  * isConstOrParamExpr: a Verilog constant expression: literals and module
+--    parameters (ASParam) combined by primitive operators and $clog2, as
+--    sizeToAExpr produces for a symbolic size. Verilog fixes its value when
+--    the module is elaborated, but bsc does not know it, so a rewrite that
+--    depends on the value (for example, that e[h:l] is h-l+1 bits wide, or
+--    that an operation gives the same result at the wider width Verilog
+--    evaluates it at) has to be justified from the types instead (see
+--    isExactPartSelect and isSameWidthConstArith).
+--  * hasParamExpr: mentions a module parameter.
+--
+-- An ATuple or ATupleSel is never a constant, even when its elements are. A
+-- tuple has no Verilog form: ATuple only carries a method argument that is
+-- split across several ports, and the backend connects each element to its
+-- own port or wire (connectTuplePorts, vDefMpd); ATupleSel is printed as the
+-- selected element or the wire for it (vExpr). So a tuple never appears as a
+-- part-select bound, a replication count or a parameter value, and each
+-- element is checked on its own where it is used. Answering False is also
+-- the safe answer here: it only keeps an expression in a wire or on the
+-- general (non-constant) lowering path.
 isConst :: AExpr -> Bool
 isConst (ASInt _ _ (IntLit {})) = True
 isConst (ASAny {}) = True
@@ -50,6 +75,46 @@ hasParamExpr (ASParam {}) = True
 hasParamExpr (AFunCall _ _ _ _ es) = any hasParamExpr es
 hasParamExpr (APrim _ _ _ es) = any hasParamExpr es
 hasParamExpr _ = False
+
+-- Extract static size bounds (hi, lo) from a PrimExtract's index operands.
+extractBounds :: AExpr -> AExpr -> Maybe (ASize, ASize)
+extractBounds h l = (,) <$> aExprToSizeExpr h <*> aExprToSizeExpr l
+
+-- Match a canonical static slice (source, hi, lo): both bounds are static size
+-- expressions and the extract's result width is provably equal to hi - lo + 1.
+staticSlice :: AExpr -> Maybe (AExpr, ASize, ASize)
+staticSlice (APrim _ (ATBit k) PrimExtract [e, h, l])
+  | Just (hi, lo) <- extractBounds h l
+  , compareSize k (hi - lo + 1) == SizeEQ = Just (e, hi, lo)
+staticSlice _ = Nothing
+
+-- Whether e[h:l] :: t may be printed as a Verilog part-select (or folded as a
+-- slice of width hi - lo + 1): the bounds are static size expressions whose
+-- slice width hi - lo + 1 provably equals the result width for every value of
+-- the size parameters.
+isExactPartSelect :: AType -> AExpr -> AExpr -> Bool
+isExactPartSelect (ATBit k) h l
+  | Just (hi, lo) <- extractBounds h l = compareSize k (hi - lo + 1) == SizeEQ
+isExactPartSelect _ _ _ = False
+
+-- True when every operand is a Verilog constant/parameter expression whose
+-- width matches the result type `t`. Rejects widening arithmetic (such as
+-- 8-bit x 8-bit -> 16-bit PrimMul) over value parameters, whose operands must
+-- be bound to narrow wires so Verilog does not evaluate subexpressions at the
+-- wider result width.
+isSameWidthConstArith :: AType -> [AExpr] -> Bool
+isSameWidthConstArith t es =
+    all isConstOrParamExpr es && all ((== aSize t) . aSize) es
+
+-- Smart constructor for an all-ones bit literal at concrete or symbolic width.
+-- Concrete widths use 2^n - 1 (non-negative, satisfying ACheck); symbolic
+-- widths use -1 (printed with 1-extension in Verilog and masked in Bluesim).
+aAllOnesBase :: AId -> Integer -> ASize -> AExpr
+aAllOnesBase aid b sz@(SizeConst n) = ASInt aid (ATBit sz) (IntLit Nothing b (2^n - 1))
+aAllOnesBase aid b sz               = ASInt aid (ATBit sz) (IntLit Nothing b (-1))
+
+aAllOnes :: AId -> ASize -> AExpr
+aAllOnes aid = aAllOnesBase aid 10
 
 isASAny :: AExpr -> Bool
 isASAny (ASAny {}) = True
@@ -277,8 +342,8 @@ instance ATypeC ADef where
 
 -- The bit range [hi:lo] occupied by element `idx` (1-based) of a tuple type,
 -- whose elements are laid out with the first in the most-significant position.
--- Shared by the Verilog (ATupleSel -> bit-slice) and Bluesim (ATupleSel ->
--- extract) lowerings so they stay in sync.
+-- Used by the Bluesim lowering of ATupleSel (SimCCBlock); the Verilog backend
+-- gives each element its own wire instead (vDefMpd).
 tupleElemRange :: AType -> Integer -> (ASize, ASize)
 tupleElemRange (ATTuple ts) idx =
     let sizes = map aSize ts

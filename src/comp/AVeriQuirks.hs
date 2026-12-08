@@ -8,20 +8,20 @@ import PPrint
 import IntLit
 import ErrorUtil(internalError)
 import Position
-import Flags(Flags, keepAddSize, removePrimModules, useNegate, readableMux,
-             removeReg, removeCross)
+import Flags(Flags, keepAddSize, removePrimModules, useNegate, readableMux)
 import Id
 import PreIds(idUnsigned)
 import FStringCompat(mkFString)
 import Control.Monad(when)
 import Control.Monad.State(State, evalState, gets, get, put)
 import qualified Data.Map as M
+import qualified Data.Set as S
 import Prim
 import DefProp(defPropsHasNoCSE)
 import ASyntax
 import ASyntaxUtil
-import VModInfo(vArgs, VArgInfo(..))
-import BackendNamingConventions(isRegInst, isClockCrossingRegInst)
+import VModInfo(VArgInfo(..))
+import BackendNamingConventions(isInlinedRegInst)
 import ForeignFunctions(isAVId, fromAVId)
 -- import AOpt(aOptBoolExpr)
 import SignalNaming
@@ -47,9 +47,7 @@ data QState = QState {
     qs_rmPrimModules :: Bool,
     qs_useNegate     :: Bool,
     qs_readableMux   :: Bool,
-    qs_rmReg         :: Bool,
-    qs_rmCross       :: Bool,
-    qs_unsizedParams :: [AId],
+    qs_unsizedParams :: S.Set AId,
   -- state
     -- unique name generator
     uniqueId :: Integer,
@@ -116,9 +114,7 @@ aVeriQuirks flags pkg =
                 qs_rmPrimModules = removePrimModules flags,
                 qs_useNegate = useNegate flags,
                 qs_readableMux = readableMux flags,
-                qs_rmReg = removeReg flags,
-                qs_rmCross = removeCross flags,
-                qs_unsizedParams = [ i | (i, ATAbstract _ _) <- aspkg_parameters pkg ],
+                qs_unsizedParams = S.fromList [ i | (i, ATAbstract _ _) <- aspkg_parameters pkg ],
                 uniqueId = 1,
                 defs = [],
                 rlookup = M.empty
@@ -127,7 +123,8 @@ aVeriQuirks flags pkg =
         action =
             do
                 mapM_ aQDef (aspkg_values pkg)
-                is' <- mapM aQInst (aspkg_state_instances pkg)
+                is' <- mapM (\ avi -> aQInst (isInlinedRegInst flags avi) avi)
+                            (aspkg_state_instances pkg)
                 fs' <- mapM aQForeignBlock (aspkg_foreign_calls pkg)
                 ds' <- gets defs
                 return (pkg { aspkg_values = (reverse ds'),
@@ -142,15 +139,13 @@ aQDef (ADef i t e p) = do
     addDef (ADef i t e' p)
 
 
-aQInst :: AVInst -> QQState (AVInst)
-aQInst avi@(AVInst { avi_vmi = vmi, avi_iargs = args }) = do
-  rmReg <- gets qs_rmReg
-  rmCross <- gets qs_rmCross
-  let inlinedReg = rmReg && isRegInst avi &&
-                   (not (isClockCrossingRegInst avi) || rmCross)
-      aQArg (Param _, e) | not inlinedReg = return e
+-- The Bool says whether the instance is an inlined register (InlineReg),
+-- whose parameters become expressions in the module body.
+aQInst :: Bool -> AVInst -> QQState AVInst
+aQInst inlinedReg avi = do
+  let aQArg (Param _, e) | not inlinedReg = return e
       aQArg (_, e) = aQExp False e
-  args' <- mapM aQArg (zip (vArgs vmi) args)
+  args' <- mapM aQArg (getInstArgs avi)
   return (avi { avi_iargs = args' })
 
 
@@ -188,9 +183,9 @@ aQForeignCallAV x = return x
 -- top argument states if argument is the top expression on the rhs of
 -- a ADef and other things as well.
 aQExp :: Bool -> AExpr -> QQState AExpr
--- non-constant bit extraction turns into shift and mask
+-- non-constant or non-exact bit extraction turns into shift and mask
 aQExp top (APrim aid t@(ATBit n) PrimExtract [e, h, l])
-                | h /= l && not (isConstOrParamExpr h && isConstOrParamExpr l) =
+                | not ((h == l && n == SizeConst 1) || isExactPartSelect t h l) =
     let te = aType e
         m = case te of
               (ATBit sz) -> sz
@@ -211,8 +206,14 @@ aQExp top (APrim aid t@(ATBit n) PrimExtract [e, h, l])
                    GT -> APrim aid t PrimExtract [e2, aSInt ht (nc-1), aSInt ht 0]
                    LT -> APrim aid t PrimZeroExt [e2]
                    EQ -> e2
-               _ | m == n -> e2
-                 | otherwise -> APrim aid t PrimExtract [e2, sizeToAExpr (n - 1), aSInt ht 0]
+               _ ->
+                 case compareSize m n of
+                   SizeEQ -> e2
+                   SizeGT -> APrim aid t PrimExtract [e2, sizeToAExpr (n - 1), aSInt ht 0]
+                   SizeLT -> APrim aid t PrimZeroExt [e2]
+                   SizeUnknown ->
+                     let wide = APrim aid (ATBit (m + n)) PrimZeroExt [e2]
+                     in  APrim aid t PrimExtract [wide, sizeToAExpr (n - 1), aSInt ht 0]
     in  aQExp top e3
 
 -- probably redundant with IConv
@@ -246,11 +247,15 @@ aQExp top (APrim aid t@(ATBit n) PrimSRA [e1,e2]) = do
             sel = APrim aid t PrimOr [sl, msbmask]
         aQExp top sel
 
--- PrimExtract needs first argument in a variable
+-- PrimExtract needs first argument in a variable.
+-- Keep constant/parameter index expressions inline so Verilog part-selects
+-- receive constant expressions rather than intermediate wires.
 aQExp top (APrim aid t PrimExtract [ee,h,l]) = do
     ee' <- mkDefS ee
-    h' <- aQExp False h
-    l' <- aQExp False l
+    let aQIdx idx | isConstOrParamExpr idx = return idx
+                  | otherwise              = aQExp False idx
+    h' <- aQIdx h
+    l' <- aQIdx l
     return (aExtract aid t ee' h' l')
 
 -- empty sign extends should just be dropped
@@ -315,7 +320,7 @@ aQExp top (APrim aid t p es) | p == PrimAdd || p == PrimSub = do
 -- sign-magnitude arithmetic) in the correct narrow context rather than
 -- the wider result context.
 aQExp top x@(APrim aid t p es) | p == PrimMul =
-    if all isConstOrParamExpr es
+    if isSameWidthConstArith t es
     then return x
     else if top
     then if ((aSize t) == (sum (map aSize es)))
@@ -329,7 +334,7 @@ aQExp top x@(APrim aid t p es) | p == PrimMul =
 -- Verilog evaluates them in the result width rather than the operand width.
 -- Forcing arguments into named defs gives each the correct narrow context.
 aQExp top x@(APrim aid t p es) | p == PrimQuot || p == PrimRem =
-    if all isConstOrParamExpr es
+    if isSameWidthConstArith t es
     then return x
     else do
         es' <- mapM mkDefS es
@@ -477,14 +482,17 @@ mkDefS e@(_)                  = do
     i <- addExpr t e'           -- add the new def to the monad
     return (ASDef t i)
 
--- extracts of v[n:0]  become v
+-- v[n-1:0] of an n-bit v is v. h may be a size expression (sizeToAExpr),
+-- but must provably be the top bit; any other h keeps the extract.
 aExtract :: AId -> AType -> AExpr -> AExpr -> AExpr -> AExpr
-aExtract _ _ v (ASInt _ _ (IntLit _ _ n')) (ASInt _ _ (IntLit _ _ 0)) | aSize v == SizeConst (n'+1) = v
-aExtract _ t v _ (ASInt _ _ (IntLit _ _ 0)) | aSize v == aSize t = v
+aExtract _ t v h (ASInt _ _ (IntLit _ _ 0))
+    | Just hs <- aExprToSizeExpr h
+    , compareSize (hs + 1) (aSize v) == SizeEQ
+    , compareSize (aSize v) (aSize t) == SizeEQ = v
 aExtract aid t v h l = APrim aid t PrimExtract [v,h,l]
 
-hasUnsizedParamOrClog2 :: [AId] -> AExpr -> Bool
-hasUnsizedParamOrClog2 ups (ASParam _ i) = i `elem` ups
+hasUnsizedParamOrClog2 :: S.Set AId -> AExpr -> Bool
+hasUnsizedParamOrClog2 ups (ASParam _ i) = S.member i ups
 hasUnsizedParamOrClog2 _ (AFunCall _ _ fn False _) | fn == "$clog2" = True
 hasUnsizedParamOrClog2 _ (APrim _ _ PrimExtract _) = False
 hasUnsizedParamOrClog2 ups (APrim _ _ _ args) = any (hasUnsizedParamOrClog2 ups) args

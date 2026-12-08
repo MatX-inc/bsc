@@ -6,8 +6,6 @@ module InlineReg (
 import Data.List(partition)
 import qualified Data.Map as M
 import IntLit
-import IntegerUtil(aaaa)
-import Util(itos)
 import PPrint
 import Error
 import Flags(Flags)
@@ -163,18 +161,11 @@ mkInitialAssignments flags avis =
                 -- XXX we pass in an empty rewiring map because registers have no inouts
                 (_, vminst, _) = vState flags M.empty avi
                 qout = VLId (VId (getIdString id) id (Just vminst))
+                -- the same bits as -unspecified-to A (see mkVEAAAA)
                 val = case aExprToSizeExpr (getRegWidth avi) of
-                        Just (SizeConst width)
-                          -> let val = aaaa width
-                                 -- XXX use the ASInt ae_objid?
-                                 id = mkVId (itos val)
-                             in  VEWConst id width 16 val
-                        Just sz
-                          -> let w = sizeToVExpr sz
-                             in  VEConcat [VERepeat (mkVEOp w VRem (VEConst 2))
-                                                    (VEWConst (mkVId "0") 1 2 0),
-                                           VERepeat (mkVEOp w VQuot (VEConst 2))
-                                                    (VEWConst (mkVId "2") 2 2 2)]
+                        -- XXX use the ASInt ae_objid?
+                        Just (SizeConst width) -> mkVEAAAA 16 width
+                        Just sz -> mkVEAAAASym (sizeToVExpr sz)
                         Nothing -> internalError ("mkInit: " ++ ppDebug (getRegWidth avi))
             in  VAssign qout val
 

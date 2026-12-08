@@ -2,6 +2,7 @@ module AConv (aConv, aTypeConv, isLocalAId) where
 
 import Util(itos, headOrErr, initOrErr, lastOrErr, log2, concatMapM, makePairs)
 import qualified Data.Map as M
+import qualified Data.Set as S
 import Control.Monad(when, liftM, forM, zipWithM)
 import Control.Monad.Except(throwError)
 import Control.Monad.State(StateT, runStateT, gets, get, put)
@@ -22,7 +23,7 @@ import Error(internalError, EMsg, WMsg, ErrMsg(..),
 import ISyntax
 import ISyntaxUtil
 import ITransform(iTransExpr, iTransBoolExpr)
-import IntLit(ilDec)
+import IntLit(IntLit(..), ilDec)
 import ASyntax
 import ASyntaxUtil
 import GenWrapUtils(isGenId, dropGenSuffixId)
@@ -71,6 +72,7 @@ data AState = AState {
         stVarMap :: IdMap, -- I-expr names to A-expr names
         ieDefMap :: IEDefMap, -- accumulated definitions
         flags :: Flags, -- to hold the flags on the Monad
+        sizeParamSet :: S.Set Id, -- module size parameter Ids
         wmsgs :: [WMsg] -- to hold accumulated warnings
         }
 
@@ -78,8 +80,8 @@ type IdMap = M.Map Id Id
 
 type M = ReaderT Bool (StateT AState (Either EMsg))
 
-aInitState :: ErrorHandle -> IdMap -> Flags -> AState
-aInitState errh svm flags =
+aInitState :: ErrorHandle -> IdMap -> Flags -> S.Set Id -> AState
+aInitState errh svm flags spset =
     AState {
              errHandle = errh,
              varNo = 1,
@@ -87,6 +89,7 @@ aInitState errh svm flags =
              stVarMap = svm,
              ieDefMap = M.empty,
              flags = flags,
+             sizeParamSet = spset,
              wmsgs = []
            }
 
@@ -144,7 +147,8 @@ getWMsgs = M $ \ s -> (s, wmsgs s)
 aConv :: ErrorHandle -> [PProp] -> Flags -> IModule a -> IO APackage
 aConv errh pps flags imod =
     let itr = makeIdMap (map fst (imod_state_insts imod))
-        state = aInitState errh itr flags
+        spset = S.fromList (map fst (imod_type_args imod))
+        state = aInitState errh itr flags spset
     in  case runStateT (runReaderT (aDo imod) False) state of
           Left emsg -> bsError errh [emsg]
           Right (apkg, s) ->
@@ -487,6 +491,67 @@ aExprArg _         = aExpr
 aExprNoCSE :: IExpr a -> M AExpr
 aExprNoCSE e = withReaderT (const True) (aExpr e)
 
+-- Recognize an IExpr as a static size expression built from integer literals
+-- and the module's size parameters (in spset), without creating CSE defs.
+-- Value parameters (not in spset) return Nothing so they stay on the dynamic
+-- extract path.
+iExprToSizeExpr :: S.Set Id -> IExpr a -> Maybe ASize
+iExprToSizeExpr _ (ICon _ (ICInt { iVal = IntLit _ _ n })) = Just (SizeConst n)
+iExprToSizeExpr spset (ICon v (ICModParam {}))
+    | S.member v spset = Just (SizeVar v)
+iExprToSizeExpr spset (ICon _ (ICValue { iValDef = e })) = iExprToSizeExpr spset e
+iExprToSizeExpr spset (IAps (ICon _ (ICPrim _ PrimAdd)) _ [a, b]) =
+    (+) <$> iExprToSizeExpr spset a <*> iExprToSizeExpr spset b
+iExprToSizeExpr spset (IAps (ICon _ (ICPrim _ PrimSub)) _ [a, b]) =
+    (-) <$> iExprToSizeExpr spset a <*> iExprToSizeExpr spset b
+iExprToSizeExpr spset (IAps (ICon _ (ICPrim _ PrimMul)) _ [a, b]) =
+    (*) <$> iExprToSizeExpr spset a <*> iExprToSizeExpr spset b
+iExprToSizeExpr spset (IAps (ICon _ (ICPrim _ PrimQuot)) _ [a, b]) = do
+    num <- iExprToSizeExpr spset a
+    den <- iExprToSizeExpr spset b
+    return (sizeDiv (num + 1 - den) den)
+iExprToSizeExpr spset (IAps (ICon _ (ICForeign { fName = "$clog2", isC = False })) _ [a]) =
+    sizeLog2 <$> iExprToSizeExpr spset a
+iExprToSizeExpr spset (IAps (ICon _ (ICPrim _ PrimSL)) _ [ICon _ (ICInt { iVal = IntLit _ _ 1 }), a]) =
+    sizeExp2 <$> iExprToSizeExpr spset a
+iExprToSizeExpr spset (IAps (ICon _ (ICPrim _ PrimSL)) _ [a, ICon _ (ICInt { iVal = IntLit _ _ k })])
+    | k >= 0 = (* SizeConst (2 ^ k)) <$> iExprToSizeExpr spset a
+iExprToSizeExpr spset (IAps (ICon _ (ICPrim _ PrimIf)) _ [IAps (ICon _ (ICPrim _ PrimULT)) _ [ea, eb], et, ef])
+    | et == eb && ef == ea = sizeMax <$> iExprToSizeExpr spset ea <*> iExprToSizeExpr spset eb
+    | et == ea && ef == eb = sizeMin <$> iExprToSizeExpr spset ea <*> iExprToSizeExpr spset eb
+iExprToSizeExpr _ _ = Nothing
+
+-- Canonicalize a static size-parameter extract so every resulting PrimExtract
+-- node is an exact slice of width hi - lo + 1 (matching literal-index extract
+-- semantics: slice, then zero-extend or resize to the expected result width).
+mkStaticExtractM :: Id -> ASize -> AExpr -> ASize -> ASize -> M AExpr
+mkStaticExtractM i sz2 e' hi lo = do
+    let r = hi - lo + 1
+        pos = getIdPosition i
+        mkSimple expr = do
+            noCSE <- ask
+            if noCSE
+              then return expr
+              else do
+                (aid, ty, _) <- find expr (aType expr) pos
+                return (ASDef ty aid)
+    case compareSize r 0 of
+      SizeEQ -> return (ASInt i (ATBit sz2) (ilDec 0))
+      _ ->
+        let slice = APrim i (ATBit r) PrimExtract [e', sizeToAExpr hi, sizeToAExpr lo]
+        in case compareSize sz2 r of
+             SizeEQ -> return slice
+             SizeGT -> do
+               slice' <- mkSimple slice
+               return (APrim i (ATBit sz2) PrimZeroExt [slice'])
+             _ -> do
+               -- Result width vs slice width not statically equal/greater:
+               -- zero-extend to r + sz2 and take [sz2-1:0] so both extracts are
+               -- canonical static slices and never generate a negative repeat.
+               slice' <- mkSimple slice
+               wide' <- mkSimple (APrim i (ATBit (r + sz2)) PrimZeroExt [slice'])
+               return (APrim i (ATBit sz2) PrimExtract [wide', sizeToAExpr (sz2 - 1), aNat 0])
+
 aExpr :: IExpr a -> M AExpr
 aExpr exp@(IAps (ICon isel (ICPrim _ PrimSelect)) [ITNum i1, ITNum i2, ITNum i3] [e]) = do
         e' <- aSExpr e
@@ -503,16 +568,23 @@ aExpr exp@(IAps (ICon isel (ICPrim _ PrimSelect)) [t1, t2, _] [e])
         let hi = sizeToAExpr (k + i - 1)
             lo = sizeToAExpr i
         return $ APrim isel (ATBit k) PrimExtract [e', hi, lo]
-
-aExpr (IAps (ICon i (ICPrim _ PrimExtract)) [ITNum i1, _, ITNum i2] [e,h,l]) = do
-        let n = log2 i1
-        errh <- gets errHandle
-        es' <- mapM aSExpr [e, eTrunc errh n h, eTrunc errh n l]
-        return $ APrim i (ATBit (fromInteger i2)) PrimExtract es'
-aExpr (IAps (ICon i (ICPrim _ PrimExtract)) [_, _, t2] [e,h,l])
+aExpr (IAps (ICon i (ICPrim _ PrimExtract)) [t1, _, t2] [e,h,l])
     | Just sz2 <- iTypeToSizeExpr t2 = do
-        es' <- mapM aSExpr [e, h, l]
-        return $ APrim i (ATBit sz2) PrimExtract es'
+        spset <- gets sizeParamSet
+        case (if S.null spset then Nothing else (,) <$> iExprToSizeExpr spset h <*> iExprToSizeExpr spset l) of
+          Just (hi, lo) -> do
+            e' <- aSExpr e
+            mkStaticExtractM i sz2 e' hi lo
+          Nothing ->
+            case t1 of
+              ITNum i1 -> do
+                let n = log2 i1
+                errh <- gets errHandle
+                es' <- mapM aSExpr [e, eTrunc errh n h, eTrunc errh n l]
+                return $ APrim i (ATBit sz2) PrimExtract es'
+              _ -> do
+                es' <- mapM aSExpr [e, h, l]
+                return $ APrim i (ATBit sz2) PrimExtract es'
 -- XXX we can remove PrimRange here, or keep it
 aExpr (IAps (ICon i (ICPrim _ PrimRange)) _ [_,_,e]) =
         aSExpr e
