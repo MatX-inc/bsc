@@ -2471,11 +2471,11 @@ extendHeap = do s <- get
 
 -- A name written in the standard library is replaced by one inferred from
 -- the expression.  A bad name was made up by the compiler, so it is kept
--- also when its position is in the library.
+-- also when it was built at a position in the library.
 improveCellName :: HExpr -> Maybe Id -> G (Maybe Id)
 improveCellName _ mi@(Just i)
   | isBadId i = return mi
-  | not $ isPreludePosition $ getPosition i = return mi
+  | not (isStdlibId i) = return mi
 improveCellName e _ = inferName e
 
 -- Cells enter the heap only here and in updHeap, so forcing the name at

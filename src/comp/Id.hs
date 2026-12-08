@@ -58,6 +58,7 @@ module Id(
         isRuleId,
         mkSplitId,
         isRenamingId,
+        isStdlibId,
         IdProp(..),
         addIdProp,
         rmIdProp,
@@ -170,6 +171,10 @@ data IdProp = IdPCanFire
                                         -- a top-level nullary binding, which is
                                         -- what lifted dictionaries become
                                         -- (introduced by LiftDicts)
+              | IdPStdlib               -- built at a position in a standard
+                                        -- library source file (one compiled
+                                        -- with -stdlib-names); kept when the
+                                        -- Id's position is changed
         deriving (Eq, Ord, Show, Generic.Data, Generic.Typeable)
 
 -- #############################################################################
@@ -283,9 +288,13 @@ cmpSuffixedIdByName x y =
 instance HasPosition Id where
     getPosition i = getIdPosition i
 
+-- The properties an Id starts with, given the position it is built at
+posIdProps :: Position -> [IdProp]
+posIdProps pos = if isPreludePosition pos then [IdPStdlib] else []
+
 mkId :: Position -> FString -> Id
 mkId pos fs =
-    let value = Id pos fsEmpty fs []
+    let value = Id pos fsEmpty fs (posIdProps pos)
     in -- trace("ID: " ++ (ppReadable value)) $
        value
 
@@ -306,9 +315,9 @@ type Longname = [Id]
 -- Qualified with a path.
 mkQId :: Position -> FString -> FString -> Id
 mkQId pos mfs fs
-    | fs == fsEmpty = Id pos fsEmpty fsEmpty []
-    | isDigit (head (getFString fs)) = Id pos fsEmpty fs [] -- XXX
-    | otherwise = Id pos mfs fs []
+    | fs == fsEmpty = Id pos fsEmpty fsEmpty (posIdProps pos)
+    | isDigit (head (getFString fs)) = Id pos fsEmpty fs (posIdProps pos) -- XXX
+    | otherwise = Id pos mfs fs (posIdProps pos)
 
 -- Qualify  id(2) with the name from id(1)   join id properties.
 qualId :: Id -> Id -> Id
@@ -320,7 +329,7 @@ unQualId a = setIdQual a fsEmpty
 
 -- An id with just "_" as a name
 dummyId :: Position -> Id
-dummyId p = Id p fsEmpty fsUnderscore []
+dummyId p = Id p fsEmpty fsUnderscore (posIdProps p)
 
 -- does an Id have no content whatsoever?
 isEmptyId :: Id -> Bool
@@ -341,7 +350,7 @@ enumId :: String -> Position -> Int -> Id
 enumId str pos index =
     let id_str = tmpFString index ("_" ++ str ++ itos index)
     in  setBadId
-            (Id pos fsEmpty id_str [])
+            (Id pos fsEmpty id_str (posIdProps pos))
 
 createPositionString :: Position -> String
 createPositionString pos =
@@ -541,6 +550,9 @@ isRuleId idx = hasIdProp idx IdPRule
 
 isBadId :: Id -> Bool
 isBadId idx = hasIdProp idx IdP_bad_name
+
+isStdlibId :: Id -> Bool
+isStdlibId idx = hasIdProp idx IdPStdlib
 
 -- | Quality score for an optional Id: higher = preferred as canonical.
 -- Used wherever we pick the "best" Id from a group of equivalent ones
