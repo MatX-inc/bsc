@@ -4,6 +4,8 @@ module AExpr2Util(
   getMethodOutputPorts,
   getSingleMethodOutputPort,
   getMethodOutputPortAt,
+  satSymSpareBits,
+  satSymMaxTerms,
   satSymWidthAndCap,
   satLitFitsCap,
   satPrimIsStructural,
@@ -80,13 +82,31 @@ getMethodOutputPortAt stateMap modId methId selIdx =
 -- -------------------------
 -- Sound bounded-width SAT abstraction helpers (shared by AExpr2Yices and AExpr2STP)
 
+-- Spare bits added above cap for order-preserving width compression.
+-- Above [0 .. 2^cap - 1], the solver domain [0 .. 2^(cap + spare) - 1]
+-- provides 2^cap * (2^spare - 1) >= 2^spare - 1 distinct slots for
+-- arbitrary symbolic-width leaf values.
+satSymSpareBits :: Integer
+satSymSpareBits = 32
+
+-- Maximum number of distinct solver leaf variables (ports, params, unknowns,
+-- anys) for which order-preserving width compression into cap + satSymSpareBits
+-- bits is guaranteed injective for every legal concrete width w >= minW.
+-- If a query involving symbolic widths ever exceeds this bound, the solver
+-- must treat the query as conservatively unknown rather than trusting UNSAT.
+satSymMaxTerms :: Integer
+satSymMaxTerms = (1 `shiftL` fromInteger satSymSpareBits) - 1
+
 -- Compute (cap, solverWidth) for a symbolic ASize under SizeDomain:
 --   minW = sizeLowerBound sd s
 --   cap  = min minW 64
---   solverW = cap + 32
--- Soundness: any concrete assignment at any legal width w >= minW compresses
--- injectively and monotonically into [0, 2^(cap+32) - 1], fixing all literals
--- 0 <= k < 2^cap. Hence UNSAT at solverW implies UNSAT at every legal width.
+--   solverW = cap + satSymSpareBits
+-- Soundness: provided the query introduces at most satSymMaxTerms distinct
+-- leaf values, any concrete satisfying assignment at any legal width w >= minW
+-- compresses injectively and monotonically into [0, 2^(cap + spare) - 1],
+-- fixing all literals 0 <= k < 2^cap and preserving ==, <, <=, mux, and
+-- concrete-index array select. Hence UNSAT at solverW implies UNSAT at every
+-- legal width.
 satSymWidthAndCap :: SizeDomain
                   -> M.Map ASize (Integer, Integer)
                   -> ASize
@@ -98,7 +118,7 @@ satSymWidthAndCap sd wmap sz0 =
           Nothing ->
               let minW = sizeLowerBound sd s
                   cap  = min minW 64
-                  sw   = cap + 32
+                  sw   = cap + satSymSpareBits
               in  (cap, sw, M.insert s (cap, sw) wmap)
 
 -- True iff literal `val` has an identical unsigned value across all widths >= cap.

@@ -1,7 +1,9 @@
 module IntegerUtil(mask, ext, integerFormat, integerFormatPref,
                    integerInvert, integerXor, integerSelect, aaaa,
-                   integerAnd, integerOr, integerToString) where
+                   integerAnd, integerOr, integerToString,
+                   sameBitsAtWidth) where
 
+import Data.Bits(shiftR)
 import ErrorUtil(internalError)
 
 
@@ -31,6 +33,22 @@ aaaa n | n < 0     = internalError "aaaa not defined for negative sizes"
 mask :: Integer -> Integer -> Integer
 mask s i | s >= 0 = i `mod` 2^s
 mask s i = internalError ("mask " ++ show (s, i))
+
+-- Return True iff two integers have the same bit pattern when truncated to
+-- concrete bit width n >= 0 (i.e. a == b (mod 2^n)). Avoids computing 2^n
+-- when n exceeds the trailing zero count of |a - b|.
+sameBitsAtWidth :: Integer -> Integer -> Integer -> Bool
+sameBitsAtWidth n a b
+    | n < 0     = internalError ("IntegerUtil.sameBitsAtWidth: negative width: " ++ show n)
+    | n == 0    = True
+    | a == b    = True
+    | otherwise = hasTrailingZeros (abs (a - b)) n
+  where
+    hasTrailingZeros :: Integer -> Integer -> Bool
+    hasTrailingZeros d k
+        | k <= 0    = True
+        | odd d     = False
+        | otherwise = hasTrailingZeros (d `shiftR` 1) (k - 1)
 
 -- sign extend to s bits
 ext :: Integer -> Integer -> Integer

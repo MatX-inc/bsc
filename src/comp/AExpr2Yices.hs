@@ -22,7 +22,7 @@ import Data.Word(Word32)
 
 import ErrorUtil(internalError)
 import Flags
-import Id(getIdBaseString, dummy_id)
+import Id(dummy_id)
 import Prim
 import IntLit
 import ASyntax
@@ -33,6 +33,7 @@ import PFPrint
 import Util(itos, map_insertMany, makePairs)
 import TopUtils(withElapsed)
 import AExpr2Util(getSingleMethodOutputPort, getMethodOutputPortAt,
+                  satSymMaxTerms,
                   satSymWidthAndCap, satLitFitsCap, satPrimIsStructural,
                   isConcreteAType)
 
@@ -69,9 +70,12 @@ initYState str flags doHardFail sd ds avis rs = do
 
                    anyId = 0,
                    unknownId = 0,
+                   portId = 0,
+                   paramId = 0,
 
                    defYExprMap = M.empty,
                    portYExprMap = M.empty,
+                   paramYExprMap = M.empty,
                    expYExprMap = M.empty
                  })
 
@@ -107,31 +111,35 @@ checkDisjointExprM e1 e2 = withTraceTest $ do
         --when traceTest $ traceM("conv1 done")
         (ye2, _) <- convAExpr2YExpr_Force True e2
         --when traceTest $ traceM("conv2 done")
-        ctx <- gets context
+        valid <- symCompressionValid
+        if not valid
+          then return Nothing
+          else do
+            ctx <- gets context
 
-        -- push a new ctx so that we can cleanly retract some assertions
-        -- (this is more efficient than retracting them individually)
-        liftIO $ Y.ctxPush ctx
-        liftIO $ Y.assert ctx ye1
-        --when traceTest $ traceM("assert1 done")
-        liftIO $ Y.assert ctx ye2
-        --when traceTest $ traceM("assert2 done")
+            -- push a new ctx so that we can cleanly retract some assertions
+            -- (this is more efficient than retracting them individually)
+            liftIO $ Y.ctxPush ctx
+            liftIO $ Y.assert ctx ye1
+            --when traceTest $ traceM("assert1 done")
+            liftIO $ Y.assert ctx ye2
+            --when traceTest $ traceM("assert2 done")
 
-        sat_res <- liftIO $ Y.ctxStatus ctx
+            sat_res <- liftIO $ Y.ctxStatus ctx
 
-        -- retract the assertions
-        liftIO $ Y.ctxPop ctx
-        -- memoize the result
-        addToProofMap e1 e2 sat_res
-        return sat_res
+            -- retract the assertions
+            liftIO $ Y.ctxPop ctx
+            -- memoize the result
+            addToProofMap e1 e2 sat_res
+            return (Just sat_res)
 
   memRes <- lookupProofMap e1 e2
-  sat_res <- case memRes of
-    Just r  -> return r
+  m_sat_res <- case memRes of
+    Just r  -> return (Just r)
     Nothing -> doProof
 
   -- if the conditions can both be satisfied, then they are not ME
-  return $ case (cvtStatus sat_res) of
+  return $ case (m_sat_res >>= cvtStatus) of
               Just b -> Just (not b)
               Nothing -> Nothing
 
@@ -310,9 +318,13 @@ checkNotEqM e1 e2 = withTraceTest $ do
 
 checkSAT :: YM (Maybe Bool)
 checkSAT = do
-  ctx <- gets context
-  res <- liftIO $ Y.ctxStatus ctx
-  return $ cvtStatus  res
+  valid <- symCompressionValid
+  if not valid
+    then return Nothing
+    else do
+      ctx <- gets context
+      res <- liftIO $ Y.ctxStatus ctx
+      return $ cvtStatus res
 
 cvtStatus :: Y.Status -> Maybe Bool
 cvtStatus res = case (res) of
@@ -337,9 +349,12 @@ data YState =
 
                anyId         :: Integer,
                unknownId     :: Integer,
+               portId        :: Integer,
+               paramId       :: Integer,
 
                defYExprMap   :: M.Map AId (Y.Expr, YType),
-               portYExprMap  :: M.Map AId (Y.Expr, YType),
+               portYExprMap  :: M.Map (AId, ASize) (Y.Expr, YType),
+               paramYExprMap :: M.Map (AId, ASize) (Y.Expr, YType),
                -- for expressions which we treat as variables
                expYExprMap   :: M.Map AExpr (Y.Expr, YType)
               }
@@ -378,12 +393,24 @@ addToDefMap d res = do
         dmap' = M.insert d res dmap
     put (s { defYExprMap = dmap' })
 
-addToPortMap :: AId -> (Y.Expr, YType) -> YM ()
+addToPortMap :: (AId, ASize) -> (Y.Expr, YType) -> YM ()
 addToPortMap p res = do
     s <- get
     let pmap = portYExprMap s
         pmap' = M.insert p res pmap
     put (s { portYExprMap = pmap' })
+
+addToParamMap :: (AId, ASize) -> (Y.Expr, YType) -> YM ()
+addToParamMap p res = do
+    s <- get
+    let pmap = paramYExprMap s
+        pmap' = M.insert p res pmap
+    put (s { paramYExprMap = pmap' })
+
+symCompressionValid :: YM Bool
+symCompressionValid = gets $ \s ->
+    M.null (symWidths s) ||
+    (portId s + paramId s + unknownId s + anyId s) <= satSymMaxTerms
 
 addToProofMap :: AExpr -> AExpr -> Y.Status -> YM()
 addToProofMap e1 e2 res = do
@@ -405,7 +432,6 @@ getAnyName :: YM String
 getAnyName = do
     s <- get
     let n = anyId s
-    -- XXX we need to check for name clash with the defs, ports, etc
     let str = "__any_" ++ itos n
     put (s { anyId = n + 1 })
     return str
@@ -414,9 +440,24 @@ getUnknownName :: YM String
 getUnknownName = do
     s <- get
     let n = unknownId s
-    -- XXX we need to check for name clash
     let str = "__unknown_" ++ itos n
     put (s { unknownId = n + 1})
+    return str
+
+getPortName :: YM String
+getPortName = do
+    s <- get
+    let n = portId s
+    let str = "__port_" ++ itos n
+    put (s { portId = n + 1 })
+    return str
+
+getParamName :: YM String
+getParamName = do
+    s <- get
+    let n = paramId s
+    let str = "__param_" ++ itos n
+    put (s { paramId = n + 1 })
     return str
 
 {-
@@ -585,24 +626,38 @@ convAExpr2YExpr mty e@(ASDef (ATBit width_sz) aid) = do
 
 convAExpr2YExpr mty (ASPort (ATBit width_sz) aid) = do
     width <- solverWidth width_sz
+    let key = (aid, normSizeExpr width_sz)
     when traceConv $ traceM("conv port " ++ ppReadable aid)
-    -- We could use "getVarDeclFromName" to see if a decl exists for this yet,
-    -- but we avoid the foreign call (two calls!) and keep our own map
     ymap <- gets portYExprMap
-    case (M.lookup aid ymap) of
+    case (M.lookup key ymap) of
       Just res -> do when traceConv $ traceM("   reusing.")
                      return res
       Nothing -> do
         when traceConv $ traceM("   making new var.")
-        let str = getIdBaseString aid
+        str <- getPortName
         -- Go ahead and give it the current context
         -- XXX This is just a heuristic
         res <- makeDeclAndVar mty str width
-        addToPortMap aid res
+        addToPortMap key res
         return res
 
-convAExpr2YExpr mty (ASParam t@(ATBit _) aid) =
-    convAExpr2YExpr mty (ASPort t aid)
+convAExpr2YExpr mty (ASParam (ATBit width_sz) aid) = do
+    width <- solverWidth width_sz
+    let key = (aid, normSizeExpr width_sz)
+    when traceConv $ traceM("conv param " ++ ppReadable aid)
+    -- Key by (aid, normalized bit width) so the same size parameter appearing
+    -- at different concrete widths (e.g. 32-bit and 64-bit) gets distinct
+    -- width-matched solver variables (a sound over-approximation).
+    ymap <- gets paramYExprMap
+    case (M.lookup key ymap) of
+      Just res -> do when traceConv $ traceM("   reusing.")
+                     return res
+      Nothing -> do
+        when traceConv $ traceM("   making new var.")
+        str <- getParamName
+        res <- makeDeclAndVar mty str width
+        addToParamMap key res
+        return res
 
 -- For ASAny, create an independent variable.
 -- If it has a tagged value, don't use it!  That's not part of the formal

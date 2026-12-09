@@ -23,7 +23,7 @@ import Data.Maybe(fromMaybe)
 
 import ErrorUtil(internalError)
 import Flags
-import Id(getIdBaseString, dummy_id)
+import Id(dummy_id)
 import Prim
 import IntLit
 import ASyntax
@@ -35,6 +35,7 @@ import Util(itos, map_insertMany, makePairs)
 import TopUtils(withElapsed)
 
 import AExpr2Util(getSingleMethodOutputPort, getMethodOutputPortAt,
+                  satSymMaxTerms,
                   satSymWidthAndCap, satLitFitsCap, satPrimIsStructural,
                   isConcreteAType)
 
@@ -69,11 +70,14 @@ initSState str flags doHardFail sd ds avis rs = do
 
                    anyId = 0,
                    unknownId = 0,
+                   portId = 0,
+                   paramId = 0,
 
                    falseExpr = falseE,
 
                    defSExprMap = M.empty,
                    portSExprMap = M.empty,
+                   paramSExprMap = M.empty,
                    expSExprMap = M.empty
                  })
 
@@ -106,36 +110,39 @@ checkDisjointExprM e1 e2 = withTraceTest $ do
   when traceConv $ traceM("   e2 = " ++ show e2)
 
   let doProof = do
-        ctx <- gets context
-        liftIO $ S.ctxPush ctx
-        --
         (ye1, _) <- convAExpr2SExpr_Force True e1
         --when traceTest $ traceM("conv1 done")
         (ye2, _) <- convAExpr2SExpr_Force True e2
         --when traceTest $ traceM("conv2 done")
+        valid <- symCompressionValid
+        if not valid
+          then return Nothing
+          else do
+            ctx <- gets context
+            liftIO $ S.ctxPush ctx
+            liftIO $ S.assert ctx ye1
+            liftIO $ S.assert ctx ye2
 
-        liftIO $ S.assert ctx ye1
-        liftIO $ S.assert ctx ye2
-
-        yf <- gets falseExpr
-        sat_res <- liftIO $ S.query ctx yf
-        liftIO $ S.ctxPop ctx
-        --
-        addToProofMap e1 e2 sat_res
-        return sat_res
+            yf <- gets falseExpr
+            sat_res <- liftIO $ S.query ctx yf
+            liftIO $ S.ctxPop ctx
+            --
+            addToProofMap e1 e2 sat_res
+            return (Just sat_res)
 
   memRes <- lookupProofMap e1 e2
-  sat_res <- case memRes of
-    Just r -> return r
+  m_sat_res <- case memRes of
+    Just r -> return (Just r)
     Nothing -> doProof
 
   -- if query(False) is Valid, then there is an inconsistency
   -- when both "e1" and "e2" are asserted, so they are ME
-  return $ case (sat_res) of
-              S.Invalid -> Just False
-              S.Valid   -> Just True
-              S.Timeout -> Nothing
-              S.Error   -> internalError ("STP query error")
+  return $ case m_sat_res of
+              Nothing        -> Nothing
+              Just S.Invalid -> Just False
+              Just S.Valid   -> Just True
+              Just S.Timeout -> Nothing
+              Just S.Error   -> internalError ("STP query error")
 
 checkDisjointRulePair :: SState -> (ARuleId, ARuleId) -> IO (Maybe Bool, SState)
 checkDisjointRulePair s rp = runStateT (checkDisjointRulePairM rp) s
@@ -222,30 +229,34 @@ isTrueSExpr ye = do
 
 isFalseSExpr :: S.Expr -> SM (Maybe Bool)
 isFalseSExpr ye = do
-  let doProof = do
-        ctx <- gets context
-        liftIO $ S.ctxPush ctx
-        liftIO $ S.assert ctx ye
-        --
-        yf <- gets falseExpr
-        sat_res <- liftIO $ S.query ctx yf
-        liftIO $ S.ctxPop ctx
-        addToProofMapS ye sat_res
-        return sat_res
+  valid <- symCompressionValid
+  if not valid
+    then return Nothing
+    else do
+      let doProof = do
+            ctx <- gets context
+            liftIO $ S.ctxPush ctx
+            liftIO $ S.assert ctx ye
+            --
+            yf <- gets falseExpr
+            sat_res <- liftIO $ S.query ctx yf
+            liftIO $ S.ctxPop ctx
+            addToProofMapS ye sat_res
+            return sat_res
 
-  memRes <- lookupProofMapS ye
-  sat_res <- case memRes of
-    Just r -> return r
-    Nothing -> doProof
+      memRes <- lookupProofMapS ye
+      sat_res <- case memRes of
+        Just r -> return r
+        Nothing -> doProof
 
-  -- if query(False) is Valid, then there is an inconsistency,
-  -- so the expression is False
-  let res = case (sat_res) of
-              S.Invalid -> Just False
-              S.Valid   -> Just True
-              S.Timeout -> Nothing
-              S.Error   -> internalError ("STP query error")
-  return res
+      -- if query(False) is Valid, then there is an inconsistency,
+      -- so the expression is False
+      let res = case (sat_res) of
+                  S.Invalid -> Just False
+                  S.Valid   -> Just True
+                  S.Timeout -> Nothing
+                  S.Error   -> internalError ("STP query error")
+      return res
 
 checkEq :: SState -> AExpr -> AExpr -> IO (Maybe Bool, SState)
 checkEq s e1 e2 = runStateT (checkEqM e1 e2) s
@@ -317,11 +328,14 @@ data SState =
 
                anyId         :: Integer,
                unknownId     :: Integer,
+               portId        :: Integer,
+               paramId       :: Integer,
 
                falseExpr     :: S.Expr,
 
                defSExprMap   :: M.Map AId (S.Expr, SType),
-               portSExprMap  :: M.Map AId (S.Expr, SType),
+               portSExprMap  :: M.Map (AId, ASize) (S.Expr, SType),
+               paramSExprMap :: M.Map (AId, ASize) (S.Expr, SType),
                -- for expressions which we treat as variables
                expSExprMap   :: M.Map AExpr (S.Expr, SType)
               }
@@ -360,12 +374,24 @@ addToDefMap d res = do
         dmap' = M.insert d res dmap
     put (s { defSExprMap = dmap' })
 
-addToPortMap :: AId -> (S.Expr, SType) -> SM ()
+addToPortMap :: (AId, ASize) -> (S.Expr, SType) -> SM ()
 addToPortMap p res = do
     s <- get
     let pmap = portSExprMap s
         pmap' = M.insert p res pmap
     put (s { portSExprMap = pmap' })
+
+addToParamMap :: (AId, ASize) -> (S.Expr, SType) -> SM ()
+addToParamMap p res = do
+    s <- get
+    let pmap = paramSExprMap s
+        pmap' = M.insert p res pmap
+    put (s { paramSExprMap = pmap' })
+
+symCompressionValid :: SM Bool
+symCompressionValid = gets $ \s ->
+    M.null (symWidths s) ||
+    (portId s + paramId s + unknownId s + anyId s) <= satSymMaxTerms
 
 addToProofMap :: AExpr -> AExpr -> S.Result -> SM()
 addToProofMap e1 e2 res = do
@@ -397,7 +423,6 @@ getAnyName :: SM String
 getAnyName = do
     s <- get
     let n = anyId s
-    -- XXX we need to check for name clash with the defs, ports, etc
     let str = "__any_" ++ itos n
     put (s { anyId = n + 1 })
     return str
@@ -406,9 +431,24 @@ getUnknownName :: SM String
 getUnknownName = do
     s <- get
     let n = unknownId s
-    -- XXX we need to check for name clash
     let str = "__unknown_" ++ itos n
     put (s { unknownId = n + 1})
+    return str
+
+getPortName :: SM String
+getPortName = do
+    s <- get
+    let n = portId s
+    let str = "__port_" ++ itos n
+    put (s { portId = n + 1 })
+    return str
+
+getParamName :: SM String
+getParamName = do
+    s <- get
+    let n = paramId s
+    let str = "__param_" ++ itos n
+    put (s { paramId = n + 1 })
     return str
 
 {-
@@ -581,24 +621,40 @@ convAExpr2SExpr mty e@(ASDef (ATBit width_sz) aid) = do
 
 convAExpr2SExpr mty (ASPort (ATBit width_sz) aid) = do
     width <- solverWidth width_sz
+    let key = (aid, normSizeExpr width_sz)
     when traceConv $ traceM("conv port " ++ ppReadable aid)
-    -- We could use "getVarDeclFromName" to see if a decl exists for this yet,
-    -- but we avoid the foreign call (two calls!) and keep our own map
+    -- Use disjoint generated solver names so user port names such as
+    -- "__unknown_0" can never collide with STP's internal symbol table.
     ymap <- gets portSExprMap
-    case (M.lookup aid ymap) of
+    case (M.lookup key ymap) of
       Just res -> do when traceConv $ traceM("   reusing.")
                      return res
       Nothing -> do
         when traceConv $ traceM("   making new var.")
-        let str = getIdBaseString aid
+        str <- getPortName
         -- Go ahead and give it the current context
         -- XXX This is just a heuristic
         res <- makeDeclAndVar mty str width
-        addToPortMap aid res
+        addToPortMap key res
         return res
 
-convAExpr2SExpr mty (ASParam t@(ATBit _) aid) =
-    convAExpr2SExpr mty (ASPort t aid)
+convAExpr2SExpr mty (ASParam (ATBit width_sz) aid) = do
+    width <- solverWidth width_sz
+    let key = (aid, normSizeExpr width_sz)
+    when traceConv $ traceM("conv param " ++ ppReadable aid)
+    -- Key by (aid, normalized bit width) so the same size parameter appearing
+    -- at different concrete widths (e.g. 32-bit and 64-bit) gets distinct
+    -- width-matched solver variables (a sound over-approximation).
+    ymap <- gets paramSExprMap
+    case (M.lookup key ymap) of
+      Just res -> do when traceConv $ traceM("   reusing.")
+                     return res
+      Nothing -> do
+        when traceConv $ traceM("   making new var.")
+        str <- getParamName
+        res <- makeDeclAndVar mty str width
+        addToParamMap key res
+        return res
 
 -- For ASAny, create an independent variable.
 -- If it has a tagged value, don't use it!  That's not part of the formal

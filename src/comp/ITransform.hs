@@ -24,7 +24,7 @@ import Data.List((\\))
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
-import IntegerUtil(mask, integerAnd)
+import IntegerUtil(mask, integerAnd, sameBitsAtWidth)
 import Util(log2, itos, appFstM, snd3, makePairs, flattenPairs,
             fromJustOrErr)
 import PPrint
@@ -1257,15 +1257,15 @@ isT ctx@(Ctx vs be) e = --traces ("isT\n" ++ ppReadable (e, expValAndOrCmp e, ct
   where isT' e =
             bImplies be e ||
             case e of
-            IAps (ICon _ (ICPrim _ PrimEQ)) _ [i, ICon _ (ICInt { iVal = IntLit { ilValue = v } })] ->
+            IAps (ICon _ (ICPrim _ PrimEQ)) [t] [i, ICon _ (ICInt { iVal = IntLit { ilValue = v } })] ->
 --                traces ("isT EQ" ++ ppReadable (i, v, M.toList vs)) $
                 case M.lookup i vs of
-                Just k -> v == k
+                Just k -> sameIntLitBits t v k
                 Nothing -> False
-            IAps (ICon _ (ICPrim _ PrimBNot)) _ [IAps (ICon _ (ICPrim _ PrimEQ)) _ [i, ICon _ (ICInt { iVal = IntLit { ilValue = v } })]] ->
+            IAps (ICon _ (ICPrim _ PrimBNot)) _ [IAps (ICon _ (ICPrim _ PrimEQ)) [t] [i, ICon _ (ICInt { iVal = IntLit { ilValue = v } })]] ->
 --                traces ("isT NE" ++ ppReadable (i, v, M.toList vs)) $
                 case M.lookup i vs of
-                Just k -> v /= k
+                Just k -> distinctIntLitBits t v k
                 Nothing -> False
             _ -> False
 
@@ -1276,15 +1276,27 @@ isF ctx@(Ctx vs be) e = --traces ("isF\n" ++ ppReadable (e, expValAndOrCmp e, ct
   where isF' e =
             bImplies be (ieNot e) ||
             case e of
-            IAps (ICon _ (ICPrim _ PrimEQ)) _ [i, ICon _ (ICInt { iVal = IntLit { ilValue = v } })] ->
+            IAps (ICon _ (ICPrim _ PrimEQ)) [t] [i, ICon _ (ICInt { iVal = IntLit { ilValue = v } })] ->
                 case M.lookup i vs of
-                Just k -> v /= k
+                Just k -> distinctIntLitBits t v k
                 Nothing -> False
-            IAps (ICon _ (ICPrim _ PrimBNot)) _ [IAps (ICon _ (ICPrim _ PrimEQ)) _ [i, ICon _ (ICInt { iVal = IntLit { ilValue = v } })]] ->
+            IAps (ICon _ (ICPrim _ PrimBNot)) _ [IAps (ICon _ (ICPrim _ PrimEQ)) [t] [i, ICon _ (ICInt { iVal = IntLit { ilValue = v } })]] ->
                 case M.lookup i vs of
-                Just k -> v == k
+                Just k -> sameIntLitBits t v k
                 Nothing -> False
             _ -> False
+
+-- Symbolic-width ICInt literals preserve their mathematical spelling (e.g. -1),
+-- so two distinct raw integers may still denote the same bit pattern at some
+-- concrete width (e.g. -1 and 1 at width 1). Only assume distinct bit patterns
+-- when the width is concrete and the values differ mod 2^n.
+sameIntLitBits :: IType -> Integer -> Integer -> Bool
+sameIntLitBits (ITNum n) v1 v2 = sameBitsAtWidth n v1 v2
+sameIntLitBits _         v1 v2 = v1 == v2
+
+distinctIntLitBits :: IType -> Integer -> Integer -> Bool
+distinctIntLitBits (ITNum n) v1 v2 = not (sameBitsAtWidth n v1 v2)
+distinctIntLitBits _         _  _  = False
 
 {-
 isT :: Ctx a -> IExpr a -> Bool
@@ -1414,11 +1426,23 @@ noRefs _             = True
 -- rely on constant-shift/slice simplification to collapse into a flat
 -- concatenation.
 hasModParam :: IExpr a -> Bool
-hasModParam (ICon _ (ICModParam _)) = True
-hasModParam (ICon _ (ICValue { iValDef = e })) = hasModParam e
-hasModParam (IAps (ICon _ (ICPrim _ PrimConcat)) _ _) = False
-hasModParam (IAps f _ es) = hasModParam f || any hasModParam es
-hasModParam _ = False
+hasModParam e0 = fst (go S.empty e0)
+  where
+    go :: S.Set Id -> IExpr a -> (Bool, S.Set Id)
+    go vis (ICon _ (ICModParam _)) = (True, vis)
+    go vis (ICon i (ICValue { iValDef = e }))
+      | S.member i vis = (False, vis)
+      | otherwise      = go (S.insert i vis) e
+    go vis (IAps (ICon _ (ICPrim _ PrimConcat)) _ _) = (False, vis)
+    go vis (IAps f _ es) = goList vis (f : es)
+    go vis _ = (False, vis)
+
+    goList :: S.Set Id -> [IExpr a] -> (Bool, S.Set Id)
+    goList vis [] = (False, vis)
+    goList vis (e:es) =
+        case go vis e of
+          (True, vis')  -> (True, vis')
+          (False, vis') -> goList vis' es
 
 isIfElseOfIConInt :: IExpr a -> Bool
 isIfElseOfIConInt (IAps (ICon _ (ICPrim _ PrimIf)) [t] [cnd, thn, els]) =
@@ -1607,11 +1631,11 @@ toBE e | e == iTrue  = TT
 sOptCmp :: IExpr a -> IExpr a
 sOptCmp e =
     let collEQs (IAps (ICon _ (ICPrim _ PrimBAnd)) _ [e1, e2]) = collEQs e1 ++ collEQs e2
-        collEQs (IAps (ICon _ (ICPrim _ PrimEQ))   _ [v, ICon _ (ICInt { iVal = IntLit { ilValue = i } })]) = [(v, i)]
+        collEQs (IAps (ICon _ (ICPrim _ PrimEQ))   [t] [v, ICon _ (ICInt { iVal = IntLit { ilValue = i } })]) = [(v, (t, i))]
         collEQs _ = []
-        remNE vcs e@(IAps (ICon _ (ICPrim _ PrimEQ))   _ [v, ICon _ (ICInt { iVal = IntLit { ilValue = i } })]) =
+        remNE vcs e@(IAps (ICon _ (ICPrim _ PrimEQ))   [t] [v, ICon _ (ICInt { iVal = IntLit { ilValue = i } })]) =
                 case lookup v vcs of
-                Just i' | i /= i' -> iFalse
+                Just (t', i') | t == t' && distinctIntLitBits t i i' -> iFalse
                 _ -> e
         remNE vcs (IAps f ts es) = IAps f ts (map (remNE vcs) es)
         remNE vcs e = e
@@ -1622,11 +1646,11 @@ sOptCmp e =
         remAbsurd e (IAps (ICon _ (ICPrim _ PrimBNot)) _
                         [IAps (ICon _ (ICPrim _ PrimEQ)) _
                                 [v, ICon _ (ICInt { iConType = ITAp bit (ITNum vn), iVal = IntLit { ilValue = i } })]] : es)
-                | bit == itBit && vn <= 8 = loop ([0..2^vn-1] \\ [i]) es
+                | bit == itBit && vn <= 8 = loop ([0..2^vn-1] \\ [mask vn i]) es
                   where loop [] [] = iFalse
                         loop _  [] = e
                         loop is (IAps (ICon _ (ICPrim _ PrimBNot)) _ [IAps (ICon _ (ICPrim _ PrimEQ)) _ [v', ICon _ (ICInt { iVal = IntLit { ilValue = i } })]] : es)
-                                | v == v' = loop (is \\ [i]) es
+                                | v == v' = loop (is \\ [mask vn i]) es
                         loop is (_:es) = loop is es
         remAbsurd e (_:es) = remAbsurd e es
         remAbsurd e [] = e

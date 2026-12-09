@@ -21,7 +21,7 @@ import qualified Data.Set as S
 import Util(allSame, flattenPairs, makePairs, remOrdDup, integerToBits,
             itos, eqSnd, cmpSnd, nubByFst, map_insertManyWith,
             headOrErr, initOrErr, lastOrErr, unconsOrErr)
-import IntegerUtil(integerSelect)
+import IntegerUtil(integerSelect, sameBitsAtWidth)
 import PPrint
 import IntLit
 import Error(internalError, ErrorHandle)
@@ -836,11 +836,14 @@ aPrim bflags aid t PrimIf [cnd, x, y]
 -- fill case expressions or optimize
 -- is
 -- Optimize if the selection is a const, and all arm conditions are const
+-- (only at concrete width, where literal values denote unique bit patterns).
 aPrim _ aid t PrimCase args@(v:d:ces)
-    | (isConst v) && all (isConst . fst) armpairs =
+    | isConcreteBit (aType v) && (isConst v) && all (isConst . fst) armpairs =
         do when debug2 $ traceM ("aPrim PrimCase 1: " ++ ppReadable args )
            return $ fromMaybe d (lookup v armpairs)
     where armpairs = makePairs ces
+          isConcreteBit (ATBit (SizeConst _)) = True
+          isConcreteBit _                     = False
 
 --- fill case expressions
 aPrim _ aid t PrimCase (v:d:ces) =
@@ -858,7 +861,8 @@ aPrim _ aid t PrimCase (v:d:ces) =
 -- whose value was eventually picked
 aPrim _ sel_i sel_ty PrimArrayDynSelect
               args@[APrim arr_i arr_ty PrimBuildArray elem_es,
-                    ASInt _ _ (IntLit { ilValue = idx })] =
+                    ASInt _ (ATBit (SizeConst _)) (IntLit { ilValue = idx })]
+    | idx >= 0 =
     do when debug2 $ traceM ("aPrim PrimDynSelect: " ++ ppReadable args)
        let dflt = if (isStringType sel_ty)
                   then lastOrErr "aPrim: empty array" elem_es
@@ -897,7 +901,20 @@ aPrim bflags aid dty op [x,y]
       -- let the chips (e.g. -unspecified-to) fall where they may.
       -- | op == PrimEQ3 && any isASAny [x,y] = return aFalse
       | op `elem` [ PrimEQ, PrimEQ3 ]  && all isConst [x,y] =
-          return $ if (x == y) then aTrue else aFalse
+          case (x, y) of
+            (ASInt _ (ATBit sz) (IntLit _ _ vx), ASInt _ (ATBit sz') (IntLit _ _ vy))
+              | sz == sz' ->
+                  case sz of
+                    SizeConst n ->
+                      return $ if sameBitsAtWidth n vx vy then aTrue else aFalse
+                    _ ->
+                      -- Symbolic-width literals keep their mathematical spelling
+                      -- (e.g. -1 vs 1), which can alias at narrow widths (w=1).
+                      return $ if vx == vy then aTrue else aPrimBool aid dty op [x, y]
+            _ | x == y -> return aTrue
+              | isConcreteSize (aSize (aType x)) && isConcreteSize (aSize (aType y)) ->
+                  return aFalse
+              | otherwise -> return $ aPrimBool aid dty op [x, y]
 
 -- extract of a const can be simplified
 aPrim bflags aid dty PrimExtract [e@(ASInt _ _ c), h@(ASInt _ _ hi), l@(ASInt _ _ lo)]
@@ -1506,9 +1523,10 @@ aMakeMux aid t op pexs =
     in  APrim aid t op (flattenPairs pexs')
 
 aIf :: AType -> AExpr -> AExpr -> AExpr -> AExpr
-aIf ty c (ASInt _ _ (IntLit _ _ 1)) (ASInt _ _ (IntLit _ _ 0)) = aZeroExt ty c
-aIf ty c (ASInt _ _ (IntLit _ _ 0)) (ASInt _ _ (IntLit _ _ 1)) =
-        aZeroExt ty (aBoolSimp (APrim dummy_id aTBool PrimBNot [c]))
+aIf ty@(ATBit (SizeConst n)) c (ASInt _ _ (IntLit _ _ 1)) (ASInt _ _ (IntLit _ _ 0))
+    | n >= 1 = aZeroExt ty c
+aIf ty@(ATBit (SizeConst n)) c (ASInt _ _ (IntLit _ _ 0)) (ASInt _ _ (IntLit _ _ 1))
+    | n >= 1 = aZeroExt ty (aBoolSimp (APrim dummy_id aTBool PrimBNot [c]))
 aIf ty@(ATBit 1) c t e = aBoolSimp (APrim dummy_id ty PrimIf [c, t, e])
 aIf ty c t e = APrim dummy_id ty PrimIf [c, t, e]
 
