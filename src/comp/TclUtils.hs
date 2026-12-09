@@ -232,6 +232,7 @@ instance TclObjCvt Position where
     toTclObj pos = toTclObj $ tclPosition pos
 
 tclPosition :: Position -> [String]
+tclPosition  p@(PosAbs _) = tclPosition (expandPos p)
 tclPosition  (Position sf l c) =
     let f = getFString (sf_name sf)
         rf = getRelativeFilePath f

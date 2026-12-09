@@ -1,5 +1,5 @@
 {-# LANGUAGE TypeSynonymInstances, FlexibleInstances, DeriveDataTypeable #-}
-module Position where
+module Position(module Position, SourceFile(..)) where
 
 import Data.List(partition)
 import qualified Data.Generics as Generic
@@ -10,22 +10,27 @@ import PVPrint
 import FStringCompat
 import PreStrings(fsEmpty)
 import FileNameUtil(getRelativeFilePath, remapPath)
+import SourceMap(SourceFile(..), resolveOffset)
 
--- A source file and what kind of source it is.  Whether a file belongs to
--- the standard library is a fact about the file, so it is recorded here
--- and not on each position.
-data SourceFile = SourceFile {
-    sf_name :: !FString,
-    sf_is_stdlib :: !Bool   -- compiled with -stdlib-names
-} deriving (Generic.Data, Generic.Typeable)
+-- A position has one of two forms.
+--
+-- PosAbs is an absolute offset in the source map (see SourceMap), which
+-- text lexed in this run of the compiler gets.  Its file, line and column
+-- are looked up when asked for.
+--
+-- Position names the file, line and column directly.  Positions read from
+-- .bo and .ba files have this form, as do the positions that do not point
+-- at a character: no position, the command line, a whole file.  The file
+-- is stored unpacked, so this form holds the file's fields inline.
+data Position = Position {-# UNPACK #-} !SourceFile !Int !Int
+              | PosAbs {-# UNPACK #-} !Int
+  deriving (Generic.Data, Generic.Typeable)
 
--- The file is stored unpacked: a Position holds the file's fields inline
--- and needs no separate SourceFile object
-data Position = Position {
-    pos_file :: {-# UNPACK #-} !SourceFile,
-    pos_line :: !Int,
-    pos_column :: !Int
-} deriving (Generic.Data, Generic.Typeable)
+-- A position in the form that names its file, line and column
+expandPos :: Position -> Position
+expandPos (PosAbs off) = case resolveOffset off of
+                           (sf, l, c) -> Position sf l c
+expandPos p = p
 
 -- A position in a file that is not part of the standard library
 mkPosition :: FString -> Int -> Int -> Position
@@ -33,6 +38,10 @@ mkPosition f l c = Position (SourceFile f False) l c
 
 mkPositionIn :: SourceFile -> Int -> Int -> Position
 mkPositionIn sf l c = Position sf l c
+
+-- The position at an absolute offset in the source map
+mkPositionAbs :: Int -> Position
+mkPositionAbs off = PosAbs off
 
 -- Apply -remap-path-prefix mappings to the position's file name
 -- (used when serializing positions into .bo/.ba files, so that the
@@ -43,16 +52,34 @@ remapPositionFile prefixes p@(Position sf l c) =
     let f = sf_name sf
         f' = mkFString (remapPath prefixes (getFString f))
     in  if f' == f then p else Position (sf { sf_name = f' }) l c
+remapPositionFile prefixes p = remapPositionFile prefixes (expandPos p)
 
--- Positions are compared by file name, line and column; the kind of the
--- file is not part of a position's identity
+-- Positions are compared without looking anything up in the source map.
+--
+-- Two positions are equal if they have the same form and the same
+-- contents.  The kind of a file is not part of a position's identity.  A
+-- position of one form is never equal to a position of the other: no text
+-- has positions of both forms.
 instance Eq Position where
   (Position sf1 l1 c1) == (Position sf2 l2 c2) =
       (sf_name sf1, l1, c1) == (sf_name sf2, l2, c2)
+  (PosAbs o1) == (PosAbs o2) = o1 == o2
+  _ == _ = False
 
+-- The positions without a file come first, then the absolute positions,
+-- then the positions that name a file.  Absolute positions are ordered by
+-- offset, which is by file in the order the files were lexed and then by
+-- place in the file.  (The empty file name is the least file name, see
+-- SpeedyString, so the first and last groups are in this order as well
+-- when they are compared with each other.)
 instance Ord Position where
   compare (Position sf1 l1 c1) (Position sf2 l2 c2) =
       compare (sf_name sf1, l1, c1) (sf_name sf2, l2, c2)
+  compare (PosAbs o1) (PosAbs o2) = compare o1 o2
+  compare (PosAbs _) (Position sf _ _) =
+      if sf_name sf == fsEmpty then GT else LT
+  compare (Position sf _ _) (PosAbs _) =
+      if sf_name sf == fsEmpty then LT else GT
 
 class HasPosition a where
     getPosition :: a -> Position
@@ -62,8 +89,10 @@ instance Show Position where
 
 instance NFData Position where
     rnf (Position _ _ _) = ()
+    rnf (PosAbs _) = ()
 
 prPosition :: Position -> String
+prPosition p@(PosAbs _) = prPosition (expandPos p)
 prPosition (Position sf l c) =
     let f = getFString (sf_name sf)
         f' = getRelativeFilePath f
@@ -77,6 +106,7 @@ prPosition (Position sf l c) =
             _ -> show f' ++ (if null lc then "" else ", "++lc)
 
 prPositionConcise :: Position -> String
+prPositionConcise p@(PosAbs _) = prPositionConcise (expandPos p)
 prPositionConcise (Position sf l c) =
     let f = getFString (sf_name sf)
         f' = getRelativeFilePath f
@@ -138,7 +168,9 @@ getMostUsefulPosition xs dflt =
 -- #############################################################################
 
 isPreludePosition :: Position -> Bool
-isPreludePosition pos = sf_is_stdlib (pos_file pos)
+isPreludePosition (Position sf _ _) = sf_is_stdlib sf
+isPreludePosition (PosAbs off) = case resolveOffset off of
+                                   (sf, _, _) -> sf_is_stdlib sf
 
 -- #############################################################################
 -- #
@@ -152,6 +184,7 @@ noPosition = mkPosition fsEmpty (-1) (-1)
 
 remPositionFile :: Position -> Position
 remPositionFile (Position _ l c) = mkPosition fsEmpty l c
+remPositionFile p = remPositionFile (expandPos p)
 
 filePosition :: FString -> Position
 filePosition f = mkPosition f (-1) (-1)
@@ -176,6 +209,7 @@ updatePosChar specialPos@(Position _ _ (-1)) _ = specialPos
 updatePosChar (Position file line column) '\n' = Position file (line+1) 1
 updatePosChar (Position file line column) '\t' = Position file line (column + 8 - ((column - 1) `mod` 8))
 updatePosChar (Position file line column) _ = Position file line (column + 1)
+updatePosChar p ch = updatePosChar (expandPos p) ch
 
 isFirstColumn :: Position -> Bool
 isFirstColumn pos = (getPositionColumn pos) == 1
@@ -185,21 +219,26 @@ updatePosBackspace :: Position -> Position
 updatePosBackspace pos@(Position file line column)
     | column > 1 = Position file line (column - 1)
     | otherwise = pos
+updatePosBackspace p = updatePosBackspace (expandPos p)
 
 
 updatePosLineCol :: Position -> Int -> Int -> Position
 updatePosLineCol (Position f _ _) newl newc =
         Position f newl newc
+updatePosLineCol p newl newc = updatePosLineCol (expandPos p) newl newc
 
 -- The following two change the file's name and keep its kind
 
 updatePosFile :: Position -> FString -> Position
 updatePosFile (Position sf l c) newf =
         Position (sf { sf_name = newf }) l c
+updatePosFile p newf = updatePosFile (expandPos p) newf
 
 updatePosFileLineCol :: Position -> FString -> Int -> Int -> Position
 updatePosFileLineCol (Position sf _ _) newf newl newc =
         Position (sf { sf_name = newf }) newl newc
+updatePosFileLineCol p newf newl newc =
+        updatePosFileLineCol (expandPos p) newf newl newc
 
 updatePosString :: Position -> String -> Position
 updatePosString pos str = foldl updatePosChar pos str
@@ -216,13 +255,16 @@ posAtEndAndAfterString pos (char:chars) =
 
 getPositionColumn :: Position -> Int
 getPositionColumn (Position _ _ c) = c
+getPositionColumn p = getPositionColumn (expandPos p)
 
 getPositionLine :: Position -> Int
 getPositionLine (Position _ l _) = l
+getPositionLine p = getPositionLine (expandPos p)
 
 
 getPositionFile :: Position -> String
 getPositionFile (Position sf _ _) = getFString (sf_name sf)
+getPositionFile p = getPositionFile (expandPos p)
 
 instance PPrint Position where
     pPrint _ _ p = text (prPosition p)

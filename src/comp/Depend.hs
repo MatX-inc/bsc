@@ -411,7 +411,8 @@ parseSrc' True errh flags filename inp = do
   start flags DFparsed
   let lflags = LFlags { lf_is_stdlib = stdlibNames flags,
                         lf_allow_sv_kws = not outlaw_sv_kws_as_classic_ids }
-  case chkParse pPackage (lexStart lflags (mkFString filename) inp) of
+  toks <- lexStart lflags (mkFString filename) inp
+  case chkParse pPackage toks of
       Right pkg -> do t <- dump errh flags t DFparsed dumpnames pkg
                       let ws = classicWarnings pkg
                       return (pkg, t, ws)

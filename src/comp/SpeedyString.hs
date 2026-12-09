@@ -73,11 +73,20 @@ err = internalError "SpeedyString: inconsistent representation"
 
 -- internal representation
 
+-- The empty string is in the tables from the start, with the first id.
+-- So it is the least SString whenever it is first used, and a position
+-- without a file, whose file name it is, is ordered before the positions
+-- in any file.
+
+emptyId :: Int
+emptyId = 0
+
 strings :: MutableVar (M.IntMap String)
-strings = unsafePerformIO $ newVar (M.empty)
+strings = unsafePerformIO $ newVar (M.singleton emptyId "")
 
 sstrings :: MutableVar (M.IntMap [(String, SString)])
-sstrings = unsafePerformIO $ newVar (M.empty)
+sstrings = unsafePerformIO $
+           newVar (M.singleton (hashStr "") [("", SString emptyId)])
 
 
 -- string hash function, stolen from FString
@@ -91,7 +100,7 @@ hashStr s = f s 0
 -- unique id factory
 
 nextInt :: MutableVar Int
-nextInt = unsafePerformIO $ (newVar 0)
+nextInt = unsafePerformIO $ (newVar (emptyId + 1))
 
 freshInt :: IO Int
 freshInt = do fresh <- readVar nextInt

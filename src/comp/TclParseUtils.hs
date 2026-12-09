@@ -29,7 +29,7 @@ parseQConClassic :: Parser Id
 parseQConClassic _ flags = classicStringWrapper flags qcon
 
 classicStringWrapper :: (Show a) => Flags -> CParser a -> String -> IO (Either [EMsg] a)
-classicStringWrapper flags parser s = fullParse $ lex s
+classicStringWrapper flags parser s = lex s >>= fullParse
   where fullParse ts =
           case parse (parser +.. eof) ts of
             Left (ss,ts)   -> return $ Left [errSyntax (filter (not . null) ss) ts]

@@ -1334,9 +1334,10 @@ call the advance method on every clock cycle.
 >    return imp
 
 > newAssertName :: Position -> ISConvMonad String
-> newAssertName pos@(Position sf l _) = do
+> newAssertName pos = do
 >  state <- get
->  let s = takeWhile (/='.') $ reverse $ takeWhile (/='/') $ reverse $ getFString (sf_name sf)
+>  let l = getPositionLine pos
+>      s = takeWhile (/='.') $ reverse $ takeWhile (/='/') $ reverse $ getPositionFile pos
 >      n = issAssertNum state
 >      mkStr = "assertion_" ++ s ++ "_" ++ (show l) ++ "__" ++ (show n)
 >

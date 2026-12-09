@@ -23,7 +23,7 @@ bsc2bsv :: String -> String -> IO ()
 bsc2bsv filename text =
     do let lflags = LFlags { lf_is_stdlib = False,
                              lf_allow_sv_kws = True }
-           tokens = lexStart lflags (mkFString filename) text
+       tokens <- lexStart lflags (mkFString filename) text
        case parse pPackage tokens of
          Left  (ss, tokens') -> let es = [errSyntax [s | s@(_:_) <- ss] tokens']
                                 in  CE.throw $ CE.ErrorCall (showErrorList es)

@@ -12,7 +12,7 @@ import FStringCompat
 import PreStrings(fsBar, fsStar, fsHash, fsDollar, fsLT, fsLTGT, fsLsh, fsNoinline, fsMinus,
                   fsASSERT, fsFire, fsEnabled, fsNo, fsImplicit, fsConditions,
                   fsCan, fsSchedule, fsFirst, fsClockCrossing, fsRule,
-                  fsEmpty, fsConfOp, fsHide, fsHideAll,
+                  fsConfOp, fsHide, fsHideAll,
                   fsAggressiveImplicitConditions, fsConservativeImplicitConditions,
                   fsNoWarn, fsWarnAllConflicts)
 import Position
@@ -117,7 +117,7 @@ expX =      blockKwOf L_let pDeflM +.+ l L_in ..+ exp0                >>> Cletre
 --        ||! blkexp
         -- The following could be atomic
         ||! blockKw L_rules pRules                                    >>- (Crules [])
-        ||! (getPos `into` \ pos -> l L_interface `into` \ tp -> (pTyConId >>- Just) +.+ blockOf tp pTDefl >>> Cinterface pos)
+        ||! (getPos `into` \ pos -> lCol L_interface `into` \ (_, tc) -> (pTyConId >>- Just) +.+ blockOf tc pTDefl >>> Cinterface pos)
         ||! pModule
 
 -- blocks that can be regarded as atomic
@@ -157,9 +157,9 @@ pMStmt =   pModuleInterface
        ||! pStmt            >>- CMStmt
 
 pModuleInterface :: CParser CMStmt
-pModuleInterface = getPos `into` \pos -> l L_interface `into` \ tp ->
+pModuleInterface = getPos `into` \pos -> lCol L_interface `into` \ (tp, tc) ->
             lp ..+ sepBy exp0 (l L_comma) +.. rp    >>- CMTupleInterface tp
-        ||! opt pTyConId +.+ blockOf tp pTDefl      >>- (\ (oty, defs) -> CMinterface (Cinterface pos oty defs))
+        ||! opt pTyConId +.+ blockOf tc pTDefl      >>- (\ (oty, defs) -> CMinterface (Cinterface pos oty defs))
 
 pModuleRules :: CParser CMStmt
 pModuleRules = blockKw L_rules pRules >>- CMrules . (Crules [])
@@ -303,17 +303,17 @@ pFieldBlock :: CParser [(Id, CExpr)]
 pFieldBlock = blockBrOf pFieldDef                -- use `;'
 --pFieldBlock = hBlock (sepBy pFieldDef cm)        -- use `,'
 
-blockOf :: Position -> CParser a -> CParser [a]
-blockOf tp p = startBlock tp ..+ hBlock (sepBy p dsm +.. osm)
+blockOf :: Int -> CParser a -> CParser [a]
+blockOf tc p = startBlock tc ..+ hBlock (sepBy p dsm +.. osm)
 
 blockKwOf :: LexItem -> CParser a -> CParser [a]
-blockKwOf kw p = l kw `into` \ tp -> blockOf tp p
+blockKwOf kw p = lCol kw `into` \ (_, tc) -> blockOf tc p
 
-block :: Position -> CParser a -> CParser a
-block tp p = startBlock tp ..+ hBlock p
+block :: Int -> CParser a -> CParser a
+block tc p = startBlock tc ..+ hBlock p
 
 blockKw :: LexItem -> CParser a -> CParser a
-blockKw kw p = l kw `into` \ tp -> block tp p
+blockKw kw p = lCol kw `into` \ (_, tc) -> block tc p
 
 hBlock :: CParser a -> CParser a
 hBlock p = lc ..+ p +.. rc
@@ -890,8 +890,9 @@ dotdot = dot ..+ dot .> ()
 eqeq :: CParser ()
 eqeq = literalS (mkFString "==")
 
-noTrig :: Position
-noTrig = mkPosition fsEmpty 0 (-1)
+-- The trigger column of a block that no token has to be indented past
+noTrig :: Int
+noTrig = -1
 
 -- Utilities
 
@@ -953,55 +954,64 @@ eof = l L_eof
 l :: LexItem -> CParser Position
 l li =  token ( \ls->
         case ls of
-        Token p li' : ls' -> if li==li' then Right (p, ls') else Left (prLexItem li)
+        Token p _ li' : ls' -> if li==li' then Right (p, ls') else Left (prLexItem li)
         [] -> internalError "CParser.l: no succeeding token")
+
+-- As "l", also giving the column the token starts in
+lCol :: LexItem -> CParser (Position, Int)
+lCol li = token ( \ls->
+        case ls of
+        Token p c li' : ls' -> if li==li' then Right ((p, c), ls') else Left (prLexItem li)
+        [] -> internalError "CParser.lCol: no succeeding token")
 
 getPos :: CParser Position
 getPos = token ( \ls->
         case ls of
-        Token p _ : _ -> Right (p, ls)
+        Token p _ _ : _ -> Right (p, ls)
         [] -> internalError "CParser.getPos: no succeeding token")
 
 lcp :: String -> (Position -> LexItem -> Maybe a) -> CParser a
 lcp s f =
         token $ \ls->
         case ls of
-        Token p li : ls' ->
+        Token p _ li : ls' ->
             case f p li of
             Just x  -> Right (x, ls')
             Nothing -> Left s
         [] -> internalError "CParser.lcp: no succeeding token"
 
-startBlock :: Position -> CParser Bool
-startBlock tp@(Position _ _ trigCol) =
+-- The argument is the column the block must be indented past to have
+-- contents.  An inserted token has the column of the token it precedes.
+startBlock :: Int -> CParser Bool
+startBlock trigCol =
         token $ \ ts ->
         case ts of
-        t@(Token p@(Position _ _ c) li) : ts' | li /= L_lcurl && useLayout ->
-             Right (False, Token p L_lcurl_o : rest)
+        t@(Token p c li) : ts' | li /= L_lcurl && useLayout ->
+             Right (False, Token p c L_lcurl_o : rest)
                 where rest =
                         if trigCol < c then
                             t : col 0 c ts'
                         else
-                            Token p L_rcurl_o : ts
+                            Token p c L_rcurl_o : ts
         _ -> Right (True, ts)
   -- insert `;' and `}', but only outside explicit `{ }'
   where col :: Int -> Int -> [Token] -> [Token]
-        col l c (t@(Token _ L_lcurl) : ts) = t : col (l+1) c ts
-        col l c (t@(Token _ L_rcurl) : ts) = t : col (l-1) c ts
-        col 0 c (t@(Token p@(Position _ _ c') _) : ts) =
+        col l c (t@(Token _ _ L_lcurl) : ts) = t : col (l+1) c ts
+        col l c (t@(Token _ _ L_rcurl) : ts) = t : col (l-1) c ts
+        col 0 c (t@(Token p c' _) : ts) =
                 case compare c' c of
-                  LT -> Token p L_rcurl_o : t : ts
-                  EQ -> Token p L_semi_o : t : col 0 c ts
+                  LT -> Token p c' L_rcurl_o : t : ts
+                  EQ -> Token p c' L_semi_o : t : col 0 c ts
                   GT -> t : col 0 c ts
-        col 0 c [] = [Token noPosition L_rcurl_o] -- XXX bad position
+        col 0 c [] = [Token noPosition (-1) L_rcurl_o] -- XXX bad position
         col l c (t:ts) = t : col l c ts
         col l c [] = []
 
 errSyntax :: [String] -> [Token] -> EMsg
 errSyntax ss ts =
         case ts of
-        Token p (L_error le) : _ -> (p, convLexErrorToErrMsg le)
-        Token p li           : _ -> (p, ESyntax (showt (prLexItem li)) (map showt (nub ss)))
+        Token p _ (L_error le) : _ -> (p, convLexErrorToErrMsg le)
+        Token p _ li           : _ -> (p, ESyntax (showt (prLexItem li)) (map showt (nub ss)))
                 where showt t = case show t of
                                     "\"\\\\\"" -> "\"\\\""
                                     s -> s

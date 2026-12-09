@@ -2013,8 +2013,10 @@ intended to be used as a suffix to rule names (which are strings in Classic)
 to uniquify them.
 
 > posToString :: Position -> CExpr
-> posToString pos@(Position _ l c) =
->     let s = "_l" ++ (itos l) ++ "c" ++ (itos c)
+> posToString pos =
+>     let l = getPositionLine pos
+>         c = getPositionColumn pos
+>         s = "_l" ++ (itos l) ++ "c" ++ (itos c)
 >     in stringLiteralAt pos s
 
 > convImperativeStmtsToStmtSeq :: [ImperativeStatement] -> ISConvMonad [CExpr]

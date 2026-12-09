@@ -682,6 +682,8 @@ instance Bin Position where
         toBin l
         toBin c
         toBin (sf_is_stdlib sf)
+    -- an absolute offset is only meaningful in this run
+    writeBytes p = writeBytes (expandPos p)
     readBytes = do
         fs <- fromBin
         l <- fromBin

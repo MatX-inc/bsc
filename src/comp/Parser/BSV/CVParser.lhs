@@ -1294,7 +1294,7 @@ TYPE CLASSES AND INSTANCES
 >                                  Lex.lf_allow_sv_kws = False }
 >            classicTokens = Lex.lexStartWithPos lflags pos classicText
 >            lexErrs = [(errpos, Lex.convLexErrorToErrMsg err)
->                       | Lex.Token errpos (Lex.L_error err) <- classicTokens]
+>                       | Lex.Token errpos _ (Lex.L_error err) <- classicTokens]
 >        case (lexErrs, Parse.parse CParser.pDefnsAndEOF classicTokens) of
 >          (err : _, _) -> failWithErr err -- lexical error
 >          (_, Right (results@((defs,x):rest))) ->
