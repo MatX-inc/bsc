@@ -4937,18 +4937,7 @@ conAp' sel_i sel_c@(ICPrim _ PrimArrayDynSelect) _
             -- When the index originated from a static size-derived Integer
             -- (e.g. tbl[valueOf(w)]), preserve its bounds check as a module
             -- SizeReq instead of silently returning an unspecified value.
-            case idx_whnf of
-              ICon idx_id (ICSize { iSizeVal = sz }) -> do
-                  let (lo, hi) = Array.bounds arr
-                      pos = let ip = getPosition idx_id
-                            in  if ip /= noPosition then ip else getPosition sel_i
-                  sd <- getSizeDomain
-                  case evalItv sd sz of
-                    Itv (Just sLo) (Just sHi) | sLo >= lo && sHi <= hi -> return ()
-                    _ -> do
-                        recordSizeReqG (SizeReq sz (SizeConst lo) pos SRExtractBounds)
-                        recordSizeReqG (SizeReq (SizeConst hi) sz pos SRExtractBounds)
-              _ -> return ()
+            recordSymDynIdxBounds (getPosition sel_i) (Array.bounds arr) idx_whnf
             -- check if they're all the same
             -- (this will also convert selection from 1-element arrays
             -- into a simple PrimIf)
@@ -5030,21 +5019,49 @@ conAp' sel_i sel_c@(ICPrim _ PrimArrayDynSelect) _
         internalError ("doDynSel: array: " ++ ppReadable arr_e'')
   -- arr_e should only be an array or dyn-sel of an array,
   -- but we use evalStaticOp to avoid duplicating code
-  evalStaticOp arr_e elem_ty handleDynSel
+  let selPos = dynIdxPos idx_e arr_e sel_i
+  withDynIdxPos selPos $ evalStaticOp arr_e elem_ty (withoutDynIdxPos . handleDynSel)
 
--- Dynamic array select with a symbolic index width (Bit#(w)) or symbolic
--- vector length (TLog#(n)) is not currently supported on size-parameterized
--- modules; report G0143 at the select position.
-conAp' sel_i (ICPrim _ PrimArrayDynSelect) _
-           (T _: T idx_sz: E arr_e: E idx_e: _) = do
-  let pos = case filter (/= noPosition) [getIExprPosition idx_e, getIExprPosition arr_e, getPosition sel_i] of
-              (p:_) -> p
-              []    -> noPosition
-      reason = case idx_sz of
-                 ITAp (ITCon op _ _) _ | op == idTLog -> SPRDynIndexSymLen
-                 _                                    -> SPRDynIndexSymWidth
-  sd <- getSizeDomain
-  errG (sizePolyUnsupported pos reason (sdParams sd))
+-- Dynamic array select with a symbolic index width (Bit#(w)):
+-- normalize the index to concrete Bit#(k) (where k = max 1 (log2 n)) by
+-- zero-extending to Bit#(w + k), range-checking against (n - 1), and
+-- extracting the low k bits, then re-entering the concrete ITNum arm above.
+conAp' sel_i sel_c@(ICPrim _ PrimArrayDynSelect) _
+           (T elem_ty: T sz_t: E arr_e: E idx_e: as') = do
+  (idx_e', P p_idx idx_whnf) <- evalUH idx_e
+  let pos = dynIdxPos idx_e arr_e sel_i
+      handleDynSelSym arr_e'@(ICon _ (ICLazyArray _ arr Nothing)) = do
+        let bnds@(lo_b, hi_b) = Array.bounds arr
+            n = hi_b - lo_b + 1
+        case idx_e' of
+          ICon _ (ICInt { iVal = IntLit { ilValue = idx_n } }) ->
+              if idx_n < lo_b || idx_n > hi_b
+                then doBuildUndefined elem_ty pos (undefKindToInteger UDontCare) as'
+                else let (ArrayCell ptr ref) = arr Array.! idx_n
+                     in  evalAp "DynSel sym const" (IRefT elem_ty ptr S.empty ref) as'
+          _ | n <= 0 ->
+              doBuildUndefined elem_ty pos (undefKindToInteger UDontCare) as'
+          _ -> do
+              recordSymDynIdxBounds pos bnds idx_whnf
+              (k, in_range, idx_k) <- normalizeSymDynIdx "dyn-sel" pos sz_t bnds idx_e'
+              let sel_k = IAps (ICon sel_i sel_c) [elem_ty, ITNum k] [arr_e', idx_k]
+                  res_e = ieIf elem_ty in_range sel_k (icUndetAt pos elem_ty UDontCare)
+              evalAp "DynSel sym" res_e as'
+      handleDynSelSym (IAps (ICon _ (ICPrim _ PrimArrayDynUpdate))
+                            [_, upd_sz_t]
+                            [upd_arr_e, upd_idx_e, upd_val_e]) = do
+        -- Push selection past a dynamic update using a common extended index width.
+        let ext_ty = iTAddT sz_t upd_sz_t
+            e1 = IAps icPrimZeroExt [upd_sz_t, sz_t, ext_ty] [idx_e']
+            e2 = IAps icPrimZeroExt [sz_t, upd_sz_t, ext_ty] [upd_idx_e]
+            eq_e = iePrimEQ ext_ty e1 e2
+            sel_rest = IAps (ICon sel_i sel_c) [elem_ty, sz_t] [upd_arr_e, idx_e']
+            if_e = ieIf elem_ty eq_e upd_val_e sel_rest
+        evalAp "array-select-update-sym" if_e as'
+      handleDynSelSym _ = do
+        sd <- getSizeDomain
+        errG (sizePolyUnsupported pos SPRDynIndexSymLen (sdParams sd))
+  addPredG p_idx $ withDynIdxPos pos $ evalStaticOp arr_e elem_ty (withoutDynIdxPos . handleDynSelSym)
 
 conAp' i (ICPrim _ PrimArrayDynUpdate) f
            as@(T _: T (ITNum _): E _: E _: E _: as') = do
@@ -5053,18 +5070,57 @@ conAp' i (ICPrim _ PrimArrayDynUpdate) f
       internalError ("conAp' PrimArrayDynUpdate: " ++ ppReadable as')
   bldApUH' "DynUpd" f as
 
--- Dynamic array update with a symbolic index width (Bit#(w)) or symbolic
--- vector length is rejected with G0143 alongside PrimArrayDynSelect.
-conAp' i (ICPrim _ PrimArrayDynUpdate) _
-           (T _: T idx_sz: E arr_e: E idx_e: E _: _) = do
-  let pos = case filter (/= noPosition) [getIExprPosition idx_e, getIExprPosition arr_e, getPosition i] of
-              (p:_) -> p
-              []    -> noPosition
-      reason = case idx_sz of
-                 ITAp (ITCon op _ _) _ | op == idTLog -> SPRDynIndexSymLen
-                 _                                    -> SPRDynIndexSymWidth
-  sd <- getSizeDomain
-  errG (sizePolyUnsupported pos reason (sdParams sd))
+-- Dynamic array update with a symbolic index width (Bit#(w)):
+-- normalize the index to concrete Bit#(k) with a range guard so downstream
+-- PrimArraySelect / PrimArrayDynSelect always see a concrete update index width
+-- and out-of-bounds updates leave the array unchanged.
+conAp' i (ICPrim _ PrimArrayDynUpdate) f
+           (T elem_t: T sz_t: E arr_e: E idx_e: E val_e: as') = do
+  when (not (null as')) $
+      internalError ("conAp' PrimArrayDynUpdate: " ++ ppReadable as')
+  (idx_e', P p_idx idx_whnf) <- evalUH idx_e
+  let pos = dynIdxPos idx_e arr_e i
+      arr_res_t = ITAp itPrimArray elem_t
+      findHiBound (ICon _ (ICLazyArray _ arr _)) = return (Just (Array.bounds arr))
+      findHiBound (ICon _ (ICLazyPack { lzApplied = a })) = do
+        (_, P _ a') <- evalUH a
+        findHiBound a'
+      findHiBound (ICon _ (ICLazyUnpack { lzApplied = a })) = do
+        (_, P _ a') <- evalUH a
+        findHiBound a'
+      findHiBound (IAps (ICon _ (ICPrim _ PrimArrayDynUpdate)) _ [inner, _, _]) = do
+        (_, P _ inner') <- evalUH inner
+        findHiBound inner'
+      findHiBound (IAps (ICon _ (ICPrim _ PrimIf)) _ [_, thn, _]) = do
+        (_, P _ thn') <- evalUH thn
+        findHiBound thn'
+      findHiBound (IAps (ICon _ (ICPrim _ PrimSetSelPosition)) _ [_, inner]) = do
+        (_, P _ inner') <- evalUH inner
+        findHiBound inner'
+      findHiBound _ = return Nothing
+      handleDynUpdSym arr_e' = do
+        mb <- findHiBound arr_e'
+        case mb of
+          Nothing -> do
+            sd <- getSizeDomain
+            errG (sizePolyUnsupported pos SPRDynIndexSymLen (sdParams sd))
+          Just bnds@(lo_b, hi_b) ->
+            let n = hi_b - lo_b + 1
+            in  if n <= 0
+                then return (pExpr arr_e')
+                else case idx_e' of
+                  ICon _ (ICInt { iVal = IntLit { ilValue = idx_n } }) ->
+                      if idx_n < lo_b || idx_n > hi_b
+                        then return (pExpr arr_e')
+                        else let k = max 1 (log2 n)
+                                 lit_k = iMkLitAt pos (aitBit (ITNum k)) idx_n
+                             in  eval1 (IAps f [elem_t, ITNum k] [arr_e', lit_k, val_e])
+                  _ -> do
+                      recordSymDynIdxBounds pos bnds idx_whnf
+                      (k, in_range, idx_k) <- normalizeSymDynIdx "dyn-upd" pos sz_t bnds idx_e'
+                      let upd_k = IAps f [elem_t, ITNum k] [arr_e', idx_k, val_e]
+                      eval1 (ieIf arr_res_t in_range upd_k arr_e')
+  addPredG p_idx $ withDynIdxPos pos $ evalStaticOp arr_e arr_res_t (withoutDynIdxPos . handleDynUpdSym)
 
 -- assuming any remaining primitives are non-strict
 conAp' _ ic@(ICPrim { }) f as = do
@@ -5275,6 +5331,14 @@ doArrayNew f@(ICon cn (ICPrim {primOp = PrimArrayNew, iConType = conType })) [T 
           arr <- iMkArray t (ilValue ln) val'
           when doDebug $ traceM ("PrimArrayNew! " ++ show ci)
           return $ pExpr $ ICon ci (ICLazyArray resultType' arr Nothing)
+        handleArrayNew val' _ e1'@(ICon _ (ICSize {})) = do
+          mIdxPos <- getDynIdxPos
+          case mIdxPos of
+            Just idxPos -> do
+              sd <- getSizeDomain
+              errG (sizePolyUnsupported idxPos SPRDynIndexSymLen (sdParams sd))
+            Nothing ->
+              nfError "primArrayNew" $ mkAp f [T t, E e1', E val']
         handleArrayNew val' _ e1' =
           nfError "primArrayNew" $ mkAp f [T t, E e1', E val']
 
@@ -5346,7 +5410,10 @@ doArraySelect f (T elem_t : E arr_e : E idx_e : as) = do
                 --traceM("Select: " ++ show arr_e')
                 nfError "primArraySelect" $
                     mkAp f [T elem_t, E arr_e', E idx_e']
-        addPredG p $ evalStaticOp arr_e elem_t handleArraySelect
+        let selPos = case filter (/= noPosition) [getIExprPosition idx_e, getIExprPosition arr_e, getPosition idx_i] of
+                       (sp:_) -> sp
+                       []     -> noPosition
+        addPredG p $ withDynIdxPos selPos $ evalStaticOp arr_e elem_t (withoutDynIdxPos . handleArraySelect)
     _ -> internalError ("IExpand.doArraySelect: index: " ++ ppReadable idx_e')
 
 doArraySelect f as = internalError("IExpand.doArraySelect : " ++ ppReadable f ++ ppReadable as)
@@ -6749,6 +6816,57 @@ isStaticOnlyElabType t =
           i == idInout || i == idInout_ ||
           i == idList || i == idPosition || i == idType
       _ -> False
+
+-- Record SRExtractBounds requirements when a dynamic array index originates
+-- from a symbolic size-derived Integer (e.g. tbl[fromInteger(valueOf(w))]).
+recordSymDynIdxBounds :: Position -> (Integer, Integer) -> HExpr -> G ()
+recordSymDynIdxBounds fallbackPos (lo, hi) (ICon idx_id (ICSize { iSizeVal = sz })) = do
+    let pos = let ip = getPosition idx_id
+              in  if ip /= noPosition then ip else fallbackPos
+    sd <- getSizeDomain
+    case evalItv sd sz of
+      Itv (Just sLo) (Just sHi) | sLo >= lo && sHi <= hi -> return ()
+      _ -> do
+          recordSizeReqG (SizeReq sz (SizeConst lo) pos SRExtractBounds)
+          recordSizeReqG (SizeReq (SizeConst hi) sz pos SRExtractBounds)
+recordSymDynIdxBounds _ _ _ = return ()
+
+dynIdxPos :: HExpr -> HExpr -> Id -> Position
+dynIdxPos idx_e arr_e op_i =
+    case filter (/= noPosition) [getIExprPosition idx_e, getIExprPosition arr_e, getPosition op_i] of
+      (p:_) -> p
+      []    -> noPosition
+
+withDynIdxPos :: Position -> G a -> G a
+withDynIdxPos pos act = do
+    old <- getDynIdxPos
+    setDynIdxPos (Just pos)
+    res <- act
+    setDynIdxPos old
+    return res
+
+withoutDynIdxPos :: G a -> G a
+withoutDynIdxPos act = do
+    old <- getDynIdxPos
+    setDynIdxPos Nothing
+    res <- act
+    setDynIdxPos old
+    return res
+
+-- Normalize a symbolic-width Bit#(sz_t) index into concrete Bit#(k)
+-- (k = max 1 (log2 n)) by zero-extending to Bit#(sz_t + k), checking
+-- `idx_ext <= hi_b`, and slicing the low k bits.
+normalizeSymDynIdx :: String -> Position -> IType -> (Integer, Integer) -> HExpr -> G (Integer, HExpr, HExpr)
+normalizeSymDynIdx tag pos sz_t (lo_b, hi_b) idx_e' = do
+    let n = hi_b - lo_b + 1
+        k = max 1 (log2 n)
+        ext_ty = iTAddT sz_t (ITNum k)
+    idx_ref <- toHeap (tag ++ "-idx") (aitBit sz_t) idx_e' Nothing
+    let idx_ext = IAps icPrimZeroExt [ITNum k, sz_t, ext_ty] [idx_ref]
+    idx_ext_ref <- toHeap (tag ++ "-idx-ext") (aitBit ext_ty) idx_ext Nothing
+    let in_range = iePrimULE ext_ty idx_ext_ref (iMkLitAt pos (aitBit ext_ty) hi_b)
+        idx_k = IAps (icSelect pos) [ITNum k, ITNum 0, ext_ty] [idx_ext_ref]
+    return (k, in_range, idx_k)
 
 -- Peek through heap references and ICValue wrappers without forcing evaluation
 -- or looping on HLoop cells, returning the updated visited pointer set.

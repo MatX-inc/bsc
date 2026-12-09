@@ -1,0 +1,15 @@
+checking package dependencies
+compiling SymVecIndexBSV.bsv
+code generation for mkSymRegVec starts
+Verilog file created: mkSymRegVec.v
+code generation for mkSymValVec starts
+Verilog file created: mkSymValVec.v
+code generation for mkSymOneVec starts
+Verilog file created: mkSymOneVec.v
+code generation for mkSymFifoVec starts
+Verilog file created: mkSymFifoVec.v
+code generation for mkSymTLogIdx starts
+Verilog file created: mkSymTLogIdx.v
+code generation for sysSymVecIndexBSV starts
+Verilog file created: sysSymVecIndexBSV.v
+All packages are up to date.
