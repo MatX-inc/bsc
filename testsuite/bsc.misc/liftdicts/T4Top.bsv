@@ -7,7 +7,7 @@ import TDMid::*;
 // TC sub-evidence differs (specific orphan here, general there).  A
 // fingerprint that looked only at the root instance would wrongly
 // dedup these; the recursive fingerprint must keep both.
-instance TC#(Maybe#(Bool));
+instance orphan TC#(Maybe#(Bool));
    function tag(x) = 8'd2;
 endinstance
 

@@ -1809,6 +1809,18 @@
           "type": "CHOICE",
           "members": [
             {
+              "type": "STRING",
+              "value": "orphan"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
               "type": "SYMBOL",
               "name": "class_context"
             },

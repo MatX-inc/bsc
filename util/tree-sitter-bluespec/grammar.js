@@ -284,6 +284,8 @@ export default grammar({
 
     instance_definition: $ => seq(
       'instance',
+      // confirms an orphan instance of a class declared "orphan"
+      optional('orphan'),
       optional($.class_context),
       choice(
         seq(field('class', $.constructor_identifier), repeat($._atype)),

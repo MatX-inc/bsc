@@ -26,9 +26,9 @@
 #             Monomorphic/proviso-free instances are never lifted, so
 #             TBase itself adds 0 dictionaries.
 #   L0..L7    specificity ladder: rung j defines 200 orphan TK
-#             instances whose first j type parameters are concrete
-#             (overlapping heads of increasing specificity -- hence
-#             the suppressed T0127 orphan warnings) and forces TK/TDK
+#             instances (declared orphan) whose first j type
+#             parameters are concrete (overlapping heads of
+#             increasing specificity) and forces TK/TDK
 #             at the fully-concrete type.  Every rung stays
 #             polymorphic, so per rung: 200 TK + 200 TDK lifted dicts
 #             + 2 literal dicts for the 8'd{j} arithmetic = 402 adds;
@@ -59,35 +59,35 @@ compile_pass TBase.bsv {-sim -trace-lift-dicts}
 find_n_strings [make_bsc_output_name TBase.bsv] {adding lifted dict} 0
 find_n_strings [make_bsc_output_name TBase.bsv] {dictPool hit} 0
 
-compile_pass L0.bsv {-sim -trace-lift-dicts -suppress-warnings T0127}
+compile_pass L0.bsv {-sim -trace-lift-dicts}
 find_n_strings [make_bsc_output_name L0.bsv] {adding lifted dict} 402
 find_n_strings [make_bsc_output_name L0.bsv] {dictPool hit} 398
 
-compile_pass L1.bsv {-sim -trace-lift-dicts -suppress-warnings T0127}
+compile_pass L1.bsv {-sim -trace-lift-dicts}
 find_n_strings [make_bsc_output_name L1.bsv] {adding lifted dict} 402
 find_n_strings [make_bsc_output_name L1.bsv] {dictPool hit} 398
 
-compile_pass L2.bsv {-sim -trace-lift-dicts -suppress-warnings T0127}
+compile_pass L2.bsv {-sim -trace-lift-dicts}
 find_n_strings [make_bsc_output_name L2.bsv] {adding lifted dict} 402
 find_n_strings [make_bsc_output_name L2.bsv] {dictPool hit} 398
 
-compile_pass L3.bsv {-sim -trace-lift-dicts -suppress-warnings T0127}
+compile_pass L3.bsv {-sim -trace-lift-dicts}
 find_n_strings [make_bsc_output_name L3.bsv] {adding lifted dict} 402
 find_n_strings [make_bsc_output_name L3.bsv] {dictPool hit} 398
 
-compile_pass L4.bsv {-sim -trace-lift-dicts -suppress-warnings T0127}
+compile_pass L4.bsv {-sim -trace-lift-dicts}
 find_n_strings [make_bsc_output_name L4.bsv] {adding lifted dict} 402
 find_n_strings [make_bsc_output_name L4.bsv] {dictPool hit} 398
 
-compile_pass L5.bsv {-sim -trace-lift-dicts -suppress-warnings T0127}
+compile_pass L5.bsv {-sim -trace-lift-dicts}
 find_n_strings [make_bsc_output_name L5.bsv] {adding lifted dict} 402
 find_n_strings [make_bsc_output_name L5.bsv] {dictPool hit} 398
 
-compile_pass L6.bsv {-sim -trace-lift-dicts -suppress-warnings T0127}
+compile_pass L6.bsv {-sim -trace-lift-dicts}
 find_n_strings [make_bsc_output_name L6.bsv] {adding lifted dict} 402
 find_n_strings [make_bsc_output_name L6.bsv] {dictPool hit} 398
 
-compile_pass L7.bsv {-sim -trace-lift-dicts -suppress-warnings T0127}
+compile_pass L7.bsv {-sim -trace-lift-dicts}
 find_n_strings [make_bsc_output_name L7.bsv] {adding lifted dict} 402
 find_n_strings [make_bsc_output_name L7.bsv] {dictPool hit} 398
 
