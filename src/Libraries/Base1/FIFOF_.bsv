@@ -111,7 +111,7 @@ import "BVI" FIFO10 =
 module mkFIFOF1_#(Bool g)(FIFOF_#(a))
   provisos (Bits#(a, sa)) ;
   FIFOF_#(a) ifc ;
-  if (primIsZeroWidth(valueOf(sa)))
+  if (valueOf(sa) == 0)
      begin
 	VFIFOF0_ _f() ;
         vMk1FIFOF0#(g) __(_f) ;
@@ -193,7 +193,7 @@ import "BVI" FIFO20 =
 module mkFIFOF2_#(Bool g)(FIFOF_#(a))
    provisos (Bits#(a, sa)) ;
    FIFOF_#(a) ifc ;
-   if (primIsZeroWidth(valueOf(sa)))
+   if (valueOf(sa) == 0)
       begin
 	 VFIFOF0_ _f() ;
 	 vMk2FIFOF0#(g) __(_f) ;
@@ -291,7 +291,7 @@ import "BVI" SizedFIFO0 =
 module mkSizedNFIFOF_#(Integer depth, Bool g) (FIFOF_#(a))
    provisos (Bits#(a, sa));
    FIFOF_#(a) ifc ;
-   if (primIsZeroWidth(valueOf(sa)))
+   if (valueOf(sa) == 0)
       begin
 	 VFIFOF0_ _f() ;
 	 vMkSizedNFIFOF0#(depth, g) __(_f) ;
@@ -346,7 +346,7 @@ import "BVI" SizedFIFO =
   module mkDepthParamFIFOF_#(UInt#(32) depth, Bool g) (FIFOF_#(a))
   provisos (Bits#(a,sa));
     default_clock clk(CLK, (*unused*)CLK_GATE);
-    parameter p1width = primIsZeroWidth(valueOf(sa)) ? 1 : valueOf(sa);
+    parameter p1width = (valueOf(sa) == 0) ? 1 : valueOf(sa);
     parameter p2depth = pack(depth);
     parameter p3cntr_width = pack(getCounterWidth(depth));
     parameter guarded = g;
@@ -450,7 +450,7 @@ endmodule: vMkL1FIFOF0
 module mkLFIFOF_ (FIFOF_#(a))
    provisos (Bits#(a, sa)) ;
    FIFOF_#(a) ifc ;
-   if (primIsZeroWidth(valueOf(sa)))
+   if (valueOf(sa) == 0)
       begin
 	 VFIFOF0_ _f() ;
 	 vMkL1FIFOF0 __(_f) ;
@@ -540,7 +540,7 @@ import "BVI" FIFOL20 =
 module mkLFIFOF2_(FIFOF_#(a))
    provisos (Bits#(a, sa)) ;
    FIFOF_#(a) ifc ;
-   if (primIsZeroWidth(valueOf(sa)))
+   if (valueOf(sa) == 0)
       begin
 	 VFIFOF0_ _f() ;
 	 vMk2LFIFOF0 __(_f) ;
@@ -607,7 +607,7 @@ import "BVI" SizedFIFOL =
   module mkDepthParamLFIFOF_#(UInt#(32) depth) (FIFOF_#(a))
   provisos (Bits#(a,sa));
     default_clock clk(CLK, (*unused*)CLK_GATE);
-    parameter p1width = primIsZeroWidth(valueOf(sa)) ? 1 : valueOf(sa);
+    parameter p1width = (valueOf(sa) == 0) ? 1 : valueOf(sa);
     parameter p2depth = pack(depth);
     parameter p3cntr_width = pack(getCounterWidth(depth));
     method enq((* reg *)D_IN) enable(ENQ);
@@ -669,7 +669,7 @@ endmodule: vMkLSizedNFIFOF0
 module mkLSizedNFIFOF_#(Integer depth) (FIFOF_#(a))
    provisos (Bits#(a, sa)) ;
    FIFOF_#(a) ifc ;
-   if (primIsZeroWidth(valueOf(sa)))
+   if (valueOf(sa) == 0)
       begin
 	 VFIFOF0_ _f() ;
 	 vMkLSizedNFIFOF0#(depth) __(_f) ;

@@ -1463,7 +1463,7 @@ module mkSyncFIFO #( Integer depthIn
    provisos (Bits#(a_type,sa));
 
    SyncFIFOIfc#(a_type) _ifc;
-   if (primIsZeroWidth(valueOf(sa))) begin
+   if (valueOf(sa) == 0) begin
       (*hide*)
       SyncFIFO0Ifc _vifc <- (depthIn == 1) ?
                             vSyncFIFO10(sClkIn, sRstIn, dClkIn) :
@@ -1672,7 +1672,7 @@ module mkBypassCrossingWire#(Clock dClk)
    // the _read desugaring
    VWire#(data_t) ifc;
    Maybe#(Name__) mname = Nothing;
-   if (primIsZeroWidth(valueOf(data_t_size)))
+   if (valueOf(data_t_size) == 0)
       begin
          ifc = (interface VWire
                    method Action wset(x);
@@ -1703,7 +1703,7 @@ endmodule: mkBypassCrossingWire
 module mkNullCrossingWire(Clock dClk, a_type dataIn, ReadOnly#(a_type) ifc)
    provisos (Bits#(a_type, sizeOfa)) ;
 
-   if (primIsZeroWidth(valueOf(sizeOfa)))
+   if (valueOf(sizeOfa) == 0)
    begin
 
       method a_type _read();
@@ -1872,7 +1872,7 @@ module mkNullCrossingReg( Clock dstClk, a initVal, CrossingReg#(a) ifc )
 
    CrossingReg#(a) _ifc;
 
-   if (primIsZeroWidth(valueOf(sz_a)))
+   if (valueOf(sz_a) == 0)
       (*hide*)
       _ifc <- vMkNullCrossing0(dstClk);
    else
@@ -1887,7 +1887,7 @@ module mkNullCrossingRegA( Clock dstClk, a initVal, CrossingReg#(a) ifc )
 
    CrossingReg#(a) _ifc;
 
-   if (primIsZeroWidth(valueOf(sz_a)))
+   if (valueOf(sz_a) == 0)
       (*hide*)
       _ifc <- vMkNullCrossing0(dstClk);
    else
@@ -1902,7 +1902,7 @@ module mkNullCrossingRegU( Clock dstClk, CrossingReg#(a) ifc )
 
    CrossingReg#(a) _ifc;
 
-   if (primIsZeroWidth(valueOf(sz_a)))
+   if (valueOf(sz_a) == 0)
       (*hide*)
       _ifc <- vMkNullCrossing0(dstClk);
    else

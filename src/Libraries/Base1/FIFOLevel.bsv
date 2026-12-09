@@ -262,7 +262,7 @@ module mkSyncFIFOLevel(
    Integer ififoDepth = valueOf( fifoDepth ) ;
 
    SyncFIFOCount_INT#(a_type, cntSize) _syncFifo;
-   if (primIsZeroWidth(valueOf(sa))) begin
+   if (valueOf(sa) == 0) begin
       (*hide*)
       SyncFIFOCount0_INT#(cntSize) _ifc0 <- vSyncFIFOCount0( ififoDepth, sClkIn, sRstIn, dClkIn ) ;
       _syncFifo = fromSyncFIFOCount0_INT( _ifc0 ) ;
@@ -726,7 +726,7 @@ module mkSyncFIFOCount(
    Integer ififoDepth = valueOf( fifoDepth ) ;
 
    SyncFIFOCount_INT#(a_type, cntSize) _syncFifo;
-   if (primIsZeroWidth(valueOf(sa))) begin
+   if (valueOf(sa) == 0) begin
       (*hide*)
       SyncFIFOCount0_INT#(cntSize) _ifc0 <- vSyncFIFOCount0( ififoDepth, sClkIn, sRstIn, dClkIn ) ;
       _syncFifo = fromSyncFIFOCount0_INT( _ifc0 ) ;
@@ -787,7 +787,7 @@ module mkGSyncFIFOCount#( Bool ugenq, Bool ugdeq )
    Integer ififoDepth = valueOf( fifoDepth ) ;
 
    SyncFIFOCount_INT#(a_type, cntSize) _syncFifo;
-   if (primIsZeroWidth(valueOf(sa))) begin
+   if (valueOf(sa) == 0) begin
       (*hide*)
       SyncFIFOCount0_INT#(cntSize) _ifc0 <- vSyncFIFOCount0( ififoDepth, sClkIn, sRstIn, dClkIn ) ;
       _syncFifo = fromSyncFIFOCount0_INT( _ifc0 ) ;

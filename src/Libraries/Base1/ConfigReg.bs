@@ -32,7 +32,7 @@ type ConfigReg a = Reg a
 --@ \end{libverbatim}
 mkConfigReg :: (IsModule m c, Bits a sa) => a -> m (Reg a)
 mkConfigReg v = liftModule $
-  if primIsZeroWidth (valueOf sa) then
+  if valueOf sa == 0 then
     module
       interface
         _read = unpack 0
@@ -59,7 +59,7 @@ mkConfigReg v = liftModule $
 --@ \end{libverbatim}
 mkConfigRegU :: (IsModule m c, Bits a sa) => m (Reg a)
 mkConfigRegU = liftModule $
-  if primIsZeroWidth (valueOf sa) then
+  if valueOf sa == 0 then
     module
       interface
         _read = unpack 0
@@ -86,7 +86,7 @@ mkConfigRegU = liftModule $
 --@ \end{libverbatim}
 mkConfigRegA :: (IsModule m c, Bits a sa) => a ->  m (Reg a)
 mkConfigRegA initValue = liftModule $
-  if primIsZeroWidth (valueOf sa) then
+  if valueOf sa == 0 then
     module
       interface
         _read = unpack 0

@@ -4302,29 +4302,6 @@ conAp' i (ICPrim _ PrimValueOf) _ [T t, _] = do
           symt  <- getSymTab
           finish (iConvSymNumT flags symt (iToCT t))
 
--- Hardware width-existence check used by zero-width-aware Base primitives
--- (mkReg, mkWire, mkFIFOF, etc.). Concrete widths test n == 0 directly;
--- symbolic widths consult the proviso domain first, and if undecided record a
--- non-zero width requirement (>= 1) and select the non-zero hardware branch.
-conAp' i (ICPrim _ PrimIsZeroWidth) fe [E e] = evalStaticOp e itBit1 handleWidth
-  where
-    pos = getPosition i
-    handleWidth (ICon _ (ICInt { iVal = IntLit { ilValue = n } })) =
-        return $ pExpr $ iMkBoolAt pos (n == 0)
-    handleWidth (ICon _ (ICSize { iSizeVal = ss })) = do
-        sd <- getSizeDomain
-        case decideCmp sd CmpEQ ss (ssConst 0) of
-          Just b  -> return $ pExpr $ iMkBoolAt pos b
-          Nothing ->
-            case symSizeToASize (Just sd) ss of
-              Just sz -> do
-                  recordSizeReqG (SizeReq sz (SizeConst 1) pos
-                                          (SRNonZeroWidth "hardware primitive width"))
-                  return $ pExpr $ iMkBoolAt pos False
-              Nothing ->
-                  nfError "primIsZeroWidth" $ mkAp fe [E (ICon i (ICSize itInteger ss))]
-    handleWidth e' = nfError "primIsZeroWidth" $ mkAp fe [E e']
-
 -- stringOf, fast case for ITStr
 conAp' i (ICPrim _ PrimStringOf) _ [T (ITStr s), _] =
     return $ pExpr $ iMkStringAt (getPosition i) $ getFString s

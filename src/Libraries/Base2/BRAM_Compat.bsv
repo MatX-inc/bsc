@@ -392,7 +392,7 @@ module mkSyncBRAM#(Bool hasOutputRegister, Clock clkA, Reset rstNA, Clock clkB, 
    ////////////////////////////////////////////////////////////////////////////////
    BRAM_DUAL_PORT#(addr, data)            memory               = ?;
 
-   if (primIsZeroWidth(valueof(addr_sz)) || primIsZeroWidth(valueof(data_sz)))
+   if (valueof(addr_sz) == 0 || valueof(data_sz) == 0)
       memory              <- mkBRAM0(hasOutputRegister, clkA, rstNA, clkB, rstNB);
    else
       memory              <- vBRAM2(hasOutputRegister, clkA, rstNA, clkB, rstNB);
@@ -521,7 +521,7 @@ module mkSyncBRAMLoadEither#(Bool hasOutputRegister, Clock clkA, Reset rstNA, Cl
    ////////////////////////////////////////////////////////////////////////////////
    BRAM_DUAL_PORT#(addr, data)            memory                  = ?;
 
-   if (primIsZeroWidth(valueof(addr_sz)) || primIsZeroWidth(valueof(data_sz)))
+   if (valueof(addr_sz) == 0 || valueof(data_sz) == 0)
       memory              <- mkBRAM0Load(hasOutputRegister, clkA, rstNA, clkB, rstNB, file, binary);
    else
       memory              <- vBRAM2Load(hasOutputRegister, clkA, rstNA, clkB, rstNB, file, binary);
@@ -942,7 +942,7 @@ module mkBRAM1#(Bool hasOutputRegister)(BRAM1Port#(addr, data))
    ////////////////////////////////////////////////////////////////////////////////
    BRAM_PORT#(addr, data)                 memory               = ?;
 
-   if (primIsZeroWidth(valueof(addr_sz)) || primIsZeroWidth(valueof(data_sz)))
+   if (valueof(addr_sz) == 0 || valueof(data_sz) == 0)
       memory              <- mkBRAM10(hasOutputRegister);
    else
       memory              <- vBRAM1(hasOutputRegister);
@@ -1010,7 +1010,7 @@ module mkBRAM1LoadEither#(Bool hasOutputRegister, String file, Integer binary)(B
    ////////////////////////////////////////////////////////////////////////////////
    BRAM_PORT#(addr, data)                 memory                  = ?;
 
-   if (primIsZeroWidth(valueof(addr_sz)) || primIsZeroWidth(valueof(data_sz)))
+   if (valueof(addr_sz) == 0 || valueof(data_sz) == 0)
       memory              <- mkBRAM10Load(hasOutputRegister, file, binary);
    else
       memory              <- vBRAM1Load(hasOutputRegister, file, binary);
@@ -1227,7 +1227,7 @@ module mkBRAM1BE#(Bool hasOutputRegister)(BRAM1PortBE#(addr, data, n))
    ////////////////////////////////////////////////////////////////////////////////
    BRAM_PORT_BE#(addr, data, n)           memory               = ?;
 
-   if (primIsZeroWidth(valueof(addr_sz)) || primIsZeroWidth(valueof(data_sz)))
+   if (valueof(addr_sz) == 0 || valueof(data_sz) == 0)
       memory              <- mkBRAM10BE(hasOutputRegister);
    else
       memory              <- vBRAM1BE(hasOutputRegister);
@@ -1297,7 +1297,7 @@ module mkBRAM1BELoadEither#(Bool hasOutputRegister, String file, Integer binary)
    ////////////////////////////////////////////////////////////////////////////////
    BRAM_PORT_BE#(addr, data, n)           memory                  = ?;
 
-   if (primIsZeroWidth(valueof(addr_sz)) || primIsZeroWidth(valueof(data_sz)))
+   if (valueof(addr_sz) == 0 || valueof(data_sz) == 0)
       memory              <- mkBRAM10BELoad(hasOutputRegister, file, binary);
    else
       memory              <- vBRAM1BELoad(hasOutputRegister, file, binary);

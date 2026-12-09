@@ -25,7 +25,7 @@ module mkCount #(t resetVal) (Count#(t))
              ,ModArith#(t)
              ,Bits#(t,st));
    (*hide*)
-   let _i <- !primIsZeroWidth(valueOf(st)) ?  vCount (resetVal) :  vCount0;
+   let _i <- valueOf(st) != 0 ?  vCount (resetVal) :  vCount0;
 
    method Action incr    (t val) = _i.incrA(val);
    method Action decr    (t val) = _i.incrB( negate(val) );

@@ -171,8 +171,8 @@ function Bit#(vsz) packArray(Array#(any_T) v)
    endfunction
 
    // need to handle 0-bit elements and 0-element arrays
-   if(primIsZeroWidth(valueOf(vsz))) begin
-     if(primIsZeroWidth(valueOf(sz)))
+   if(valueOf(vsz) == 0) begin
+     if(valueOf(sz) == 0)
        return(0);
      else if (arrayLength(v) == 0)
        return(0);

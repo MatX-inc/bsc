@@ -56,7 +56,6 @@ package Prelude(
         primConcat, primSplit, PrimPair(..),
         primOrd, primChr,
         primValueOf,
-        primIsZeroWidth,
         primStringOf,
         StringProxy,
         _when_,
@@ -2012,7 +2011,7 @@ vMkReg v =
 --@ \end{libverbatim}
 mkReg :: (IsModule m c, Bits a sa) => a -> m (Reg a)
 mkReg v = liftModule $
-  if primIsZeroWidth (valueOf sa) then
+  if valueOf sa == 0 then
     module
       interface
         _read = unpack 0
@@ -2047,7 +2046,7 @@ vMkRegU =
 --@ \end{libverbatim}
 mkRegU :: (IsModule m c, Bits a sa) => m (Reg a)
 mkRegU = liftModule $
-  if primIsZeroWidth (valueOf sa) then
+  if valueOf sa == 0 then
     module
       interface
         _read = unpack 0
@@ -2082,7 +2081,7 @@ vMkRegA v =
 --@ \end{libverbatim}
 mkRegA :: (IsModule m c, Bits a sa) => a -> m (Reg a)
 mkRegA v = liftModule $
-  if primIsZeroWidth (valueOf sa) then
+  if valueOf sa == 0 then
     module
       interface
         _read = unpack 0
@@ -3088,13 +3087,6 @@ primitive primChr :: Bit n -> a
 
 -- The value n, i.e., the size of the bit vector
 primitive primValueOf :: Bit n -> Integer
-
--- Hardware width-existence test for zero-width-aware primitives.
--- Returns True at concrete 0; for symbolic widths, checks the proviso domain
--- and records a >= 1 width requirement when selecting the non-zero branch.
-primitive primIsZeroWidth_ :: Integer -> Bit 1
-primIsZeroWidth :: Integer -> Bool
-primIsZeroWidth = compose primChr primIsZeroWidth_
 
 -- The string value of a string type (wrapped in a proxy type)
 data (StringProxy :: $ -> *) s = StringProxy

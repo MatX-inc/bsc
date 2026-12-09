@@ -180,10 +180,10 @@ module mkBRAMCore1#(
             Bits#(data, data_sz)
            );
    BRAM_PORT#(addr, data) _i = ? ;
-   if ( primIsZeroWidth(valueOf(data_sz)) )
+   if ( valueOf(data_sz) == 0 )
       (*hide*)
       _i <- vNullBRAMPort ;
-   else if (primIsZeroWidth(valueOf(addr_sz)) )
+   else if (valueOf(addr_sz) == 0 )
       (*hide*)
       _i <- vNullBRAMPort_1word ;
    else
@@ -232,10 +232,10 @@ module mkBRAMCore1Load#(
            );
 
    BRAM_PORT#(addr, data) _i = ? ;
-   if ( primIsZeroWidth(valueOf(data_sz)) || memSize == 0 )
+   if ( valueOf(data_sz) == 0 || memSize == 0 )
       (*hide*)
       _i <- vNullBRAMPort ;
-   else if ( primIsZeroWidth(valueOf(addr_sz)) ) begin
+   else if ( valueOf(addr_sz) == 0 ) begin
       // For address size = 0, there is 1 word of data that must be managed
       // create a module with addr width == 1 to allow safe Verilog simulation
       // and return a shell interface
@@ -302,10 +302,10 @@ module mkBRAMCore1BE#(
             Mul#(chunk_sz, n, data_sz)
            );
    BRAM_PORT_BE#(addr, data, n) _i = ?;
-   if ( primIsZeroWidth(valueOf(data_sz)) )
+   if ( valueOf(data_sz) == 0 )
       (*hide*)
       _i <- vNullBRAMPortBE ;
-   else if (primIsZeroWidth(valueOf(addr_sz)) )
+   else if (valueOf(addr_sz) == 0 )
       (*hide*)
       _i <- vNullBRAMPortBE_1word ;
    else
@@ -363,10 +363,10 @@ module mkBRAMCore1BELoad#(
             Mul#(chunk_sz, n, data_sz)
            );
    BRAM_PORT_BE#(addr, data, n) _i = ?;
-   if ( primIsZeroWidth(valueOf(data_sz)) )
+   if ( valueOf(data_sz) == 0 )
       (*hide*)
       _i <- vNullBRAMPortBE ;
-   else if ( primIsZeroWidth(valueOf(addr_sz)) ) begin
+   else if ( valueOf(addr_sz) == 0 ) begin
       // For address size = 0, there is 1 word of data that must be managed
       // create a module with addr width == 1 to allow safe Verilog simulation
       // and return a shell interface
@@ -490,11 +490,11 @@ module mkSyncBRAMCore2#(Integer memSize,
             );
 
    BRAM_DUAL_PORT#(addr, data) _ifc = ? ;
-   if ( primIsZeroWidth(valueOf(data_sz)) ) begin
+   if ( valueOf(data_sz) == 0 ) begin
       (*hide*)
       _ifc <- vNullBRAM2 (memSize, hasOutputRegister, clkA, rstNA, clkB, rstNB);
    end
-   else if (primIsZeroWidth(valueOf(addr_sz))) begin
+   else if (valueOf(addr_sz) == 0) begin
       messageM ("Note: a Dual ported BRAM with Address size of 0 bits has been instantiated." +
                 "This corresponds to a single register, with 2 write ports.");
       (*hide*)
@@ -603,11 +603,11 @@ module mkSyncBRAMCore2Load#(Integer memSize,
             );
 
    BRAM_DUAL_PORT#(addr, data) _ifc = ? ;
-   if ( primIsZeroWidth(valueOf(data_sz)) ) begin
+   if ( valueOf(data_sz) == 0 ) begin
       (*hide*)
       _ifc <- vNullBRAM2(memSize, hasOutputRegister, clkA, rstNA, clkB, rstNB) ;
    end
-   else if (primIsZeroWidth(valueOf(addr_sz))) begin
+   else if (valueOf(addr_sz) == 0) begin
       messageM ("Note: a Dual ported BRAM with Address size of 0 bits has been instantiated." +
                 "This corresponds to a single register, with 2 write ports.");
       (*hide*)
@@ -744,11 +744,11 @@ module mkSyncBRAMCore2BE#(
             );
 
    BRAM_DUAL_PORT_BE#(addr, data, n) _ifc = ? ;
-   if ( primIsZeroWidth(valueOf(data_sz)) ) begin
+   if ( valueOf(data_sz) == 0 ) begin
       (*hide*)
       _ifc <- vNullBRAM2BE (memSize, hasOutputRegister, clkA, rstNA, clkB, rstNB);
    end
-   else if (primIsZeroWidth(valueOf(addr_sz))) begin
+   else if (valueOf(addr_sz) == 0) begin
       messageM ("Note: a Dual ported BRAM with Address size of 0 bits has been instantiated." +
                 "This corresponds to a single register, with 2 write ports.");
       (*hide*)
@@ -872,11 +872,11 @@ module mkSyncBRAMCore2BELoad#(
             );
 
    BRAM_DUAL_PORT_BE#(addr, data, n) _ifc = ? ;
-   if ( primIsZeroWidth(valueOf(data_sz)) ) begin
+   if ( valueOf(data_sz) == 0 ) begin
       (*hide*)
       _ifc <- vNullBRAM2BE(memSize, hasOutputRegister, clkA, rstNA, clkB, rstNB) ;
    end
-   else if (primIsZeroWidth(valueOf(addr_sz))) begin
+   else if (valueOf(addr_sz) == 0) begin
       messageM ("Note: a Dual ported BRAM with Address size of 0 bits has been instantiated." +
                 "This corresponds to a single register, with 2 write ports.");
       (*hide*)

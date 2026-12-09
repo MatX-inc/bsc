@@ -7,7 +7,7 @@ package DReg(
 
 mkDReg :: (IsModule m c, Bits a sa) => a -> m (Reg a)
 mkDReg v = liftModule $
- if primIsZeroWidth (valueOf sa) then
+ if valueOf sa == 0 then
     module
       interface
         _read = unpack 0
@@ -29,7 +29,7 @@ mkDReg v = liftModule $
 
 mkDRegA :: (IsModule m c, Bits a sa) => a -> m (Reg a)
 mkDRegA v = liftModule $
- if primIsZeroWidth (valueOf sa) then
+ if valueOf sa == 0 then
     module
       interface
         _read = unpack 0
@@ -51,7 +51,7 @@ mkDRegA v = liftModule $
 
 mkDRegU :: (IsModule m c, Bits a sa) => a -> m (Reg a)
 mkDRegU v = liftModule $
- if primIsZeroWidth (valueOf sa) then
+ if valueOf sa == 0 then
     module
       interface
         _read = unpack 0

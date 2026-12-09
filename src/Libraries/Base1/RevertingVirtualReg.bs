@@ -15,7 +15,7 @@ vMkRevertReg v =
 
 mkRevertingVirtualReg :: (IsModule m c, Bits a sa) => a -> m (Reg a)
 mkRevertingVirtualReg v = liftModule $
-  if primIsZeroWidth (valueOf sa) then
+  if valueOf sa == 0 then
     module
       interface
         _read = unpack 0
