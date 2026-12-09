@@ -2999,6 +2999,14 @@ specializeAPackageWith spec_name ps vals apkg =
               (PrimZeroExt, [e]) | ty' == aType e -> e
               (PrimSignExt, [e]) | ty' == aType e -> e
               (PrimTrunc,   [e]) | ty' == aType e -> e
+              (PrimRepeat, [cntE, valE])
+                | ASInt _ _ lcnt <- resolveConst cntE ->
+                    let k = ilValue lcnt
+                    in  if k <= 0 || ty' == ATBit (SizeConst 0)
+                        then mkSizedLit oid 0 0
+                        else if k == 1
+                        then resolveConst valE
+                        else foldSpecPrim oid ty' PrimConcat (replicate (fromInteger k) valE)
               (PrimIf, [cond, thn, els]) ->
                   case resolveConst cond of
                     c | isTrue c  -> resolveConst thn

@@ -1,0 +1,39 @@
+checking package dependencies
+compiling SymVecReasoningBSV.bsv
+code generation for mkSymVecReasoning starts
+Warning: "SymVecReasoningBSV.bsv", line 45, column 8: (G0117)
+  Rule `load' shadows the effects of `writeChained' when they execute in the
+  same clock cycle. Affected method calls:
+    r.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "SymVecReasoningBSV.bsv", line 45, column 8: (G0117)
+  Rule `load' shadows the effects of `writeRmw' when they execute in the same
+  clock cycle. Affected method calls:
+    r.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "SymVecReasoningBSV.bsv", line 45, column 8: (G0117)
+  Rule `load' shadows the effects of `writeStaticLast' when they execute in
+  the same clock cycle. Affected method calls:
+    r.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "SymVecReasoningBSV.bsv", line 45, column 8: (G0117)
+  Rule `load' shadows the effects of `writeStatic0' when they execute in the
+  same clock cycle. Affected method calls:
+    r.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "SymVecReasoningBSV.bsv", line 45, column 8: (G0117)
+  Rule `load' shadows the effects of `writeDyn' when they execute in the same
+  clock cycle. Affected method calls:
+    r.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Verilog file created: mkSymVecReasoning.v
+code generation for mkSymVecReasonOne starts
+Warning: "SymVecReasoningBSV.bsv", line 184, column 8: (G0117)
+  Rule `load' shadows the effects of `writeIdx' when they execute in the same
+  clock cycle. Affected method calls:
+    r.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Verilog file created: mkSymVecReasonOne.v
+code generation for sysSymVecReasoningBSV starts
+Verilog file created: sysSymVecReasoningBSV.v
+All packages are up to date.

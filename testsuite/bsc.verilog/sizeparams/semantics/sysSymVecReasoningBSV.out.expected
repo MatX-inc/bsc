@@ -1,0 +1,14 @@
+s1a rep=abababab 05050505 00000000 appSS=8877665544332211 appSC=c1c044332211 cons=44332211aa
+s1a sh0=332211ee shN=ff443322 rot=11443322 rotR=33221144 condT=44332211
+s1a mux=22 99 99 par=44 xpar=44 aff=99
+s1a pred or=1 and=0 elT=1 allEq=0 anyNeq=1 eq=1 1 0 1
+s1a one rep=cc cons=5add sh0=ee shN=ff rot=5a rotR=5a p=111
+s1a fourOne sh0=332211ee shN=ff443322 rot=11443322 rotR=33221144 p=00
+s1b condF=77777777 elF=1 eqOtherF=0
+s2 afterDyn=44992211 wideAfterDyn=0300000000000000031448d159e26af37bc010000000000000001 oneAfter=a5
+s3 afterOob=44992211 wideAfterOob=0300000000000000031448d159e26af37bc010000000000000001 oneAfterOob=a5
+s4 afterSt0=449922f0
+s5 afterStLast=f39922f0
+s6 afterRmw=f39927f0
+s7 afterChained=55992755
+s8 uniform or=1 and=1 elF=0 allEq=1 anyNeq=0 eqRep=1

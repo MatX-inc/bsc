@@ -422,3 +422,24 @@ test_c_veri_bsv_modules BranchGuardAndZeroSelBSV {mkMutExclBranch mkZeroLenDynSe
 foreach m {mkMutExclBranch mkZeroLenDynSel mkPackZeroElem} {
     elaborate_verilog_defaults_pass $m
 }
+
+# =========================================================================
+# 19. Algebraic reasoning & O(1) pack fusion over generating functions
+#     (BSV + Classic BH, parity/affine mux elimination, replicate, masked-write
+#     r[idx] <= val, append/cons/shiftInAt0/shiftInAtN/rotate/rotateR, n = 1,
+#     wide >64-bit, Vector.or/and/any/all/elem, and Eq)
+# =========================================================================
+
+test_c_veri_bsv_modules SymVecReasoningBSV {mkSymVecReasoning mkSymVecReasonOne}
+compare_compile_output SymVecReasoningBSV.bsv
+compare_verilog_modules {mkSymVecReasoning mkSymVecReasonOne sysSymVecReasoningBSV}
+compare_bluesim_link_output sysSymVecReasoningBSV
+foreach m {mkSymVecReasoning mkSymVecReasonOne} {
+    elaborate_verilog_defaults_pass $m
+}
+
+test_c_veri_bs_modules SymVecReasoningBH {mkSymVecReasoningBH}
+compare_compile_output SymVecReasoningBH.bs
+compare_verilog_modules {mkSymVecReasoningBH sysSymVecReasoningBH}
+compare_bluesim_link_output sysSymVecReasoningBH
+elaborate_verilog_defaults_pass mkSymVecReasoningBH

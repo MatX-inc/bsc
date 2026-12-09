@@ -960,6 +960,10 @@ convPrim2SExpr _ PrimSignExt _ rt [e] =
     let w = getWidth rt
     in  doBinIntPrim_BitsBits w S.mkBVSignExtend e (fromInteger w)
 
+convPrim2SExpr mty PrimRepeat i rt [ASInt _ _ (IntLit _ _ k), e]
+    | k == 1 = convAExpr2SExpr_Force False e
+    | k > 1  = convPrim2SExpr mty PrimConcat i rt (replicate (fromInteger k) e)
+
 convPrim2SExpr mty p i rt args = do
     width <- solverWidth (getBitSize rt)
     addUnknownExpr mty (APrim i rt p args) width

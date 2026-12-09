@@ -483,6 +483,27 @@ aQExp top (APrim aid t PrimConcat es) = do
     es' <- mapM mkConcatElem es
     return (APrim aid t PrimConcat es')
 
+aQExp top (APrim aid t PrimRepeat [cnt, ee]) = do
+    ups <- gets qs_unsizedParams
+    spset <- gets qs_sizeParams
+    ee' <- aQExp False ee
+    let needBind =
+            case ee' of
+              ASDef {} -> False
+              ASPort {} -> False
+              ASInt {} -> False
+              ASAny {} -> False
+              _ -> True
+            || (aSize ee' /= SizeConst 32 && hasUnsizedParamOrClog2 ups ee')
+            || (aSize ee' /= SizeConst 64 && hasSizeParamExpr spset ee')
+    ee'' <- if needBind
+              then do
+                let te = aType ee'
+                i <- addExpr te ee'
+                return (ASDef te i)
+              else return ee'
+    return (APrim aid t PrimRepeat [cnt, ee''])
+
 aQExp top (APrim aid t p es)       = mapM (aQExp False) es >>= return . APrim aid t p
 aQExp top (AMethCall t i m es)     = mapM (aQExp False) es >>= return . AMethCall t i m
 aQExp top (ANoInlineFunCall t i f es)      = mapM (aQExp False) es >>= return . ANoInlineFunCall t i f

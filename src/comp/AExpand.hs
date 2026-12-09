@@ -461,6 +461,7 @@ isSimple c (APrim i t PrimBNot [e])                               = isSimple c e
 isSimple c (APrim i t PrimInv [e])                                = isSimple c e
 isSimple _ (APrim i t PrimEQ  [_, (ASInt _ (ATBit sz) _)])        = True
 isSimple c (APrim i t PrimConcat es)                              = c && all (isSimple c) es
+isSimple c (APrim i t PrimRepeat [_, e])                          = c && isSimple c e
 isSimple c e@(APrim _ _ p es)                                     = c && isSmall e && cheap p es -- && all (isSimple c) es
 isSimple c (AMethCall _ _ _ es)                                   = null es
 isSimple c (AMethValue _ _ _)                                     = True
@@ -778,6 +779,7 @@ isSeriInline :: AExpr -> Bool
 isSeriInline (APrim i t PrimExtract [ e , (ASInt{} ), (ASInt {} )]) = True
 isSeriInline (APrim i t PrimBNot [e])                               = True
 isSeriInline (APrim i t PrimConcat es)                              = True
+isSeriInline (APrim i t PrimRepeat _)                               = True
 isSeriInline (APrim i t PrimChr es)                                 = True
 -- Method calls can't be inlined into the arguments of actions, because this
 -- causes trouble for the routine that sorts defs/action in a rule (given its

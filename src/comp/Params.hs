@@ -225,6 +225,7 @@ isConstOp PrimTrunc   = True
 
 isConstOp PrimExtract = True
 isConstOp PrimConcat  = True
+isConstOp PrimRepeat  = True
 -- This would also be replaced?
 isConstOp PrimSplit   = True  -- not handled in AVerilogUtil
 

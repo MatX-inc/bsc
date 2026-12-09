@@ -893,6 +893,15 @@ aPrim _ sel_i sel_ty PrimArrayDynSelect
 -- flatten concatenation
 aPrim bflags aid t PrimConcat es = return $ aConcat (ao_sizeParams bflags) es
 
+-- simplify bit replication
+aPrim _ _   _ PrimRepeat [ASInt _ _ (IntLit { ilValue = 1 }), e] = return e
+aPrim _ aid t PrimRepeat [_, ASInt _ _ (IntLit _ b 0)] =
+    return (ASInt aid t (IntLit Nothing b 0))
+aPrim _ aid t PrimRepeat [_, ASInt _ _ (IntLit _ b (-1))] =
+    return (aAllOnesBase aid b (aSize t))
+aPrim _ _   t PrimRepeat [_, ASAny _ _] =
+    return (ASAny t Nothing)
+
 -- optimize bitwise ops with constants
 -- (if optBitConst flag is True)
 aPrim bflags aid t@(ATBit (SizeConst n)) p exs

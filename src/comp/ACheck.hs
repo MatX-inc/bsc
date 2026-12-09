@@ -1,6 +1,5 @@
 module ACheck(aMCheck, aSMCheck, aSignalCheck, aSMethCheck) where
 
-import Util(allSame)
 import PPrint
 import IntLit
 import ErrorUtil(internalError)
@@ -15,18 +14,18 @@ import SizeDomain(ReqDomain, mkReqDomain, reqSizeEq)
 import Data.Maybe(isNothing)
 import qualified Data.Map as M
 import qualified Data.Set as S
-import Data.List(foldl', genericLength)
+import Data.List(genericLength)
+import qualified Data.List as L
 import PreIds(idInout_)
 import Debug.Trace
 
--- Compare two ASizes modulo the module's requirement-derived equalities
--- (no-op fast path for concrete modules where mrd == Nothing).
+-- Compare two ASizes modulo algebraic product expansion and the module's
+-- requirement-derived equalities.
 eqASize :: Maybe ReqDomain -> ASize -> ASize -> Bool
-eqASize Nothing   s1 s2 = normSizeExpr s1 == normSizeExpr s2
-eqASize (Just rd) s1 s2 = reqSizeEq rd s1 s2
+eqASize Nothing   s1 s2 = sizeAlgEq s1 s2
+eqASize (Just rd) s1 s2 = sizeAlgEq s1 s2 || reqSizeEq rd s1 s2
 
 eqAType :: Maybe ReqDomain -> AType -> AType -> Bool
-eqAType Nothing t1 t2 = t1 == t2
 eqAType mrd (ATBit s1) (ATBit s2) = eqASize mrd s1 s2
 eqAType mrd (ATArray s1 t1) (ATArray s2 t2) = eqASize mrd s1 s2 && eqAType mrd t1 t2
 eqAType mrd (ATTuple ts1) (ATTuple ts2) =
@@ -36,9 +35,8 @@ eqAType mrd (ATAbstract i1 ss1) (ATAbstract i2 ss2) =
 eqAType _ t1 t2 = t1 == t2
 
 allSameAType :: Maybe ReqDomain -> [AType] -> Bool
-allSameAType Nothing  ts = allSame ts
-allSameAType _        [] = True
-allSameAType mrd (t:ts)  = all (eqAType mrd t) ts
+allSameAType _   []     = True
+allSameAType mrd (t:ts) = all (eqAType mrd t) ts
 
 -- type check the the state elements, definitions, rules and interface
 aMCheck :: APackage -> Bool
@@ -85,7 +83,7 @@ aSMCheck asp =
 -- make sure a wire is never defined twice in an ASPackage
 chkDupWires :: ASPackage -> Bool
 chkDupWires asp = tracePP "chkDupWires" dup_set (S.null dup_set)
-  where (dup_set, _) = foldl' step_sets (S.empty, S.empty) all_names
+  where (dup_set, _) = L.foldl' step_sets (S.empty, S.empty) all_names
         step_sets (dup_set, name_set) i | i `S.member` name_set = (S.insert i dup_set, name_set)
                                         | otherwise = (dup_set, S.insert i name_set)
         def_names  = [ i | ADef i _ _ _ <- aspkg_values asp ]
@@ -249,6 +247,12 @@ chkAExpr mrd e@(APrim _ t PrimConcat es) =
                 if not (isBit t) then internalError ("chkAExpr ++: result not bit type (" ++ ppString t ++ "): " ++ ppReadable e)
                 else if not (all isBit ts) then internalError ("chkAExpr ++: some args not bit type (" ++ ppString ts ++ "): " ++ ppReadable e)
                 else internalError ("chkAExpr ++: expression bitsize (" ++ ppString (getBit t) ++ ") does not match sum of args bitsizes (" ++ ppString (sum (map getBit ts)) ++ ") from (" ++ ppString ts ++ "): " ++ ppReadable e)
+chkAExpr mrd e@(APrim _ t PrimRepeat [cnt, val]) =
+        let tc = chkAExpr mrd cnt
+            tv = chkAExpr mrd val
+        in  if isBit tc && isBit tv && isBit t
+            then t
+            else internalError ("chkAExpr repeat: " ++ ppReadable (e, tc, tv, t))
 chkAExpr mrd e@(APrim _ t op es) | isRelOp op =
         let ts = map (chkAExpr mrd) es
         in  if t == aTBool && all isBit ts && allSameAType mrd ts
@@ -257,7 +261,7 @@ chkAExpr mrd e@(APrim _ t op es) | isRelOp op =
 chkAExpr mrd e@(APrim _ t op [v]) | op == PrimSignExt || op == PrimZeroExt =
         case (chkAExpr mrd v, t) of
         (ATBit n, ATBit m)
-          | SizeConst d <- normSizeExpr (m - n) ->
+          | SizeConst d <- normSizeExpr (expandSizeMul m - expandSizeMul n) ->
               if d >= 0 then t else internalError ("chkAExpr: " ++ ppReadable (e, chkAExpr mrd v, t))
           | otherwise -> t
         _ -> internalError ("chkAExpr: " ++ ppReadable (e, chkAExpr mrd v, t))

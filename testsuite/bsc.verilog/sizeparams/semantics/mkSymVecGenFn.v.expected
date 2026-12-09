@@ -139,7 +139,6 @@
 //   w >= TLog#(n) (size expression must fit in Bit#(w))
 //   w >= TLog#(3 * n - 1) (size expression must fit in Bit#(w))
 //   n * w >= w + w * (n - 1) (bit-slice bounds must be valid)
-//   n * w >= w + w * (n - 2) (bit-slice bounds must be valid)
 //
 //
 

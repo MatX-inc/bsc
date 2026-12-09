@@ -69,7 +69,11 @@ module SizeDomain (
     projectBoundedSizeEx,
     projectBoundedReq,
     projectBoundedReqEx,
-    decideCmpBounded
+    decideCmpBounded,
+    expandMul,
+    factorCommonFactor,
+    assumeSizeFacts,
+    restoreSizeFacts
 ) where
 
 #if defined(__GLASGOW_HASKELL__) && (__GLASGOW_HASKELL__ >= 804)
@@ -352,6 +356,18 @@ sdParamSet = sd_paramSet
 
 sdFacts :: SizeDomain -> [SizeFact]
 sdFacts = sd_facts
+
+-- Temporarily add path-local SizeFacts (e.g. branch guards mentioning bounded
+-- index variables) without modifying sd_reqs.
+assumeSizeFacts :: [SizeFact] -> SizeDomain -> SizeDomain
+assumeSizeFacts [] sd = sd
+assumeSizeFacts fs sd =
+    propagateFacts (sd { sd_facts = fs ++ sd_facts sd })
+
+-- Restore sd_facts and sd_bounds from a pre-branch SizeDomain snapshot while
+-- preserving any sd_reqs recorded inside the branch.
+restoreSizeFacts :: SizeDomain -> SizeDomain -> SizeDomain
+restoreSizeFacts oldSd newSd = oldSd { sd_reqs = sd_reqs newSd }
 
 -- Requirement-derived domain used after elaboration for SAT lower bounds and
 -- Verilog parameter defaults. Distinct from SizeDomain so it cannot be passed
@@ -1540,6 +1556,63 @@ propagateSizeReqsByName instPos childName nameSubst reqs sd0 =
             in  L.foldl' addOne (Right sd) (opReqs ++ [req'])
     in  L.foldl' step (Right sd0) reqs
 
+-- Distribute products over sums and differences up to a bounded depth so
+-- affine expressions such as `2*(i + 1) - (2*i + 2)` or `(i + off)*w - i*w`
+-- cancel cleanly in LinForm.
+expandMul :: ASize -> ASize
+expandMul = expandSizeMul
+
+mulFactors :: ASize -> [ASize]
+mulFactors (SizeMul a b) = mulFactors a ++ mulFactors b
+mulFactors s             = [s]
+
+rebuildMul :: [ASize] -> ASize
+rebuildMul []     = SizeConst 1
+rebuildMul (x:xs) = L.foldl' (\a b -> normSizeExpr (SizeMul a b)) x xs
+
+removeOneFactor :: ASize -> [ASize] -> Maybe [ASize]
+removeOneFactor _ [] = Nothing
+removeOneFactor f (x:xs)
+    | x == f    = Just xs
+    | otherwise = (x :) <$> removeOneFactor f xs
+
+-- Factor out a common non-unit multiplicative factor `(f, q)` such that
+-- `s == f * q` (concrete GCD > 1 or a common symbolic multiplicative factor
+-- when the constant term is 0).
+factorCommonFactor :: ASize -> Maybe (ASize, ASize)
+factorCommonFactor s0 =
+    let s  = expandMul s0
+        lf = toSizeLin s
+        c  = constPartLF lf
+        ts = termsLF lf
+    in  case ts of
+          [] -> Nothing
+          _ ->
+            let g = L.foldl' gcd (abs c) [ abs k | (_, k) <- ts ]
+            in  if g > 1
+                  then
+                    let qTerms = [ SizeMul (SizeConst (k `div` g)) a | (a, k) <- ts ]
+                        q0     = SizeConst (c `div` g)
+                        q      = normSizeExpr (L.foldl' SizeAdd q0 qTerms)
+                    in  Just (SizeConst g, q)
+                  else if c == 0
+                  then
+                    let factorLists = map (mulFactors . fst) ts
+                        commonSet =
+                            case factorLists of
+                              []     -> S.empty
+                              (f:fs) -> L.foldl' S.intersection (S.fromList f) (map S.fromList fs)
+                        cands = [ f | f <- S.toList commonSet, not (isConcreteSize f) ]
+                        trySym [] = Nothing
+                        trySym (f:fs) =
+                            case mapM (\(a, k) -> (\remFs -> (rebuildMul remFs, k)) <$> removeOneFactor f (mulFactors a)) ts of
+                              Just qTerms ->
+                                  let q = normSizeExpr (L.foldl' (\acc (a, k) -> SizeAdd acc (SizeMul (SizeConst k) a)) (SizeConst 0) qTerms)
+                                  in  Just (f, q)
+                              Nothing -> trySym fs
+                    in  trySym cands
+                  else Nothing
+
 -- Sound universal min/max projection over bounded index variables
 -- (e.g. `0 <= v <= n - 1`). Tracks whether each projected bound is exact
 -- (equivalent to the universal quantifier) or a conservative over-approximation.
@@ -1889,36 +1962,120 @@ projectBoundedSizeEx sd bmap expr
               _ -> sizeIDiv k aH bL
     projectAtom vis s = projectLin vis s
 
+-- Sound integer divisor known to divide every admissible valuation of an ASize.
+atomKnownDivisor :: SizeDomain -> M.Map Id (ASize, ASize) -> Int -> ASize -> Integer
+atomKnownDivisor sd bmap depth = go
+  where
+    go (SizeConst n) = abs n
+    go (SizeMul a b) = go a * go b
+    go (SizeAdd a b) = gcd (go a) (go b)
+    go (SizeSub a b) = gcd (go a) (go b)
+    go (SizeExp2 e)
+      | depth > 0
+      , decideCmpBoundedDepth (depth - 1) sd bmap CmpLE (SizeConst 1) e == Just True = 2
+    go _ = 1
+
+-- Prove `diff == 0` impossible via modular congruence (concrete GCD or
+-- symbolic stride `m * q + r == 0` with `0 < |r| < m`).
+modularEqImpossible :: SizeDomain -> M.Map Id (ASize, ASize) -> Int -> ASize -> Bool
+modularEqImpossible sd bmap depth diff =
+    let lf = toSizeLin diff
+        c  = constPartLF lf
+        ts = termsLF lf
+        g  = L.foldl' gcd 0 [ abs k * atomKnownDivisor sd bmap depth a | (a, k) <- ts ]
+        concreteContra = g > 1 && (c `mod` g /= 0)
+        symContra
+          | depth <= 0 = False
+          | otherwise =
+              let strides = S.toList $ S.fromList
+                              [ f | (a, _) <- ts
+                                  , f <- mulFactors a
+                                  , not (isConcreteSize f) ]
+                  checkStride m =
+                      let remTerms = [ SizeMul (SizeConst k) a
+                                     | (a, k) <- ts
+                                     , isNothing (removeOneFactor m (mulFactors a)) ]
+                          r = normSizeExpr (L.foldl' SizeAdd (SizeConst c) remTerms)
+                          hasMult = length remTerms < length ts
+                          sub = decideCmpBoundedDepth (depth - 1) sd bmap
+                      in  hasMult &&
+                          r /= SizeConst 0 &&
+                          sub CmpLT (SizeConst 0) m == Just True &&
+                          ((sub CmpLT (SizeConst 0) r == Just True && sub CmpLT r m == Just True) ||
+                           (sub CmpLT (negate m) r == Just True && sub CmpLT r (SizeConst 0) == Just True) ||
+                           (sub CmpLT (negate m) r == Just True && sub CmpLT r m == Just True &&
+                            sub CmpEQ r (SizeConst 0) == Just False))
+              in  any checkStride strides
+    in  concreteContra || symContra
+  where
+    isNothing Nothing  = True
+    isNothing (Just _) = False
+
 -- Decide a comparison `s1 <op> s2` universally over bounded index variables
--- in `bmap` (e.g. `0 <= i <= n - 1`). Falls back to `decideCmp` when no
--- bounded variables appear.
+-- in `bmap` (e.g. `0 <= i <= n - 1`), combining LinForm cancellation, affine
+-- injectivity (common-factor division), modular parity/congruence, interval
+-- projection, and SizeDomain proviso facts.
 decideCmpBounded :: SizeDomain
                  -> M.Map Id (ASize, ASize)
                  -> CmpOp
                  -> ASize
                  -> ASize
                  -> Maybe Bool
-decideCmpBounded sd bmap op s1 s2
-    | M.null bmap || S.disjoint (S.union (freeSizeVars s1) (freeSizeVars s2)) (M.keysSet bmap) =
-        decideCmp sd op s1 s2
-    | otherwise =
-        case projectBoundedSize sd bmap (normSizeExpr (SizeSub s1 s2)) of
-          Nothing -> Nothing
-          Just (dLo, dHi) ->
-              case op of
-                CmpEQ
-                  | dLo == SizeConst 0 && dHi == SizeConst 0 -> Just True
-                  | decideCmp sd CmpLE (SizeConst 1) dLo == Just True -> Just False
-                  | decideCmp sd CmpLE dHi (SizeConst (-1)) == Just True -> Just False
-                  | otherwise -> Nothing
-                CmpLE
-                  | decideCmp sd CmpLE dHi (SizeConst 0) == Just True -> Just True
-                  | decideCmp sd CmpLE (SizeConst 1) dLo == Just True -> Just False
-                  | otherwise -> Nothing
-                CmpLT
-                  | decideCmp sd CmpLE dHi (SizeConst (-1)) == Just True -> Just True
-                  | decideCmp sd CmpLE (SizeConst 0) dLo == Just True -> Just False
-                  | otherwise -> Nothing
+decideCmpBounded sd bmap = decideCmpBoundedDepth (3 :: Int) sd bmap
+
+decideCmpBoundedDepth :: Int
+                      -> SizeDomain
+                      -> M.Map Id (ASize, ASize)
+                      -> CmpOp
+                      -> ASize
+                      -> ASize
+                      -> Maybe Bool
+decideCmpBoundedDepth depth sd bmap op s1 s2 =
+    let diff = expandMul (normSizeExpr (SizeSub s1 s2))
+        bkeys = M.keysSet bmap
+        hasBounded = not (M.null bmap) && not (S.disjoint (freeSizeVars diff) bkeys)
+    in  if diff == SizeConst 0
+        then Just (op /= CmpLT)
+        else if op == CmpEQ && modularEqImpossible sd bmap depth diff
+        then Just False
+        else
+            let factored =
+                  case if depth > 0 then factorCommonFactor diff else Nothing of
+                    Just (f, q)
+                      | decideCmpBoundedDepth (depth - 1) sd bmap CmpLT (SizeConst 0) f == Just True ->
+                          decideCmpBoundedDepth (depth - 1) sd bmap op q (SizeConst 0)
+                      | decideCmpBoundedDepth (depth - 1) sd bmap CmpLT f (SizeConst 0) == Just True ->
+                          decideCmpBoundedDepth (depth - 1) sd bmap op (SizeConst 0) q
+                      | op == CmpEQ && decideCmpBoundedDepth (depth - 1) sd bmap CmpEQ f (SizeConst 0) == Just False ->
+                          decideCmpBoundedDepth (depth - 1) sd bmap CmpEQ q (SizeConst 0)
+                    _ -> Nothing
+            in  case factored of
+                  Just r -> Just r
+                  Nothing ->
+                    case decideCmp sd op diff (SizeConst 0) of
+                      Just r -> Just r
+                      Nothing
+                        | not hasBounded -> decideCmp sd op s1 s2
+                        | otherwise ->
+                          case projectBoundedSize sd bmap diff of
+                            Nothing -> Nothing
+                            Just (dLo, dHi)
+                              | decideCmp sd CmpLT dHi dLo == Just True -> Nothing
+                              | otherwise ->
+                                  case op of
+                                    CmpEQ
+                                      | dLo == SizeConst 0 && dHi == SizeConst 0 -> Just True
+                                      | decideCmp sd CmpLE (SizeConst 1) dLo == Just True -> Just False
+                                      | decideCmp sd CmpLE dHi (SizeConst (-1)) == Just True -> Just False
+                                      | otherwise -> Nothing
+                                    CmpLE
+                                      | decideCmp sd CmpLE dHi (SizeConst 0) == Just True -> Just True
+                                      | decideCmp sd CmpLE (SizeConst 1) dLo == Just True -> Just False
+                                      | otherwise -> Nothing
+                                    CmpLT
+                                      | decideCmp sd CmpLE dHi (SizeConst (-1)) == Just True -> Just True
+                                      | decideCmp sd CmpLE (SizeConst 0) dLo == Just True -> Just False
+                                      | otherwise -> Nothing
 
 -- Universally project a SizeReq (lhs >= rhs) over bounded index variables so
 -- recorded module contracts contain only module size parameters.

@@ -572,36 +572,54 @@ function Bool elem(any_T x, Array#(any_T) v)
           (Eq#(any_T));
 
   Integer ln = arrayLength(v);
-  Bool res = False;
+  if (!isStaticInteger(ln)) begin
+    function Bool eqX(any_T y);
+      return x == y;
+    endfunction
+    return primArrayAny(map(eqX, v));
+  end
+  else begin
+    Bool res = False;
 
-  for(Integer i = 0; (i < ln) && (res == False); i = i + 1)
-    res = x == v[i];
+    for(Integer i = 0; (i < ln) && (res == False); i = i + 1)
+      res = x == v[i];
 
-  return res;
+    return res;
+  end
 
 endfunction
 
 function Bool any(function Bool f(any_T x), Array#(any_T) v);
 
   Integer ln = arrayLength(v);
-  Bool res = False;
+  if (!isStaticInteger(ln)) begin
+    return primArrayAny(map(f, v));
+  end
+  else begin
+    Bool res = False;
 
-  for(Integer i = 0; (i < ln) && (res == False); i = i + 1)
-    res = f(v[i]);
+    for(Integer i = 0; (i < ln) && (res == False); i = i + 1)
+      res = f(v[i]);
 
-  return res;
+    return res;
+  end
 
 endfunction
 
 function Bool all(function Bool f(any_T x), Array#(any_T) v);
 
   Integer ln = arrayLength(v);
-  Bool res = True;
+  if (!isStaticInteger(ln)) begin
+    return primArrayAll(map(f, v));
+  end
+  else begin
+    Bool res = True;
 
-  for(Integer i = 0; (i < ln) && (res == True); i = i + 1)
-    res = f(v[i]);
+    for(Integer i = 0; (i < ln) && (res == True); i = i + 1)
+      res = f(v[i]);
 
-  return res;
+    return res;
+  end
 
 endfunction
 

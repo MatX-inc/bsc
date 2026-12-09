@@ -3346,9 +3346,14 @@ The following can be used in a size-parameterized synthesized module:
   \te{cons}, \te{append}, \te{concat}, \te{take}/\te{drop}/\te{takeAt},
   \te{tail}/\te{init}, \te{rotate}/\te{rotateR},
   \te{shiftInAt0}/\te{shiftInAtN}, \te{transpose}), static and dynamic
-  element selection and update, and \te{pack}/\te{unpack} cancellation
-  (including contiguous slice packing such as \te{pack(tail(v))} and
-  \te{pack(init(v))});
+  element selection and update (with bounded index reasoning to eliminate
+  redundant muxes), $O(1)$ \te{pack} lowering for \te{unpack} cancellation,
+  contiguous slices (\te{tail}/\te{init}/\te{take}/\te{drop}/\te{takeAt}),
+  \te{replicate}, masked bit-vector \te{update} (including in-place
+  \te{r[idx] <= val} on \te{Reg\#(Vector\#(n, Bit\#(w)))}), \te{append},
+  \te{cons}, \te{shiftInAt0}/\te{shiftInAtN}, and \te{rotate}/\te{rotateR},
+  as well as symbolic \te{Vector.or}/\te{and}/\te{any}/\te{all}/\te{elem}
+  and \te{Eq} on packable or structurally equal vectors;
 \item instantiating other size-parameterized synthesized modules at sizes
   that are expressions over the size parameters.
 \end{itemize}

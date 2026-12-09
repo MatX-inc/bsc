@@ -39,7 +39,6 @@
 //   w + w * (n - 1) <= 4294967296 (size expression must fit in Bit#(32))
 //   n >= 2 (required by module proviso)
 //   w >= TLog#(n) (size expression must fit in Bit#(w))
-//   n * w >= w + w * (n - 1) (bit-slice bounds must be valid)
 //
 //
 

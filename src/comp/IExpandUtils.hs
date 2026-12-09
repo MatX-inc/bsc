@@ -57,7 +57,7 @@ module IExpandUtils(
         isNoInlinedFunc, isAggressive, setAggressive,
         getPragmas, setPragmas,
         getSizeDomain, setSizeDomain, getBranchSizeDomain, getBranchFacts,
-        getBranchHeapFloor, withBranchFacts, withDynIntsAndGuards, recordSizeReqG,
+        getBranchHeapFloor, withBranchFacts, withSizeFacts, withDynIntsAndGuards, recordSizeReqG,
         getSymCmpIfs, setSymCmpIfs, getSymCmpVisits, setSymCmpVisits,
         getDynInts, setDynInts, freshDynInt, withBoundedIdxVar, getBoundedVarMap,
         getScopedDynVars,
@@ -95,8 +95,9 @@ import Error(internalError, EMsg, ErrMsg(..), ErrorHandle, MsgContext,
 import Position
 import ASize(ASize(..), SizeReq(..), SizeFact(..), freeSizeVars, normSizeExpr, sizeMin)
 import SizeDomain(SizeDomain, CmpOp(..), ProjReqResult(..), sdParams, sdParamSet,
-                  emptySizeDomain, addSizeFacts, isDomainEmpty, decideCmp,
-                  recordReq, getSizeReqs, projectBoundedSize, projectBoundedReqEx)
+                  emptySizeDomain, addSizeFacts, isDomainEmpty, decideCmp, decideCmpBounded,
+                  recordReq, getSizeReqs, projectBoundedSize, projectBoundedReqEx,
+                  assumeSizeFacts, restoreSizeFacts)
 import SizeParamSupport(SizePolyReason(..), sizePolyUnsupported)
 import SymTab(SymTab, getIfcFlatMethodNames)
 import PreStrings(s_unnamed)
@@ -941,6 +942,16 @@ withBoundedIdxVar pos lo hi act = do
                       })
     return res
 
+withSizeFacts :: [SizeFact] -> G a -> G a
+withSizeFacts [] act = act
+withSizeFacts fs act = do
+    oldSd <- getSizeDomain
+    setSizeDomain (assumeSizeFacts fs oldSd)
+    res <- act
+    newSd <- getSizeDomain
+    setSizeDomain (restoreSizeFacts oldSd newSd)
+    return res
+
 recordSizeReqG :: SizeReq -> G ()
 recordSizeReqG req0 = do
     s <- get
@@ -1011,7 +1022,8 @@ recordSizeReqG req0 = do
                                else req { sr_lhs = SizeConst 0
                                         , sr_rhs = foldl' sizeMin y xs }
                        in emitReq reqCond
-    if isDomainEmpty bsd
+    if isDomainEmpty bsd ||
+       decideCmpBounded bsd bmap CmpLE (sr_rhs req0) (sr_lhs req0) == Just True
       then return ()
       else case projectBoundedReqEx bsd bmap req0 of
              ProjExact req  -> recordProjected True req
@@ -3942,6 +3954,7 @@ realPrimOp PrimSignExt = True
 --realPrimOp PrimTrunc = True        -- should not occur
 realPrimOp PrimExtract = True
 realPrimOp PrimConcat = True
+realPrimOp PrimRepeat = True
 realPrimOp PrimSplit = True
 realPrimOp PrimBNot = True
 realPrimOp PrimBAnd = True
@@ -4093,6 +4106,7 @@ strictPrim PrimZeroExt = True
 strictPrim PrimTrunc = True
 strictPrim PrimExtract = True
 strictPrim PrimConcat = True
+strictPrim PrimRepeat = True
 strictPrim PrimSplit = True
 strictPrim PrimBNot = True
 strictPrim PrimSelect = True

@@ -1,0 +1,5 @@
+Bluesim object created: sysSymVecReasoningBH.{h,o}
+Bluesim object created: mkSymVecReasoningBH_s_4_8.{h,o}
+Bluesim object created: model_sysSymVecReasoningBH.{h,o}
+Simulation shared library created: sysSymVecReasoningBH.cexe.so
+Simulation executable created: sysSymVecReasoningBH.cexe
