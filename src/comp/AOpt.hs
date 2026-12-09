@@ -58,6 +58,7 @@ import Debug.Trace
 import IOUtil(progArgs)
 
 import SAT(SATState, initSATState, checkBiImplication, isConstExpr)
+import SizeDomain(SizeDomain, mkSizeDomainFromReqs)
 
 debug :: Bool
 debug = "-trace-aopt" `elem` progArgs
@@ -172,7 +173,9 @@ aOpt errh flags pkg0 = do
     when debug $
       traceM ("trace defs, pre aAndOrDefs: " ++ ppReadable (aspkg_values pkg5))
     let str = "aopt_" ++ ppString (aspkg_name pkg0)
-    ds2 <- optAndOrDefs str errh flags ( aspkg_values pkg5 )
+        sizeParams = [ i | (i, ATAbstract aid []) <- aspkg_parameters pkg0, i == aid ]
+        sd = mkSizeDomainFromReqs sizeParams (aspkg_size_reqs pkg0)
+    ds2 <- optAndOrDefs str errh flags sd ( aspkg_values pkg5 )
     when debug $
       traceM ("trace defs, post aAndOrDefs (ds2): " ++ ppReadable ds2)
 
@@ -582,7 +585,7 @@ aExpandDynSel stringOK findFn = mapAExprs expDynSel
                let idx_ty = ae_type idx_e
                    max_idx = case idx_ty of
                                ATBit (SizeConst sz) -> (2^sz) - 1
-                               ATBit _ -> genericLength elem_es - 1
+                               ATBit sz -> internalError ("AOpt.aExpandDynSel: unexpected symbolic index width (rejected in IExpand): " ++ ppReadable sz)
                                _ -> internalError ("aExpandDynSel: idx_ty")
                    -- number of arms is the min of the elems and the max index
                    arms = zip [0..max_idx] elem_es
@@ -1614,11 +1617,11 @@ type SIO a = StateT SATState IO a
 
 -- This can pass over each ADef and optimize the expression looking
 -- for redundant and or terms
-optAndOrDefs :: String -> ErrorHandle -> Flags -> [ADef] -> IO [ADef]
-optAndOrDefs str errh flags defs | not $ optAndOr flags = return defs
-optAndOrDefs str errh flags defs = do
+optAndOrDefs :: String -> ErrorHandle -> Flags -> SizeDomain -> [ADef] -> IO [ADef]
+optAndOrDefs str errh flags _ defs | not $ optAndOr flags = return defs
+optAndOrDefs str errh flags sd defs = do
   -- soft fail, no defs
-  s <- initSATState str errh flags False [] []
+  s <- initSATState str errh flags False sd [] []
   evalStateT (mapM optAndOrDef defs) s
 
 optAndOrDef :: ADef -> SIO ADef

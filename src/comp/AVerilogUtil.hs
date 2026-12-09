@@ -1292,8 +1292,9 @@ dpiMonoCallName :: VConvtOpts -> String -> Maybe ASize -> [ASize] -> String
 dpiMonoCallName vco base mretW argWs =
   case M.lookup base (vco_ffmap vco) of
     Just ff | isPolyFF ff ->
-      mkDPIMonoName base (dpiPolyWidths ff (fmap (fromConcreteSize "dpiMonoCallName") mretW)
-                                           (map (fromConcreteSize "dpiMonoCallName") argWs))
+      case (traverse concreteSize mretW, mapM concreteSize argWs) of
+        (Just mretC, Just argCs) -> mkDPIMonoName base (dpiPolyWidths ff mretC argCs)
+        _                        -> base
     _                     -> base
 
 

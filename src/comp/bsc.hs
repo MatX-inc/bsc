@@ -114,6 +114,7 @@ import ASyntax(APackage(..), ASPackage(..),
 import ASyntaxUtil(getForeignCallNames)
 import ACheck(aMCheck, aSMCheck, aSignalCheck, aSMethCheck)
 import AConv(aConv)
+import SizeParamSupport(chkSizeParamSupport)
 import IDropRules(iDropRules)
 import ARankMethCalls(aRankMethCalls)
 import AState(aState)
@@ -813,6 +814,9 @@ genModule
     start flags DFATS
     amod <- aConv errh pps flags imod_drop
     aCheck flags amod "ATS"
+    let (spErrs, spWarns) = chkSizeParamSupport flags pps amod
+    when (not (null spWarns)) $ bsWarning errh spWarns
+    when (not (null spErrs)) $ bsError errh spErrs
     t <- dump errh flags t DFATS dumpnames amod
     amod == amod `seq` return ()
     t <- if (isJust $ lookup DFATSexpand $ dumps flags)

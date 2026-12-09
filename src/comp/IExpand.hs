@@ -90,6 +90,7 @@ import SizeDomain(SymAtom(..), SymSize(..), SizeDomain(..), CmpOp(..), Itv(..),
                   symSizeToASize, iTypeOpReqs, ssConst, ssAsConst, ssAdd, ssSub,
                   ssNeg, ssMul, ssQuot, ssRem, ssDiv, ssMod, ssLog2, ssExp2,
                   evalItv, decideCmp, checkSizeReqsConcreteByName, propagateSizeReqsByName)
+import SizeParamSupport(SizePolyReason(..), sizePolyUnsupported)
 
 -----------------------------------------------------------------------------
 -- Trace Flags
@@ -283,7 +284,7 @@ iExpand errh flags symt alldefs atf_cache is_noinlined_func pps def@(IDef mi _ _
   let vclockinfo = go_vclockinfo go
   let vresetinfo = go_vresetinfo go
 
-  chkIfcPortNames errh args ifc vclockinfo vresetinfo
+  chkIfcPortNames errh (map fst iks) args ifc vclockinfo vresetinfo
 
   let norm = fullTypeNormalizer flags symt $ go_atfCache go
 
@@ -4836,13 +4837,31 @@ conAp' sel_i sel_c@(ICPrim _ PrimArrayDynSelect) _
   -- but we use evalStaticOp to avoid duplicating code
   evalStaticOp arr_e elem_ty handleDynSel
 
+-- Dynamic array select with a symbolic index width (Bit#(w)) is not currently
+-- supported on size-parameterized modules; report G0143 instead of crashing
+-- in downstream passes that require a concrete index bit width.
+conAp' sel_i (ICPrim _ PrimArrayDynSelect) _
+           (T _: T _: E _: E idx_e: _) = do
+  let pos = let ip = getIExprPosition idx_e
+            in  if ip /= noPosition then ip else getPosition sel_i
+  sd <- getSizeDomain
+  errG (sizePolyUnsupported pos SPRDynIndexSymWidth (sd_params sd))
 
 conAp' i (ICPrim _ PrimArrayDynUpdate) f
-           as@(T elem_t: T sz_t: E arr_e: E idx_e: E val_e: as') = do
+           as@(T _: T (ITNum _): E _: E _: E _: as') = do
   -- don't force the arrayupdate does not force the elements of the array
   when (not (null as')) $
       internalError ("conAp' PrimArrayDynUpdate: " ++ ppReadable as')
   bldApUH' "DynUpd" f as
+
+-- Dynamic array update with a symbolic index width (Bit#(w)) is rejected with
+-- G0143 alongside PrimArrayDynSelect.
+conAp' i (ICPrim _ PrimArrayDynUpdate) _
+           (T _: T _: E _: E idx_e: E _: _) = do
+  let pos = let ip = getIExprPosition idx_e
+            in  if ip /= noPosition then ip else getPosition i
+  sd <- getSizeDomain
+  errG (sizePolyUnsupported pos SPRDynIndexSymWidth (sd_params sd))
 
 -- assuming any remaining primitives are non-strict
 conAp' _ ic@(ICPrim { }) f as = do

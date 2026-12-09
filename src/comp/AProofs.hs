@@ -8,6 +8,7 @@ import Flags
 import ASyntax
 import ProofObligation
 import SAT(SATState, initSATState, checkEq, checkNotEq)
+import SizeDomain(mkSizeDomainFromReqs)
 import PPrint
 
 
@@ -19,7 +20,8 @@ aCheckProofs errh flags amod = do
         ds = apkg_local_defs amod
         ss = apkg_state_instances amod
     let str = "aproofs_" ++ ppString (apkg_name amod)
-    sat_state <- initSATState str errh flags True ds ss
+        sd = mkSizeDomainFromReqs (apkg_size_params amod) (apkg_size_reqs amod)
+    sat_state <- initSATState str errh flags True sd ds ss
     (ok, _) <- runStateT (checkProofs errh obs) sat_state
     let amod' = amod { apkg_proof_obligations = [] }
     return (amod', ok)

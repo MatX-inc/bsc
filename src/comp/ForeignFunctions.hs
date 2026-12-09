@@ -598,19 +598,25 @@ mkDPIInst ff@(FF nm rt args) mretW argWs =
         concretize t          _         = t
 
 -- Scan the package for every foreign-function use and return the distinct
--- concrete instantiations needed.
+-- concrete instantiations needed. Symbolic-width uses are rejected earlier
+-- by SizeParamSupport.chkSizeParamSupport; concreteSize keeps this pass total.
 getDPIInstantiations :: ForeignFuncMap -> ASPackage -> [DPIInst]
 getDPIInstantiations ffmap aspkg =
-  let defW = M.fromList [ (i, aSizeInt t) | ADef i t _ _ <- aspkg_values aspkg, isConcreteSize (aSize t) ]
+  let defW = M.fromList [ (i, w)
+                        | ADef i t _ _ <- aspkg_values aspkg
+                        , Just w <- [concreteSize (aSize t)] ]
 
-      exprUses = [ mkDPIInst ff (Just (aSizeInt (aType e))) (map (aSizeInt . aType) (ae_args e))
+      exprUses = [ mkDPIInst ff (Just retW) argWs
                  | e@(AFunCall { ae_funname = nm, ae_isC = True })
                      <- findAExprs exprForeignCalls aspkg
-                 , Just ff <- [M.lookup nm ffmap] ]
+                 , Just ff <- [M.lookup nm ffmap]
+                 , Just retW <- [concreteSize (aSize (aType e))]
+                 , Just argWs <- [mapM (concreteSize . aSize . aType) (ae_args e)] ]
 
-      actUses  = [ mkDPIInst ff mret (map (aSizeInt . aType) (drop 1 (afc_args fc)))
+      actUses  = [ mkDPIInst ff mret argWs
                  | fc <- concatMap snd (aspkg_foreign_calls aspkg)
                  , Just ff <- [M.lookup (afc_fun fc) ffmap]
+                 , Just argWs <- [mapM (concreteSize . aSize . aType) (drop 1 (afc_args fc))]
                  , let mret = case afc_writes fc of
                                 (w:_) -> M.lookup w defW
                                 []    -> Nothing ]

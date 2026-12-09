@@ -3,9 +3,15 @@
 module AExpr2Util(
   getMethodOutputPorts,
   getSingleMethodOutputPort,
-  getMethodOutputPortAt
+  getMethodOutputPortAt,
+  satSymWidthAndCap,
+  satLitFitsCap,
+  satPrimIsStructural,
+  sameSymClass,
+  isConcreteAType
 ) where
 
+import Data.Bits (shiftL)
 import qualified Data.Map as M
 import Data.List(find, genericIndex)
 
@@ -13,6 +19,9 @@ import ErrorUtil(internalError)
 import PPrint
 import Id(qualEq)
 import ASyntax
+import Prim (PrimOp(..))
+import SizeDomain (SizeDomain, sizeLowerBound)
+import Util (makePairs)
 import VModInfo(VModInfo(..), VFieldInfo(..), vName_to_id)
 
 
@@ -67,6 +76,70 @@ getSingleMethodOutputPort stateMap modId methId =
 getMethodOutputPortAt :: (M.Map AId VModInfo) -> AId -> AId -> Integer -> AId
 getMethodOutputPortAt stateMap modId methId selIdx =
   getMethodOutputPorts stateMap modId methId `genericIndex` (selIdx - 1)
+
+-- -------------------------
+-- Sound bounded-width SAT abstraction helpers (shared by AExpr2Yices and AExpr2STP)
+
+-- Compute (cap, solverWidth) for a symbolic ASize under SizeDomain:
+--   minW = sizeLowerBound sd s
+--   cap  = min minW 64
+--   solverW = cap + 32
+-- Soundness: any concrete assignment at any legal width w >= minW compresses
+-- injectively and monotonically into [0, 2^(cap+32) - 1], fixing all literals
+-- 0 <= k < 2^cap. Hence UNSAT at solverW implies UNSAT at every legal width.
+satSymWidthAndCap :: SizeDomain
+                  -> M.Map ASize (Integer, Integer)
+                  -> ASize
+                  -> (Integer, Integer, M.Map ASize (Integer, Integer))
+satSymWidthAndCap sd wmap sz0 =
+    let s = normSizeExpr sz0
+    in  case M.lookup s wmap of
+          Just (cap, sw) -> (cap, sw, wmap)
+          Nothing ->
+              let minW = sizeLowerBound sd s
+                  cap  = min minW 64
+                  sw   = cap + 32
+              in  (cap, sw, M.insert s (cap, sw) wmap)
+
+-- True iff literal `val` has an identical unsigned value across all widths >= cap.
+-- Strictly non-negative and < 2^cap; negative literals (e.g. -1 = 2^w - 1) depend
+-- on the actual width and must be abstracted.
+satLitFitsCap :: Integer -> Integer -> Bool
+satLitFitsCap cap val = val >= 0 && val < (1 `shiftL` fromInteger cap)
+
+-- True iff a primitive touching at least one symbolic width preserves its
+-- semantics under order-preserving width compression (equality, unsigned order,
+-- mux selection, concrete-index array select, and Boolean connectives).
+satPrimIsStructural :: PrimOp -> AType -> [AExpr] -> Bool
+satPrimIsStructural PrimIf resTy [_, t, f] =
+    sameSymClass (ae_type t) resTy && sameSymClass (ae_type f) resTy
+satPrimIsStructural PrimCase resTy (idx : dflt : ces) =
+    sameSymClass (ae_type dflt) resTy &&
+    all (\(v, e) -> sameSymClass (ae_type v) (ae_type idx) &&
+                    sameSymClass (ae_type e) resTy)
+        (makePairs ces)
+satPrimIsStructural PrimArrayDynSelect _ [_, idx] =
+    case ae_type idx of
+      ATBit sz -> isConcreteSize sz
+      _        -> False
+satPrimIsStructural PrimEQ  _ [a1, a2] = sameSymClass (ae_type a1) (ae_type a2)
+satPrimIsStructural PrimULT _ [a1, a2] = sameSymClass (ae_type a1) (ae_type a2)
+satPrimIsStructural PrimULE _ [a1, a2] = sameSymClass (ae_type a1) (ae_type a2)
+satPrimIsStructural PrimBOr  _ _ = True
+satPrimIsStructural PrimBAnd _ _ = True
+satPrimIsStructural PrimBNot _ _ = True
+satPrimIsStructural _ _ _ = False
+
+sameSymClass :: AType -> AType -> Bool
+sameSymClass (ATBit s1) (ATBit s2) = normSizeExpr s1 == normSizeExpr s2
+sameSymClass t1 t2                 = t1 == t2
+
+isConcreteAType :: AType -> Bool
+isConcreteAType (ATBit sz)           = isConcreteSize sz
+isConcreteAType (ATArray sz ety)     = isConcreteSize sz && isConcreteAType ety
+isConcreteAType (ATTuple ts)         = all isConcreteAType ts
+isConcreteAType (ATString (Just sz)) = isConcreteSize sz
+isConcreteAType _                    = True
 
 -- -------------------------
 

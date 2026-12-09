@@ -502,12 +502,12 @@ boolToBitVar = SVar $ primCtx (SId "boolToBit")
 -- -----
 
 anyVar :: AType -> SExpr
-anyVar (ATBit width)       = SVar $ bitCtx (fromConcreteSize "SAL.anyVar" width) (SId "undef")
+anyVar (ATBit width)       = SVar $ bitCtx (instantiatedSize "SAL.anyVar" width) (SId "undef")
 anyVar t | (t == mkATBool) = SVar $ primCtx (SId "undefBool")
 anyVar (ATTuple ts)        = internalError ("anyVar: multi-output methods are not yet supported")
 anyVar (ATString _)        = SVar $ stringCtx (SId "undef")
 anyVar (ATReal)            = SVar $ primCtx (SId "undefReal")
-anyVar (ATArray sz t)      = let sz' = fromConcreteSize "SAL.anyVar" sz
+anyVar (ATArray sz t)      = let sz' = instantiatedSize "SAL.anyVar" sz
                              in  arrBuild sz' $
                                    replicate (fromInteger sz') (anyVar t)
 anyVar t@(ATAbstract {})   = internalError ("anyVar: " ++ ppReadable t)
@@ -1048,11 +1048,11 @@ setUniqueNum n = do
 -- -------------------------
 
 convAType :: AType -> SType
-convAType (ATBit width) = bitNType (fromConcreteSize "SAL.convAType" width)
+convAType (ATBit width) = bitNType (instantiatedSize "SAL.convAType" width)
 convAType (ATString Nothing) = stringType
 convAType (ATString (Just width)) = stringType -- XXX ?
 convAType (ATReal) = realType
-convAType (ATArray sz t) = arrType (fromConcreteSize "SAL.convAType" sz) (convAType t)
+convAType (ATArray sz t) = arrType (instantiatedSize "SAL.convAType" sz) (convAType t)
 convAType t | (t == mkATBool) = boolType
 convAType (ATTuple ts) = internalError ("convAType: multi-output methods are not yet supported")
 convAType t@(ATAbstract {}) = internalError ("convAType: " ++ ppReadable t)
@@ -1263,7 +1263,7 @@ convAExpr (ASInt _ t (IntLit _ _ v)) | (t == mkATBool) =
     1 -> return trueCon
     _ -> internalError ("convAExpr: invalid Bool: " ++ ppReadable v)
 convAExpr (ASInt _ (ATBit width) (IntLit _ _ v)) =
-  return $ bitConst (fromConcreteSize "SAL.convAExpr" width) v
+  return $ bitConst (instantiatedSize "SAL.convAExpr" width) v
 convAExpr e@(ASInt {}) =
   internalError ("convAExpr: non-bit ASInt: " ++ ppReadable e)
 
@@ -1368,7 +1368,7 @@ convAPrim PrimArrayDynSelect t [arr, idx] = do
   arr_expr <- convAExpr arr
   idx_expr <- convAExpr idx
   let arrty = ae_type arr
-      arrsz = fromConcreteSize "SAL.PrimArrayDynSelect" (getArraySize arrty)
+      arrsz = instantiatedSize "SAL.PrimArrayDynSelect" (getArraySize arrty)
       elemty = getArrayElemType arrty
       idxsz = aSizeInt idx
   return $ arrSelect arrsz (convAType elemty) idxsz arr_expr idx_expr
@@ -1376,7 +1376,7 @@ convAPrim PrimArrayDynSelect t [arr, idx] = do
 convAPrim PrimBuildArray arr_ty as = do
   a_exprs <- mapM convAExpr as
   -- XXX the size should also be the length of "as"
-  let sz = fromConcreteSize "SAL.PrimBuildArray" (getArraySize arr_ty)
+  let sz = instantiatedSize "SAL.PrimBuildArray" (getArraySize arr_ty)
   return $ arrBuild sz a_exprs
 
 -- removed in IExpand
@@ -1409,7 +1409,7 @@ convAPrim p@(PrimConcat) t as@(_:_) = do
 
 convAPrim p@(PrimExtract) (ATBit sz2) [a, _, _] = do
   a_expr <- convAExpr a
-  return $ sApply (SVar (prim2Ctx (aSizeInt a) (fromConcreteSize "SAL.PrimExtract" sz2) (primId p))) [a_expr]
+  return $ sApply (SVar (prim2Ctx (aSizeInt a) (instantiatedSize "SAL.PrimExtract" sz2) (primId p))) [a_expr]
 
 -- converted to PrimSelect in IConv
 --convAPrim PrimSplit t as =

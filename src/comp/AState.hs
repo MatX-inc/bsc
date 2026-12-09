@@ -625,7 +625,16 @@ aState' flags pps schedule_info apkg = do
 
     -- instance names vs port/parameter names (user error)
     let state_port_clashes = intersect port_ids state_inst_ids
-        state_port_emsgs = [ (noPosition, ENetInstConflict (getIdString inst))
+        state_inst_pos_map = M.fromList [ (i, getIdPosition i) | i <- state_inst_ids ]
+        clashPos inst
+            | inst `elem` size_ps =
+                let p0 = getIdPosition inst
+                    p1 = M.findWithDefault noPosition inst state_inst_pos_map
+                in  if p0 /= noPosition then p0
+                    else if p1 /= noPosition then p1
+                    else getIdPosition mi
+            | otherwise = noPosition
+        state_port_emsgs = [ (clashPos inst, ENetInstConflict (getIdString inst))
                                  | inst <- state_port_clashes ]
 
     -- port names vs defs (internal error?)

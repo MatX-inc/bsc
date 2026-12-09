@@ -35,6 +35,7 @@ import VModInfo(lookupOutputClockWires, lookupOutputResetWire,
 import SignalNaming
 import InstNodes(mkInstTree)
 import SizeDomain(mkSizeDomainFromReqs, recordReq, getSizeReqs, checkSatisfiable, aSizeOpReqs)
+import SizeParamSupport(SizePolyReason(..), sizePolyUnsupported)
 
 -- import Wires
 
@@ -690,11 +691,17 @@ aExpr e@(IAps (ICon i (ICForeign { fName = name, isC = False, foports = (Just op
                                    fTyVarNames = tvns })) ts es) = do
         es' <- mapM aSExpr es
         let nvals = [ n | ITNum n <- ts ]
-            ns = if length tvns == length nvals
-                 then zip tvns nvals
-                 else internalError ("AConv.aExpr ANoInlineFunCall: " ++
-                                     "parameter names do not pair with values: " ++
-                                     ppReadable (name, tvns, nvals))
+        ns <- if length tvns == length nvals
+                then return (zip tvns nvals)
+                else do
+                  spset <- gets sizeParamSet
+                  if S.null spset
+                    then internalError ("AConv.aExpr ANoInlineFunCall: " ++
+                                        "parameter names do not pair with values: " ++
+                                        ppReadable (name, tvns, nvals))
+                    else throwError (sizePolyUnsupported (getPosition i)
+                                                         SPRForeignVerilogFn
+                                                         (S.toList spset))
         let t = aTypeConvE e (iGetType e)
             -- because Classic allows foreign functions to be declared,
             -- we need to check if this is a genwrap generated function

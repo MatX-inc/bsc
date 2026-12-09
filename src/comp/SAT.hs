@@ -14,6 +14,7 @@ import qualified Control.Exception as CE
 import Error(ErrorHandle, bsError, ErrMsg(..))
 import Flags
 import ASyntax
+import SizeDomain(SizeDomain)
 import Position(cmdPosition)
 
 import qualified AExpr2STP as STP
@@ -34,15 +35,15 @@ data SATState = SATS_Yices Yices.YState
 
 -- -------------------------
 
-initSATState :: String -> ErrorHandle -> Flags -> Bool -> [ADef] -> [AVInst] ->
-                IO SATState
-initSATState str errh flags doHardFail ds avis =
+initSATState :: String -> ErrorHandle -> Flags -> Bool -> SizeDomain ->
+                [ADef] -> [AVInst] -> IO SATState
+initSATState str errh flags doHardFail sd ds avis =
     case (satBackend flags) of
       SAT_Yices -> do
-          yices_state <- Yices.initYState str flags doHardFail ds avis []
+          yices_state <- Yices.initYState str flags doHardFail sd ds avis []
           return (SATS_Yices yices_state)
       SAT_STP -> do
-          stp_state <- STP.initSState str flags doHardFail ds avis []
+          stp_state <- STP.initSState str flags doHardFail sd ds avis []
           return (SATS_STP stp_state)
 
 

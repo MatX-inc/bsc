@@ -89,7 +89,7 @@ import Error(internalError, EMsg, ErrMsg(..), ErrorHandle, MsgContext,
              bsErrorWithContextNoExit, exitFail, closeOpenHandles)
 import Position
 import ASize(SizeReq(..))
-import SizeDomain(SizeDomain, emptySizeDomain, recordReq, getSizeReqs)
+import SizeDomain(SizeDomain(..), emptySizeDomain, recordReq, getSizeReqs, symSizeVars)
 import SymTab(SymTab, getIfcFlatMethodNames)
 import PreStrings(s_unnamed)
 import FStringCompat
@@ -809,13 +809,32 @@ eWarnings emsgs = do
   ctx <- getElabProgressContext
   liftIO $ bsWarningWithContext errh ctx emsgs
 
+-- Collect any synthesized size parameter Ids referenced by ICSize values or
+-- numeric type arguments inside a stuck elaboration-time HExpr.
+collectExprSizeParams :: S.Set Id -> HExpr -> S.Set Id
+collectExprSizeParams pset = goE
+  where
+    goE (ICon _ (ICSize _ ss)) = S.intersection pset (symSizeVars ss)
+    goE (IAps f ts es)         = S.unions (goE f : map goT ts ++ map goE es)
+    goE (ILam _ t body)        = S.union (goT t) (goE body)
+    goE (ILAM _ _ body)        = goE body
+    goE _                      = S.empty
+    goT (ITVar v) | S.member v pset = S.singleton v
+    goT (ITAp t1 t2)                = S.union (goT t1) (goT t2)
+    goT (ITForAll _ _ t)            = goT t
+    goT _                           = S.empty
+
 -- compile-time expression failed to evaluate error utility
 eNoNF :: HExpr -> G a
-eNoNF e =
+eNoNF e = do
+    sd <- getSizeDomain
     let ty = iGetType e
         pos = getIExprPosition e
-    in  errG (pos, ENoNF (ppString ty) (ppReadable e))
---    in  errG (pos, ENoNF (ppString ty) (show e))
+        sizeVars = collectExprSizeParams (sd_paramSet sd) e
+        orderedVars = [ p | p <- sd_params sd, S.member p sizeVars ]
+    if not (null orderedVars)
+      then errG (pos, ESizeDependentElab (ppString ty) (map getIdBaseString orderedVars))
+      else errG (pos, ENoNF (ppString ty) (ppReadable e))
 
 -- depends on the invariant that
 -- max steps is a multiple of stepWarnInterval (enforced by Flags)
@@ -2095,8 +2114,8 @@ chkClkAncestry modName instName pos ancestors clockargnum_map =
        when (not (null err_pairs)) $
            errG (pos, EClockArgAncestors modName instName err_pairs)
 
-chkIfcPortNames :: ErrorHandle -> [IAbstractInput] -> [HEFace] -> VClockInfo -> VResetInfo -> IO ()
-chkIfcPortNames errh args ifcs (ClockInfo ci co _ _) (ResetInfo ri ro) =
+chkIfcPortNames :: ErrorHandle -> [Id] -> [IAbstractInput] -> [HEFace] -> VClockInfo -> VResetInfo -> IO ()
+chkIfcPortNames errh size_params args ifcs (ClockInfo ci co _ _) (ResetInfo ri ro) =
     when (not (null emsgs)) $ bsError errh emsgs
   where
     output_clock_ports i =
@@ -2109,6 +2128,7 @@ chkIfcPortNames errh args ifcs (ClockInfo ci co _ _) (ResetInfo ri ro) =
         Just (Just (VName r), _) -> [r]
         _ -> []
 
+    arg_size_names = [ (getIdBaseString i, i) | i <- size_params ]
     arg_port_names = [ (getIdBaseString i, i) | IAI_Port (i, _) <- args ]
     arg_inout_names = [ (getIdBaseString i, i) | IAI_Inout i _ <- args ]
 
@@ -2125,7 +2145,7 @@ chkIfcPortNames errh args ifcs (ClockInfo ci co _ _) (ResetInfo ri ro) =
     arg_reset_names = [ (n, i) | (i, inf) <- ri, n <- in_reset_ports inf ]
 
     arg_names = sort $
-      arg_port_names ++ arg_inout_names ++ arg_clock_names ++ arg_reset_names
+      arg_size_names ++ arg_port_names ++ arg_inout_names ++ arg_clock_names ++ arg_reset_names
 
     ifc_port_names =
       [ (n, i)
@@ -2174,9 +2194,12 @@ chkIfcPortNames errh args ifcs (ClockInfo ci co _ _) (ResetInfo ri ro) =
             Just m -> Just (p, m, a)
 
     arg_ifc_dups = catMaybes $ map findIfcPortName arg_names
-    emsgs3 = let mkErr (p,m,a) = (getPosition a,
-                                  EPortNamesClashArgAndIfc
-                                      p (getIdBaseString a) (getIdBaseString m) (getPosition m))
+    emsgs3 = let mkErr (p,m,a) =
+                     let pa = getPosition a
+                         errPos = if pa /= noPosition then pa else getPosition m
+                     in  (errPos,
+                          EPortNamesClashArgAndIfc
+                              p (getIdBaseString a) (getIdBaseString m) (getPosition m))
               in map mkErr arg_ifc_dups
 
     emsgs = emsgs0 ++ emsgs1 ++ emsgs2 ++ emsgs3

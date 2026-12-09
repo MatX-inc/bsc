@@ -891,7 +891,7 @@ eDomainArray idx_e (APrim _ _ PrimIf [cnd, thn, els]) = do
 eDomainArray idx_e (APrim _ _ PrimBuildArray es) = do
   let indexed_es = case (aType idx_e) of
                      ATBit (SizeConst sz) -> zip [0 .. (2^sz) - 1] es
-                     ATBit _              -> zip [0 ..] es
+                     ATBit sz -> internalError ("AUses.eDomainArray: unexpected symbolic index width (rejected in IExpand): " ++ ppReadable sz)
                      _ -> internalError ("eDomainArray: idx_ty")
   -- XXX what about indexing out of range?
   -- XXX should the last element be considered the default

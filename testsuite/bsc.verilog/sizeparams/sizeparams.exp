@@ -118,10 +118,10 @@ if { $ctest == 1 } {
 #     and well-typed modules with illegal elaboration-time evaluation on size parameters (BH & BSV)
 compile_verilog_fail_error BadPolyIfc.bs T0043
 compile_verilog_fail_error BadNonNumProviso.bs T0043
-compile_verilog_fail_error BadAuxNumProviso.bs T0079 2
-compile_verilog_fail_error BadEvalLoop.bs G0013
+compile_verilog_fail_error BadAuxNumProviso.bs T0079 1
+compile_verilog_fail_error BadEvalLoop.bs G0142
 
 compile_verilog_fail_error BadPolyMethodBSV.bsv T0043
 compile_verilog_fail_error BadClassProvisoBSV.bsv T0043
-compile_verilog_fail_error BadUnderconstrainedBSV.bsv T0079 2
-compile_verilog_fail_error BadForLoopBSV.bsv G0013
+compile_verilog_fail_error BadUnderconstrainedBSV.bsv T0079 1
+compile_verilog_fail_error BadForLoopBSV.bsv G0142

@@ -527,13 +527,15 @@ mkPortName def_pfx Nothing Nothing i
 -- This is the entry point for checking module port names (both arguments
 -- and interface ports).  This is
 checkModulePortNames :: Flags -> Position -> [PProp] ->
+                        -- synthesized numeric size parameter ids
+                        [Id] ->
                         -- argument info
                         [(Id, CType, ArgInfo)] ->
                         -- interface info
                         [(Id, CType, [IfcPragma])] ->
                         -- return the mapping from argument port to type
                         ErrorMonad [(Id, CType)]
-checkModulePortNames flgs pos pps vtis ftps =
+checkModulePortNames flgs pos pps size_param_ids vtis ftps =
     let
         idrstn = (mk_no . mkFString . resetName) flgs
 
@@ -687,8 +689,11 @@ checkModulePortNames flgs pos pps vtis ftps =
     -- We also check that param arguments do not clash, but note that
     -- XXX parameters will be referred to as "ports" in the error message
 
-        arg_names = sort [ (getIdBaseString n, getAPIArgName api)
-                         | api@(API { api_port = Just n }) <- all_arg_info ]
+        size_param_names = [ (getIdBaseString sp, sp) | sp <- size_param_ids ]
+        arg_names = sort $
+            size_param_names ++
+            [ (getIdBaseString n, getAPIArgName api)
+            | api@(API { api_port = Just n }) <- all_arg_info ]
         arg_same_name = filter (\xs -> (length xs) > 1) $
                                groupBy (\(n1,_) (n2,_) -> n1 == n2) arg_names
         arg_kw_clash  = filter (\(n,_) -> n `elem` vKeywords) arg_names

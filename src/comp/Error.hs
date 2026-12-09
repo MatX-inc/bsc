@@ -982,6 +982,15 @@ data ErrMsg =
         | ESizeRequirementViolated String String String String Position
         -- modName, requirement summaries
         | ESizeRequirementImpossible String [String]
+        -- elaboration-time expression depends on synthesized size parameters
+        -- exprType, sizeParamNames
+        | ESizeDependentElab String [String]
+        -- construct currently unsupported with synthesized size parameters
+        -- what, sizeParamNames, hint
+        | ESizePolyUnsupported String [String] String
+        -- debug dump skipped on size-parameterized module
+        -- what, sizeParamNames
+        | WSizeParamSkipped String [String]
 
         | EDivideByZero
         | EIntegerNegativeExponent
@@ -4162,6 +4171,43 @@ getErrorText (ESizeRequirementImpossible mod_name reqs) =
      s2par ("Size-parameterized module " ++ quote mod_name ++
             " has unsatisfiable numeric requirements:") $+$
      nest 2 (vcat (map text reqs)))
+
+getErrorText (ESizeDependentElab ty_str pnames) =
+    (Generate 142, empty,
+     let ps = case pnames of
+                [p] -> "synthesized size parameter " ++ quote p
+                _   -> "synthesized size parameters " ++
+                       intercalate ", " (map quote pnames)
+     in  s2par ("Elaboration-time value of type " ++ quote ty_str ++
+                " depends on " ++ ps ++
+                " and cannot be evaluated statically.") $+$
+         text "" $+$
+         s2par ("Elaboration-time control flow (such as static loops, " ++
+                "conditional module instantiation, or static assertions) " ++
+                "cannot branch on a synthesized numeric type parameter unless " ++
+                "the condition is determined by the module's provisos. " ++
+                "Remove the synthesize attribute so the module is specialized " ++
+                "per call site, or strengthen the module's numeric provisos."))
+
+getErrorText (ESizePolyUnsupported what pnames hint) =
+    (Generate 143, empty,
+     let ps = case pnames of
+                []  -> "synthesized size parameters"
+                [p] -> "synthesized size parameter " ++ quote p
+                _   -> "synthesized size parameters " ++
+                       intercalate ", " (map quote pnames)
+     in  s2par (what ++ " is currently not supported with " ++ ps ++ ".") $+$
+         (if null hint then empty else text "" $+$ s2par hint))
+
+getErrorText (WSizeParamSkipped what pnames) =
+    (Generate 144, empty,
+     let ps = case pnames of
+                []  -> "synthesized size parameters"
+                [p] -> "synthesized size parameter " ++ quote p
+                _   -> "synthesized size parameters " ++
+                       intercalate ", " (map quote pnames)
+     in  s2par ("Skipping " ++ what ++ " for module with " ++ ps ++
+                " (not currently supported)."))
 
 
 ---------------------------------------------------------------------------

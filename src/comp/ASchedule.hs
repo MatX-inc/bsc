@@ -74,6 +74,7 @@ import RSchedule(rSchedule, RAT)
 import DisjointTest(DisjointTestState, initDisjointTestState,
                     checkDisjointExprWithCtx,
                     RuleDisjointTest, genDisjointSet)
+import SizeDomain(mkSizeDomainFromReqs)
 import DOT
 import PreIds(idErrorTask)
 
@@ -661,8 +662,9 @@ aSchedule_step1 errh flags prefix pps amod = do
 
   -- initial state for rule disjoint testing
   let str = "aschedule_" ++ ppString nm
+      sd = mkSizeDomainFromReqs (apkg_size_params amod) (apkg_size_reqs amod)
   disjointState0
-      <- convIO $ initDisjointTestState str errh flags defs state ruletriple
+      <- convIO $ initDisjointTestState str errh flags sd defs state ruletriple
 
   -- dump ncSetCF when flagged
   when trace_ncsets $

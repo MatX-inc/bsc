@@ -47,6 +47,7 @@ import PragmaCheck
 import Data.Maybe
 import Util
 import qualified Data.Map as M
+import qualified Data.Set as S
 import GenWrapUtils
 
 -- ====================
@@ -1366,7 +1367,13 @@ mkNewModDef genIfcMap (def@(CDef i (CQType orig_preds t) dcls), cqt, vtis, vps) 
    ftps <- mapM collectIfcInfo (reverse cfields)
    -- get back the arg port to type mapping, for recording
    flgs <- getFlags
-   arg_pts <- convEM $ checkModulePortNames flgs (getPosition i) vps vtis ftps
+   let size_param_ids =
+           let dedup _    [] = []
+               dedup seen (x:xs)
+                 | S.member x seen = dedup seen xs
+                 | otherwise       = x : dedup (S.insert x seen) xs
+           in  dedup S.empty [ v | TyVar v _ KNum <- tv t ]
+   arg_pts <- convEM $ checkModulePortNames flgs (getPosition i) vps size_param_ids vtis ftps
    let arg_infos = thd $ unzip3 vtis
        (vs, ts) = unzip $ concatMap extractVTPairs arg_infos
 
