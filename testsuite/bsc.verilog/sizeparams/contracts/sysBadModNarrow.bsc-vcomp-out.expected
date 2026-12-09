@@ -4,6 +4,12 @@ code generation for mkDivShift starts
 Verilog file created: mkDivShift.v
 code generation for mkLogMod starts
 Verilog file created: mkLogMod.v
+code generation for mkQuotMod12 starts
+Verilog file created: mkQuotMod12.v
+code generation for mkDivBitSel8 starts
+Verilog file created: mkDivBitSel8.v
+code generation for mkMinDivNeg1 starts
+Verilog file created: mkMinDivNeg1.v
 code generation for mkModNarrow starts
 Verilog file created: mkModNarrow.v
 code generation for mkDivShiftOne starts

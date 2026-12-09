@@ -135,3 +135,10 @@ compile_verilog_fail_error_output BadOverflow64BSV.bsv G0140 1 sysBadHalfDynLo "
 # Uninitialized compound symbolic-width values (UInt#(w), Maybe#(Bit#(w))) -> G0028.
 compile_verilog_fail_error BadUninitCompoundBSV.bsv G0028 1 mkBadUninitUInt
 compile_verilog_fail_error BadUninitCompoundBSV.bsv G0028 1 mkBadUninitMaybe
+
+# Additional symbolic numeric contracts (mod==0 divisor, bit-slice div bounds, INT64_MIN/-1, static-only G0142).
+compile_verilog_fail_error_output BadSymDivZeroBSV.bsv G0140 1 sysBadQuotMod12 "" sysBadQuotMod12.bsc-vcomp-out.expected
+compile_verilog_fail_error_output BadSymDivZeroBSV.bsv G0140 1 sysBadDivBitSel8 "" sysBadDivBitSel8.bsc-vcomp-out.expected
+compile_verilog_fail_error_output BadSymDivZeroBSV.bsv G0140 1 sysBadMinDivNeg1 "" sysBadMinDivNeg1.bsc-vcomp-out.expected
+compile_verilog_fail_error_output BadSymDivZeroBSV.bsv G0142 1 mkBadSymRules "" mkBadSymRules.bsc-vcomp-out.expected
+compile_verilog_fail_error_output BadSymDivZeroBSV.bsv G0142 1 mkBadSymClock "" mkBadSymClock.bsc-vcomp-out.expected

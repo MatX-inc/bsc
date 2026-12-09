@@ -21,8 +21,8 @@
 //
 //
 // Size parameter requirements:
-//   TMax 8 k <= 65535 (size expression must fit in UInt 16)
-//   k >= 1 (required by module context)
+//   TMax#(8, k) <= 65535 (size expression must fit in UInt#(16))
+//   k >= 1 (required by module proviso)
 //
 //
 
@@ -89,7 +89,7 @@ module mkSymNumBH(CLK,
   wire [63 : 0] IF_10_MINUS_k_SLT_k_MINUS_10_THEN_k_MINUS_10_E_ETC__q4,
 		IF_8_ULT_k_THEN_k_ELSE_8__q5,
 		IF_IF_k_MINUS_11_BIT_63_THEN_NEG_k_MINUS_11_EL_ETC__q3,
-		IF_k_MINUS_11_BIT_63_EQ_0b0_THEN_IF_k_MINUS_11_ETC__q2,
+		IF_k_MINUS_11_BIT_63_THEN_NEG_IF_k_MINUS_11_BI_ETC__q2,
 		k_MINUS_11__q1;
 
   // value method getCmp
@@ -98,7 +98,7 @@ module mkSymNumBH(CLK,
 
   // value method getDiv
   assign getDiv =
-	     IF_k_MINUS_11_BIT_63_EQ_0b0_THEN_IF_k_MINUS_11_ETC__q2[15:0] ;
+	     IF_k_MINUS_11_BIT_63_THEN_NEG_IF_k_MINUS_11_BI_ETC__q2[15:0] ;
   assign RDY_getDiv = 1'd1 ;
 
   // value method getMod
@@ -126,24 +126,24 @@ module mkSymNumBH(CLK,
 	     ((k_MINUS_11__q1[63] ? -(k - 64'd11) : k - 64'd11) % 64'd3 ==
 	      64'd0) ?
 	       64'd0 :
-	       ((k_MINUS_11__q1[63] == 1'b0) ?
+	       (k_MINUS_11__q1[63] ?
+		  64'd3 -
+		  (k_MINUS_11__q1[63] ? -(k - 64'd11) : k - 64'd11) % 64'd3 :
 		  (k_MINUS_11__q1[63] ?
 		     -((k_MINUS_11__q1[63] ? -(k - 64'd11) : k - 64'd11) %
 		       64'd3) :
 		     (k_MINUS_11__q1[63] ? -(k - 64'd11) : k - 64'd11) %
-		     64'd3) :
-		  64'd3 -
-		  (k_MINUS_11__q1[63] ? -(k - 64'd11) : k - 64'd11) % 64'd3) ;
-  assign IF_k_MINUS_11_BIT_63_EQ_0b0_THEN_IF_k_MINUS_11_ETC__q2 =
-	     (k_MINUS_11__q1[63] == 1'b0) ?
-	       (k_MINUS_11__q1[63] ? -(k - 64'd11) : k - 64'd11) / 64'd3 :
-	       -((k_MINUS_11__q1[63] != 1'b0 &&
+		     64'd3)) ;
+  assign IF_k_MINUS_11_BIT_63_THEN_NEG_IF_k_MINUS_11_BI_ETC__q2 =
+	     k_MINUS_11__q1[63] ?
+	       -((k_MINUS_11__q1[63] &&
 		  (k_MINUS_11__q1[63] ? -(k - 64'd11) : k - 64'd11) % 64'd3 !=
 		  64'd0) ?
 		   (k_MINUS_11__q1[63] ? -(k - 64'd11) : k - 64'd11) / 64'd3 +
 		   64'd1 :
 		   (k_MINUS_11__q1[63] ? -(k - 64'd11) : k - 64'd11) /
-		   64'd3) ;
+		   64'd3) :
+	       (k_MINUS_11__q1[63] ? -(k - 64'd11) : k - 64'd11) / 64'd3 ;
   assign k_MINUS_11__q1 = k - 64'd11 ;
 endmodule  // mkSymNumBH
 

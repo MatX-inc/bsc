@@ -1,0 +1,26 @@
+checking package dependencies
+compiling BadSymDivZeroBSV.bsv
+code generation for mkDivShift starts
+Verilog file created: mkDivShift.v
+code generation for mkModNarrow starts
+Verilog file created: mkModNarrow.v
+code generation for mkLogMod starts
+Verilog file created: mkLogMod.v
+code generation for mkQuotMod12 starts
+Verilog file created: mkQuotMod12.v
+code generation for mkDivBitSel8 starts
+Verilog file created: mkDivBitSel8.v
+code generation for mkDivShiftOne starts
+Verilog file created: mkDivShiftOne.v
+code generation for mkMinDivNeg1 starts
+Verilog file created: mkMinDivNeg1.v
+code generation for sysBadMinDivNeg1 starts
+Error: "BadSymDivZeroBSV.bsv", line 102, column 18: (G0140)
+  Instantiation of size-parameterized module `mkMinDivNeg1' violates numeric
+  requirement `w >= 6' (size expression must fit in Int#(64)).
+  
+    Evaluated w = 5, which is less than 6.
+    Requirement originated at "BadSymDivZeroBSV.bsv", line 98, column 36.
+  During elaboration of `bad' at "BadSymDivZeroBSV.bsv", line 102, column 18.
+  During elaboration of `sysBadMinDivNeg1' at "BadSymDivZeroBSV.bsv", line
+  101, column 8.

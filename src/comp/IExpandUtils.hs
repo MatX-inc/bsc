@@ -56,8 +56,9 @@ module IExpandUtils(
         newIStateLoc, newIStateLocForRule,
         isNoInlinedFunc, isAggressive, setAggressive,
         getPragmas, setPragmas,
-        getSizeDomain, setSizeDomain, recordSizeReqG,
-        getSymCmpIfs, setSymCmpIfs,
+        getSizeDomain, setSizeDomain, getBranchSizeDomain,
+        getBranchHeapFloor, withBranchFacts, recordSizeReqG,
+        getSymCmpIfs, setSymCmpIfs, getSymCmpVisits, setSymCmpVisits,
         cleanupFinalRules,
         heapCellToHExpr,
         canLiftCond,
@@ -89,8 +90,9 @@ import Error(internalError, EMsg, ErrMsg(..), ErrorHandle, MsgContext,
              bsError, bsWarning, bsErrorWithContext, bsWarningWithContext,
              bsErrorWithContextNoExit, exitFail, closeOpenHandles)
 import Position
-import ASize(SizeReq(..), freeSizeVars)
-import SizeDomain(SizeDomain, sdParams, sdParamSet, emptySizeDomain, recordReq, getSizeReqs)
+import ASize(SizeReq(..), SizeFact(..), freeSizeVars)
+import SizeDomain(SizeDomain, CmpOp(..), sdParams, sdParamSet, emptySizeDomain,
+                  addSizeFacts, isDomainEmpty, decideCmp, recordReq, getSizeReqs)
 import SymTab(SymTab, getIfcFlatMethodNames)
 import PreStrings(s_unnamed)
 import FStringCompat
@@ -623,9 +625,17 @@ data GState = GState {
 
         -- symbolic size domain and accumulated requirements for the module being elaborated
         g_size_domain :: !SizeDomain,
+        -- scoped symbolic Integer branch facts (active inside doIf / evalStaticOp PrimIf arms)
+        g_branch_facts :: ![SizeFact],
+        -- cached SizeDomain with g_branch_facts propagated (Nothing when g_branch_facts is empty)
+        g_branch_sd :: !(Maybe SizeDomain),
+        -- heap pointer floor when inside branch-refined evaluation (prevents mutating outer cells)
+        g_branch_heap_floor :: !(Maybe HeapPointer),
         -- active PrimIf positions guarded by undecided symbolic Integer comparisons
         -- (detects recursive static loops over valueOf(w) without diverging)
-        g_sym_cmp_ifs :: !(M.Map Position (Int, HExpr))
+        g_sym_cmp_ifs :: !(M.Map Position (Int, HExpr)),
+        -- total active sub-visits under each guarded PrimIf position
+        g_sym_cmp_visits :: !(M.Map Position Int)
         }
 
 initGState :: ErrorHandle -> Flags ->
@@ -687,7 +697,11 @@ initGState errh flags symt alldefs atf_cache defId is_noinlined_func pps =
                       aggressive_cond = aggImpConds flags,
                       atfCache = atf_cache,
                       g_size_domain = emptySizeDomain,
-                      g_sym_cmp_ifs = M.empty
+                      g_branch_facts = [],
+                      g_branch_sd = Nothing,
+                      g_branch_heap_floor = Nothing,
+                      g_sym_cmp_ifs = M.empty,
+                      g_sym_cmp_visits = M.empty
  }
     in  gs
 
@@ -695,7 +709,46 @@ getSizeDomain :: G SizeDomain
 getSizeDomain = gets g_size_domain
 
 setSizeDomain :: SizeDomain -> G ()
-setSizeDomain sd = modify (\s -> s { g_size_domain = sd })
+setSizeDomain sd = modify (\s -> s { g_size_domain = sd
+                                   , g_branch_sd = if null (g_branch_facts s)
+                                                   then Nothing
+                                                   else Just (addSizeFacts (g_branch_facts s) sd) })
+
+getBranchSizeDomain :: G SizeDomain
+getBranchSizeDomain = do
+    s <- get
+    case g_branch_sd s of
+      Just bsd -> return bsd
+      Nothing  -> return (g_size_domain s)
+
+getBranchHeapFloor :: G (Maybe HeapPointer)
+getBranchHeapFloor = gets g_branch_heap_floor
+
+withBranchFacts :: [SizeFact] -> G a -> G a
+withBranchFacts [] act = act
+withBranchFacts newFs act = do
+    s0 <- get
+    let oldFs    = g_branch_facts s0
+        oldBsd   = g_branch_sd s0
+        oldFloor = g_branch_heap_floor s0
+        curHp    = hp s0
+        newFloor = Just (case oldFloor of { Just f -> max f curHp; Nothing -> curHp })
+        allFs    = newFs ++ oldFs
+        bsd      = addSizeFacts allFs (g_size_domain s0)
+    put s0 { g_branch_facts      = allFs
+           , g_branch_sd         = Just bsd
+           , g_branch_heap_floor = newFloor
+           }
+    res <- act
+    modify (\s1 -> s1 { g_branch_facts      = oldFs
+                      , g_branch_sd         = if null oldFs
+                                              then Nothing
+                                              else case oldBsd of
+                                                     Just _  -> Just (addSizeFacts oldFs (g_size_domain s1))
+                                                     Nothing -> Nothing
+                      , g_branch_heap_floor = oldFloor
+                      })
+    return res
 
 getSymCmpIfs :: G (M.Map Position (Int, HExpr))
 getSymCmpIfs = gets g_sym_cmp_ifs
@@ -703,14 +756,26 @@ getSymCmpIfs = gets g_sym_cmp_ifs
 setSymCmpIfs :: M.Map Position (Int, HExpr) -> G ()
 setSymCmpIfs m = modify (\s -> s { g_sym_cmp_ifs = m })
 
+getSymCmpVisits :: G (M.Map Position Int)
+getSymCmpVisits = gets g_sym_cmp_visits
+
+setSymCmpVisits :: M.Map Position Int -> G ()
+setSymCmpVisits m = modify (\s -> s { g_sym_cmp_visits = m })
+
 recordSizeReqG :: SizeReq -> G ()
 recordSizeReqG req = do
-    sd <- getSizeDomain
-    case recordReq req sd of
-      Right sd' -> setSizeDomain sd'
-      Left bad  -> do
-          modName <- getModuleName
-          errG (sr_pos bad, ESizeRequirementImpossible modName [ppReadable bad])
+    s <- get
+    let sd = g_size_domain s
+    case g_branch_sd s of
+      Just bsd
+        | isDomainEmpty bsd -> return ()
+        | decideCmp bsd CmpLE (sr_rhs req) (sr_lhs req) == Just True -> return ()
+      _ ->
+        case recordReq req sd of
+          Right sd' -> setSizeDomain sd'
+          Left bad  -> do
+              modName <- getModuleName
+              errG (sr_pos bad, ESizeRequirementImpossible modName [ppReadable bad])
 
 data GOutput a = GOutput { go_clock_domains :: [(ClockDomain, [HClock])],
                            go_resets   :: [HReset],
@@ -870,7 +935,9 @@ step i = do s <- get
               let m = maxStep (ro s)
               -- can only hit the max step if we would issue a warning
               if (check && c == m) then
-                errG (getIdPosition i, ETooManySteps (pfpString i) (itos m))
+                case M.elems (g_sym_cmp_ifs s) of
+                  ((_, firstCmp) : _) -> eNoNF firstCmp
+                  [] -> errG (getIdPosition i, ETooManySteps (pfpString i) (itos m))
                else do let w_i = stepWarnInterval (ro s)
                        let w' = w + w_i
                        when (badEvaluation s) $

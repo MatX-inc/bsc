@@ -271,4 +271,30 @@ compare_compile_output SymNumericExprsBH.bs
 compare_verilog_modules {mkSymNumBH sysSymNumericExprsBH}
 compare_bluesim_link_output sysSymNumericExprsBH
 elaborate_verilog_defaults_pass mkSymNumBH
->>>>>>> 4995b6284 (Support polymorphic Integer div/mod/quot/rem, min/max/abs, and hardware comparisons on size parameters)
+
+# =========================================================================
+# 15. Symbolic numeric expressions round-2 regressions: mod==0, abs index,
+#     signed INT64_MIN, finite loops/recursion, guarded branches, deep alt
+#     min/max, $clog2(signed div) localparam, signed-diff SAT disjointness,
+#     small exponents, negative-const 64-bit param div, 5-level nested div
+# =========================================================================
+
+test_c_veri_bsv_modules SymNumReviewBSV {mkModZeroCheck mkAbsBitIdx mkSignedMinCmp mkFiniteLoopRec mkGuardedBranch mkDeepAltMinMax mkLogSignedDiv mkSatSignedDiff mkSymExpSmall mkNegConstParamDiv mkNestedDivParam}
+foreach m {mkModZeroCheck mkAbsBitIdx mkSignedMinCmp mkFiniteLoopRec mkGuardedBranch mkDeepAltMinMax mkLogSignedDiv mkSatSignedDiff mkSymExpSmall mkNegConstParamDiv mkNestedDivParam} {
+    elaborate_verilog_defaults_pass $m
+}
+if { $vtest == 1 } {
+    find_n_warning SymNumReviewBSV.bsv.bsc-vcomp-out G0010 0
+    find_n_warning SymNumReviewBSV.bsv.bsc-vcomp-out G0036 0
+    find_n_warning SymNumReviewBSV.bsv.bsc-vcomp-out G0117 0
+    # Verify $clog2(div(10 - w, 2)) uses localparam helpers, never 64-bit wire nets.
+    find_n_strings mkLogSignedDiv.v "localparam" 2
+    find_n_strings mkLogSignedDiv.v {wire \[63} 0
+}
+erase SymNumReviewBSV.bo
+compile_verilog_pass SymNumReviewBSV.bsv "" "-sat-stp"
+if { $vtest == 1 } {
+    find_n_warning SymNumReviewBSV.bsv.bsc-vcomp-out G0010 0
+    find_n_warning SymNumReviewBSV.bsv.bsc-vcomp-out G0036 0
+    find_n_warning SymNumReviewBSV.bsv.bsc-vcomp-out G0117 0
+}

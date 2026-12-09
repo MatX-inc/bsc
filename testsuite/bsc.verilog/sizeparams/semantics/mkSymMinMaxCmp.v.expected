@@ -233,10 +233,7 @@ module mkSymMinMaxCmp(CLK,
   assign RDY_getAbsDiff = 1'd1 ;
 
   // value method getSignDiff
-  assign getSignDiff =
-	     ((a - b ^ 64'h8000000000000000) < 64'h8000000000000000) ?
-	       8'd255 :
-	       8'd1 ;
+  assign getSignDiff = (a < b) ? 8'd255 : 8'd1 ;
   assign RDY_getSignDiff = 1'd1 ;
 
   // value method getOrd
@@ -254,9 +251,7 @@ module mkSymMinMaxCmp(CLK,
   assign RDY_cmpFlags = 1'd1 ;
 
   // value method signedLt
-  assign signedLt =
-	     (a - 64'd10 ^ 64'h8000000000000000) <
-	     (b - 64'd10 ^ 64'h8000000000000000) ;
+  assign signedLt = a < b ;
   assign RDY_signedLt = 1'd1 ;
 
   // value method muxVal

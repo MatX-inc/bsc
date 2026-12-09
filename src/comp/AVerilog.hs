@@ -530,7 +530,8 @@ aVerilog' errh flags pps aspack ffmap defaultSizeMap =
 
         -- separate localparam helpers (emitted in dependency order before
         -- submodule instantiations) from wire/reg defs
-        (localparam_ds, wire_ds) = partition (defPropsIsLocalParam . adef_props) ds
+        (localparam_ds_raw, wire_ds) = partition (defPropsIsLocalParam . adef_props) ds
+        localparam_ds = tsortADefs localparam_ds_raw
         localparam_decls_group =
             vGroupWithComment False (concatMap vDef localparam_ds)
                               ["local parameter helpers"]

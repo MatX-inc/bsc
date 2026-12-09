@@ -5,7 +5,7 @@ Error: "Prelude.bs", line 1466, column 34: (G0142)
   Elaboration-time value of type `Prelude.Bit 1' depends on synthesized size
   parameter `n' and cannot be evaluated statically.
   
-  PrimIntegerLT (n - 1) 0
+  PrimIntegerLT n 1
 
   
   Elaboration-time decisions (such as static loops, conditional instantiation,

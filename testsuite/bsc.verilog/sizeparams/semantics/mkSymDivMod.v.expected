@@ -82,13 +82,14 @@
 //   b <= 9223372036854775813 (intermediate integer subexpression must fit in 64 bits)
 //   a >= 4 (required by module proviso)
 //   a >= TLog#(0 - div(0 - a, 3)) + 1 (size expression must fit in Int#(a))
+//   a >= a / 2 + 1 (bit-slice bounds must be valid)
 //   a >= TLog#(TMax#(1, 2 * div(a - 11, 3) + 1)) (size expression must fit in Int#(a))
 //   b >= 1 (required by module proviso)
 //   div(a, -3) + 32768 >= 0 (size expression must fit in Int#(16))
 //   div(a - 11, b - 6) + 32768 >= 0 (size expression must fit in Int#(16))
 //   a / -3 + 32768 >= 0 (size expression must fit in Int#(16))
 //   (a - 11) / (b - 6) + 32768 >= 0 (size expression must fit in Int#(16))
-//   b - 6 /= 0 (quot operand must be in domain)
+//   b - 6 must be non-zero (divisor of quot)
 //
 //
 
@@ -297,16 +298,16 @@ module mkSymDivMod(CLK,
   output RDY_midBit;
 
   // local parameter helpers
-  localparam [63 : 0] a_MINUS_11__q23 = a - 64'd11;
-  localparam [63 : 0] IF_a_MINUS_113_BIT_63_EQ_0b0_THEN_IF_a_MINUS_1_ETC__q24 =
-      (a_MINUS_11__q23[63] == 1'b0) ?
-	(a_MINUS_11__q23[63] ? -(a - 64'd11) : a - 64'd11) / 64'd3 :
-	-((a_MINUS_11__q23[63] != 1'b0 &&
-	   (a_MINUS_11__q23[63] ? -(a - 64'd11) : a - 64'd11) % 64'd3 !=
+  localparam [63 : 0] a_MINUS_11__q22 = a - 64'd11;
+  localparam [63 : 0] IF_a_MINUS_11_BIT_63_THEN_NEG_IF_a_MINUS_11_BI_ETC___d13 =
+      a_MINUS_11__q22[63] ?
+	-((a_MINUS_11__q22[63] &&
+	   (a_MINUS_11__q22[63] ? -(a - 64'd11) : a - 64'd11) % 64'd3 !=
 	   64'd0) ?
-	    (a_MINUS_11__q23[63] ? -(a - 64'd11) : a - 64'd11) / 64'd3 +
+	    (a_MINUS_11__q22[63] ? -(a - 64'd11) : a - 64'd11) / 64'd3 +
 	    64'd1 :
-	    (a_MINUS_11__q23[63] ? -(a - 64'd11) : a - 64'd11) / 64'd3);
+	    (a_MINUS_11__q22[63] ? -(a - 64'd11) : a - 64'd11) / 64'd3) :
+	(a_MINUS_11__q22[63] ? -(a - 64'd11) : a - 64'd11) / 64'd3;
 
   // signals for module outputs
   wire [a - 1 : 0] dNegSymW, dSymW;
@@ -366,37 +367,31 @@ module mkSymDivMod(CLK,
   wire rDivInit$EN;
 
   // remaining internal signals
-  wire [a + 63 : 0] SEXT_IF_NEG_a2_BIT_63_EQ_0b0_THEN_IF_NEG_a2_BI_ETC__q14,
-		    SEXT_IF_NOT_a_MINUS_11_BIT_63_EQ_3_BIT_63_0_1__ETC__q19;
-  wire [79 : 0] NEG_a__q11, a_MINUS_11__q10;
-  wire [63 : 0] IF_18446744073709551613_BIT_63_1_THEN_NEG_1844_ETC___d35,
-		IF_IF_a_BIT_63_0_THEN_NEG_a_2_ELSE_a_3_REM_IF__ETC__q21,
-		IF_IF_a_MINUS_11_BIT_63_THEN_NEG_a_MINUS_11_EL_ETC__q20,
-		IF_IF_a_MINUS_11_BIT_63_THEN_NEG_a_MINUS_11_EL_ETC__q22,
-		IF_NEG_a2_BIT_63_EQ_0b0_THEN_IF_NEG_a2_BIT_63__ETC__q13,
-		IF_NOT_a_BIT_63_0_EQ_18446744073709551613_BIT__ETC___d54,
-		IF_NOT_a_MINUS_11_BIT_63_EQ_3_BIT_63_0_1_THEN__ETC___d24,
-		IF_NOT_a_MINUS_11_BIT_63_EQ_b_MINUS_6_6_BIT_63_ETC___d78,
-		IF_a_BIT_63_0_THEN_NEG_IF_a_BIT_63_0_THEN_NEG__ETC___d43,
-		IF_a_BIT_63_0_THEN_NEG_a_2_ELSE_a_3_QUOT_IF_18_ETC___d38,
-		IF_a_BIT_63_0_THEN_NEG_a_2_ELSE_a_3_REM_IF_184_ETC___d41,
-		IF_a_BIT_63_EQ_0b1_THEN_IF_a_BIT_63_0_THEN_NEG_ETC__q17,
-		IF_a_BIT_63_EQ_0b1_THEN_IF_a_BIT_63_0_THEN_NEG_ETC__q18,
-		IF_a_BIT_63_THEN_NEG_a_ELSE_a__q16,
-		IF_a_MINUS_11_BIT_63_EQ_0b0_THEN_IF_a_MINUS_11_ETC__q4,
-		IF_a_MINUS_11_BIT_63_EQ_b_MINUS_6_BIT_63_THEN__ETC__q6,
-		IF_a_MINUS_11_BIT_63_EQ_b_MINUS_6_BIT_63_THEN__ETC__q7,
-		IF_a_MINUS_11_BIT_63_THEN_NEG_IF_a_MINUS_11_BI_ETC___d17,
-		IF_a_MINUS_11_BIT_63_THEN_NEG_IF_a_MINUS_11_BI_ETC___d67,
-		NEG_IF_NOT_a_BIT_63_0_EQ_18446744073709551613__ETC___d49,
-		NEG_a__q12,
+  wire [a + 63 : 0] SEXT_IF_NEG_a4_BIT_63_THEN_NEG_IF_NEG_a4_BIT_6_ETC__q16,
+		    SEXT_IF_a_MINUS_11_6_BIT_63_7_THEN_NEG_IF_a_MI_ETC__q20;
+  wire [79 : 0] NEG_a__q18, a_MINUS_11__q17;
+  wire [63 : 0] IF_IF_a_BIT_63_THEN_NEG_a_ELSE_a_REM_3_EQ_0_TH_ETC__q10,
+		IF_IF_a_MINUS_11_BIT_63_THEN_NEG_a_MINUS_11_EL_ETC__q21,
+		IF_IF_a_MINUS_11_BIT_63_THEN_NEG_a_MINUS_11_EL_ETC__q23,
+		IF_NEG_a4_BIT_63_THEN_NEG_IF_NEG_a4_BIT_63_AND_ETC__q15,
+		IF_NOT_a_MINUS_11_6_BIT_63_7_EQ_b_MINUS_6_8_BI_ETC___d80,
+		IF_a_BIT_63_THEN_IF_a_BIT_63_THEN_NEG_a_ELSE_a_ETC__q5,
+		IF_a_BIT_63_THEN_IF_a_BIT_63_THEN_NEG_a_ELSE_a_ETC__q9,
+		IF_a_BIT_63_THEN_NEG_IF_a_BIT_63_THEN_NEG_a_EL_ETC__q6,
+		IF_a_MINUS_11_6_BIT_63_7_THEN_NEG_IF_a_MINUS_1_ETC___d25,
+		IF_a_MINUS_11_6_BIT_63_7_THEN_NEG_IF_a_MINUS_1_ETC___d32,
+		IF_a_MINUS_11_6_BIT_63_7_THEN_NEG_IF_a_MINUS_1_ETC___d69,
+		IF_a_MINUS_11_BIT_63_EQ_b_MINUS_6_BIT_63_THEN__ETC__q11,
+		IF_a_MINUS_11_BIT_63_EQ_b_MINUS_6_BIT_63_THEN__ETC__q8,
+		IF_a_MINUS_11_BIT_63_THEN_NEG_IF_a_MINUS_11_BI_ETC__q4,
+		NEG_a__q14,
 		a_MINUS_11__q3,
-		a_QUOT_2__q15,
+		a_QUOT_2__q19,
 		a_QUOT_3__q1,
-		a_QUOT_b__q8,
+		a_QUOT_b__q12,
 		a_REM_3__q2,
-		a_REM_b__q9,
-		b_MINUS_6__q5;
+		a_REM_b__q13,
+		b_MINUS_6__q7;
 
   // value method qPP
   assign qPP = a_QUOT_3__q1[15:0] ;
@@ -415,121 +410,120 @@ module mkSymDivMod(CLK,
   assign RDY_mPP = 1'd1 ;
 
   // value method qNP
-  assign qNP = IF_a_MINUS_11_BIT_63_EQ_0b0_THEN_IF_a_MINUS_11_ETC__q4[15:0] ;
+  assign qNP = IF_a_MINUS_11_BIT_63_THEN_NEG_IF_a_MINUS_11_BI_ETC__q4[15:0] ;
   assign RDY_qNP = 1'd1 ;
 
   // value method rNP
   assign rNP =
-	     IF_a_MINUS_11_BIT_63_THEN_NEG_IF_a_MINUS_11_BI_ETC___d17[15:0] ;
+	     IF_a_MINUS_11_6_BIT_63_7_THEN_NEG_IF_a_MINUS_1_ETC___d25[15:0] ;
   assign RDY_rNP = 1'd1 ;
 
   // value method dNP
   assign dNP =
-	     IF_NOT_a_MINUS_11_BIT_63_EQ_3_BIT_63_0_1_THEN__ETC___d24[15:0] ;
+	     IF_a_MINUS_11_6_BIT_63_7_THEN_NEG_IF_a_MINUS_1_ETC___d32[15:0] ;
   assign RDY_dNP = 1'd1 ;
 
   // value method mNP
-  assign mNP = IF_IF_a_MINUS_11_BIT_63_THEN_NEG_a_MINUS_11_EL_ETC__q20[15:0] ;
+  assign mNP = IF_IF_a_MINUS_11_BIT_63_THEN_NEG_a_MINUS_11_EL_ETC__q21[15:0] ;
   assign RDY_mNP = 1'd1 ;
 
   // value method qPN
-  assign qPN = IF_a_BIT_63_EQ_0b1_THEN_IF_a_BIT_63_0_THEN_NEG_ETC__q17[15:0] ;
+  assign qPN = IF_a_BIT_63_THEN_IF_a_BIT_63_THEN_NEG_a_ELSE_a_ETC__q5[15:0] ;
   assign RDY_qPN = 1'd1 ;
 
   // value method rPN
-  assign rPN =
-	     IF_a_BIT_63_0_THEN_NEG_IF_a_BIT_63_0_THEN_NEG__ETC___d43[15:0] ;
+  assign rPN = IF_a_BIT_63_THEN_NEG_IF_a_BIT_63_THEN_NEG_a_EL_ETC__q6[15:0] ;
   assign RDY_rPN = 1'd1 ;
 
   // value method dPN
-  assign dPN = IF_a_BIT_63_EQ_0b1_THEN_IF_a_BIT_63_0_THEN_NEG_ETC__q18[15:0] ;
+  assign dPN = IF_a_BIT_63_THEN_IF_a_BIT_63_THEN_NEG_a_ELSE_a_ETC__q9[15:0] ;
   assign RDY_dPN = 1'd1 ;
 
   // value method mPN
-  assign mPN = IF_IF_a_BIT_63_0_THEN_NEG_a_2_ELSE_a_3_REM_IF__ETC__q21[15:0] ;
+  assign mPN = IF_IF_a_BIT_63_THEN_NEG_a_ELSE_a_REM_3_EQ_0_TH_ETC__q10[15:0] ;
   assign RDY_mPN = 1'd1 ;
 
   // value method qNN
-  assign qNN = IF_a_MINUS_11_BIT_63_EQ_b_MINUS_6_BIT_63_THEN__ETC__q6[15:0] ;
+  assign qNN = IF_a_MINUS_11_BIT_63_EQ_b_MINUS_6_BIT_63_THEN__ETC__q8[15:0] ;
   assign RDY_qNN = 1'd1 ;
 
   // value method rNN
   assign rNN =
-	     IF_a_MINUS_11_BIT_63_THEN_NEG_IF_a_MINUS_11_BI_ETC___d67[15:0] ;
+	     IF_a_MINUS_11_6_BIT_63_7_THEN_NEG_IF_a_MINUS_1_ETC___d69[15:0] ;
   assign RDY_rNN = 1'd1 ;
 
   // value method dNN
-  assign dNN = IF_a_MINUS_11_BIT_63_EQ_b_MINUS_6_BIT_63_THEN__ETC__q7[15:0] ;
+  assign dNN = IF_a_MINUS_11_BIT_63_EQ_b_MINUS_6_BIT_63_THEN__ETC__q11[15:0] ;
   assign RDY_dNN = 1'd1 ;
 
   // value method mNN
-  assign mNN = IF_IF_a_MINUS_11_BIT_63_THEN_NEG_a_MINUS_11_EL_ETC__q22[15:0] ;
+  assign mNN = IF_IF_a_MINUS_11_BIT_63_THEN_NEG_a_MINUS_11_EL_ETC__q23[15:0] ;
   assign RDY_mNN = 1'd1 ;
 
   // value method qSym
-  assign qSym = a_QUOT_b__q8[15:0] ;
+  assign qSym = a_QUOT_b__q12[15:0] ;
   assign RDY_qSym = 1'd1 ;
 
   // value method rSym
-  assign rSym = a_REM_b__q9[15:0] ;
+  assign rSym = a_REM_b__q13[15:0] ;
   assign RDY_rSym = 1'd1 ;
 
   // value method dSym
-  assign dSym = a_QUOT_b__q8[15:0] ;
+  assign dSym = a_QUOT_b__q12[15:0] ;
   assign RDY_dSym = 1'd1 ;
 
   // value method mSym
-  assign mSym = a_REM_b__q9[15:0] ;
+  assign mSym = a_REM_b__q13[15:0] ;
   assign RDY_mSym = 1'd1 ;
 
   // value method dWide
   assign dWide =
-	     (a_MINUS_11__q10[79] == 1'b0) ?
-	       (a_MINUS_11__q10[79] ?
-		  -({ 16'd0, a } - 80'd11) :
-		  { 16'd0, a } - 80'd11) /
-	       80'd3 :
-	       -((a_MINUS_11__q10[79] != 1'b0 &&
-		  (a_MINUS_11__q10[79] ?
+	     a_MINUS_11__q17[79] ?
+	       -((a_MINUS_11__q17[79] &&
+		  (a_MINUS_11__q17[79] ?
 		     -({ 16'd0, a } - 80'd11) :
 		     { 16'd0, a } - 80'd11) %
 		  80'd3 !=
 		  80'd0) ?
-		   (a_MINUS_11__q10[79] ?
+		   (a_MINUS_11__q17[79] ?
 		      -({ 16'd0, a } - 80'd11) :
 		      { 16'd0, a } - 80'd11) /
 		   80'd3 +
 		   80'd1 :
-		   (a_MINUS_11__q10[79] ?
+		   (a_MINUS_11__q17[79] ?
 		      -({ 16'd0, a } - 80'd11) :
 		      { 16'd0, a } - 80'd11) /
-		   80'd3) ;
+		   80'd3) :
+	       (a_MINUS_11__q17[79] ?
+		  -({ 16'd0, a } - 80'd11) :
+		  { 16'd0, a } - 80'd11) /
+	       80'd3 ;
   assign RDY_dWide = 1'd1 ;
 
   // value method dSymW
   assign dSymW =
-	     SEXT_IF_NOT_a_MINUS_11_BIT_63_EQ_3_BIT_63_0_1__ETC__q19[a -
+	     SEXT_IF_a_MINUS_11_6_BIT_63_7_THEN_NEG_IF_a_MI_ETC__q20[a -
 								     1:0] ;
   assign RDY_dSymW = 1'd1 ;
 
   // value method dNegWide
   assign dNegWide =
-	     (NEG_a__q11[79] == 1'b0) ?
-	       (NEG_a__q11[79] ? -(-{ 16'd0, a }) : -{ 16'd0, a }) / 80'd3 :
-	       -((NEG_a__q11[79] != 1'b0 &&
-		  (NEG_a__q11[79] ? -(-{ 16'd0, a }) : -{ 16'd0, a }) %
+	     NEG_a__q18[79] ?
+	       -((NEG_a__q18[79] &&
+		  (NEG_a__q18[79] ? -(-{ 16'd0, a }) : -{ 16'd0, a }) %
 		  80'd3 !=
 		  80'd0) ?
-		   (NEG_a__q11[79] ? -(-{ 16'd0, a }) : -{ 16'd0, a }) /
+		   (NEG_a__q18[79] ? -(-{ 16'd0, a }) : -{ 16'd0, a }) /
 		   80'd3 +
 		   80'd1 :
-		   (NEG_a__q11[79] ? -(-{ 16'd0, a }) : -{ 16'd0, a }) /
-		   80'd3) ;
+		   (NEG_a__q18[79] ? -(-{ 16'd0, a }) : -{ 16'd0, a }) /
+		   80'd3) :
+	       (NEG_a__q18[79] ? -(-{ 16'd0, a }) : -{ 16'd0, a }) / 80'd3 ;
   assign RDY_dNegWide = 1'd1 ;
 
   // value method dNegSymW
   assign dNegSymW =
-	     SEXT_IF_NEG_a2_BIT_63_EQ_0b0_THEN_IF_NEG_a2_BI_ETC__q14[a -
+	     SEXT_IF_NEG_a4_BIT_63_THEN_NEG_IF_NEG_a4_BIT_6_ETC__q16[a -
 								     1:0] ;
   assign RDY_dNegSymW = 1'd1 ;
 
@@ -538,7 +532,7 @@ module mkSymDivMod(CLK,
   assign RDY_divInit = 1'd1 ;
 
   // value method midBit
-  assign midBit = midBit_x[a_QUOT_2__q15[31:0]] ;
+  assign midBit = midBit_x[a_QUOT_2__q19[31:0]] ;
   assign RDY_midBit = 1'd1 ;
 
   // register rDivInit
@@ -546,134 +540,114 @@ module mkSymDivMod(CLK,
   assign rDivInit$EN = 1'b0 ;
 
   // remaining internal signals
-  assign IF_18446744073709551613_BIT_63_1_THEN_NEG_1844_ETC___d35 =
-	     -64'hFFFFFFFFFFFFFFFD ;
-  assign IF_IF_a_BIT_63_0_THEN_NEG_a_2_ELSE_a_3_REM_IF__ETC__q21 =
-	     (IF_a_BIT_63_0_THEN_NEG_a_2_ELSE_a_3_REM_IF_184_ETC___d41 ==
-	      64'd0) ?
+  assign IF_IF_a_BIT_63_THEN_NEG_a_ELSE_a_REM_3_EQ_0_TH_ETC__q10 =
+	     ((a[63] ? -a : a) % 64'd3 == 64'd0) ?
 	       64'd0 :
-	       IF_NOT_a_BIT_63_0_EQ_18446744073709551613_BIT__ETC___d54 ;
-  assign IF_IF_a_MINUS_11_BIT_63_THEN_NEG_a_MINUS_11_EL_ETC__q20 =
+	       (a[63] ?
+		  (a[63] ?
+		     -((a[63] ? -a : a) % 64'd3) :
+		     (a[63] ? -a : a) % 64'd3) :
+		  (a[63] ? -a : a) % 64'd3 - 64'd3) ;
+  assign IF_IF_a_MINUS_11_BIT_63_THEN_NEG_a_MINUS_11_EL_ETC__q21 =
 	     ((a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) % 64'd3 ==
 	      64'd0) ?
 	       64'd0 :
-	       ((a_MINUS_11__q3[63] == 1'b0) ?
-		  IF_a_MINUS_11_BIT_63_THEN_NEG_IF_a_MINUS_11_BI_ETC___d17 :
+	       (a_MINUS_11__q3[63] ?
 		  64'd3 -
-		  (a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) % 64'd3) ;
-  assign IF_IF_a_MINUS_11_BIT_63_THEN_NEG_a_MINUS_11_EL_ETC__q22 =
+		  (a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) % 64'd3 :
+		  IF_a_MINUS_11_6_BIT_63_7_THEN_NEG_IF_a_MINUS_1_ETC___d25) ;
+  assign IF_IF_a_MINUS_11_BIT_63_THEN_NEG_a_MINUS_11_EL_ETC__q23 =
 	     ((a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) %
-	      (b_MINUS_6__q5[63] ? -(b - 64'd6) : b - 64'd6) ==
+	      (b_MINUS_6__q7[63] ? -(b - 64'd6) : b - 64'd6) ==
 	      64'd0) ?
 	       64'd0 :
-	       IF_NOT_a_MINUS_11_BIT_63_EQ_b_MINUS_6_6_BIT_63_ETC___d78 ;
-  assign IF_NEG_a2_BIT_63_EQ_0b0_THEN_IF_NEG_a2_BIT_63__ETC__q13 =
-	     (NEG_a__q12[63] == 1'b0) ?
-	       (NEG_a__q12[63] ? -(-a) : -a) / 64'd3 :
-	       -((NEG_a__q12[63] != 1'b0 &&
-		  (NEG_a__q12[63] ? -(-a) : -a) % 64'd3 != 64'd0) ?
-		   (NEG_a__q12[63] ? -(-a) : -a) / 64'd3 + 64'd1 :
-		   (NEG_a__q12[63] ? -(-a) : -a) / 64'd3) ;
-  assign IF_NOT_a_BIT_63_0_EQ_18446744073709551613_BIT__ETC___d54 =
-	     (a[63] == 1'b1) ?
-	       IF_a_BIT_63_0_THEN_NEG_IF_a_BIT_63_0_THEN_NEG__ETC___d43 :
-	       IF_a_BIT_63_0_THEN_NEG_a_2_ELSE_a_3_REM_IF_184_ETC___d41 -
-	       IF_18446744073709551613_BIT_63_1_THEN_NEG_1844_ETC___d35 ;
-  assign IF_NOT_a_MINUS_11_BIT_63_EQ_3_BIT_63_0_1_THEN__ETC___d24 =
-	     (a_MINUS_11__q3[63] == 1'b0) ?
-	       (a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) / 64'd3 :
-	       -((a_MINUS_11__q3[63] != 1'b0 &&
+	       IF_NOT_a_MINUS_11_6_BIT_63_7_EQ_b_MINUS_6_8_BI_ETC___d80 ;
+  assign IF_NEG_a4_BIT_63_THEN_NEG_IF_NEG_a4_BIT_63_AND_ETC__q15 =
+	     NEG_a__q14[63] ?
+	       -((NEG_a__q14[63] &&
+		  (NEG_a__q14[63] ? -(-a) : -a) % 64'd3 != 64'd0) ?
+		   (NEG_a__q14[63] ? -(-a) : -a) / 64'd3 + 64'd1 :
+		   (NEG_a__q14[63] ? -(-a) : -a) / 64'd3) :
+	       (NEG_a__q14[63] ? -(-a) : -a) / 64'd3 ;
+  assign IF_NOT_a_MINUS_11_6_BIT_63_7_EQ_b_MINUS_6_8_BI_ETC___d80 =
+	     (a_MINUS_11__q3[63] == b_MINUS_6__q7[63]) ?
+	       IF_a_MINUS_11_6_BIT_63_7_THEN_NEG_IF_a_MINUS_1_ETC___d69 :
+	       (b_MINUS_6__q7[63] ?
+		  (a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) %
+		  (b_MINUS_6__q7[63] ? -(b - 64'd6) : b - 64'd6) -
+		  (b_MINUS_6__q7[63] ? -(b - 64'd6) : b - 64'd6) :
+		  (b_MINUS_6__q7[63] ? -(b - 64'd6) : b - 64'd6) -
+		  (a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) %
+		  (b_MINUS_6__q7[63] ? -(b - 64'd6) : b - 64'd6)) ;
+  assign IF_a_BIT_63_THEN_IF_a_BIT_63_THEN_NEG_a_ELSE_a_ETC__q5 =
+	     a[63] ? (a[63] ? -a : a) / 64'd3 : -((a[63] ? -a : a) / 64'd3) ;
+  assign IF_a_BIT_63_THEN_IF_a_BIT_63_THEN_NEG_a_ELSE_a_ETC__q9 =
+	     a[63] ?
+	       (a[63] ? -a : a) / 64'd3 :
+	       -((!a[63] && (a[63] ? -a : a) % 64'd3 != 64'd0) ?
+		   (a[63] ? -a : a) / 64'd3 + 64'd1 :
+		   (a[63] ? -a : a) / 64'd3) ;
+  assign IF_a_BIT_63_THEN_NEG_IF_a_BIT_63_THEN_NEG_a_EL_ETC__q6 =
+	     a[63] ? -((a[63] ? -a : a) % 64'd3) : (a[63] ? -a : a) % 64'd3 ;
+  assign IF_a_MINUS_11_6_BIT_63_7_THEN_NEG_IF_a_MINUS_1_ETC___d25 =
+	     a_MINUS_11__q3[63] ?
+	       -((a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) % 64'd3) :
+	       (a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) % 64'd3 ;
+  assign IF_a_MINUS_11_6_BIT_63_7_THEN_NEG_IF_a_MINUS_1_ETC___d32 =
+	     a_MINUS_11__q3[63] ?
+	       -((a_MINUS_11__q3[63] &&
 		  (a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) % 64'd3 !=
 		  64'd0) ?
 		   (a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) / 64'd3 +
 		   64'd1 :
 		   (a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) /
-		   64'd3) ;
-  assign IF_NOT_a_MINUS_11_BIT_63_EQ_b_MINUS_6_6_BIT_63_ETC___d78 =
-	     (a_MINUS_11__q3[63] == b_MINUS_6__q5[63]) ?
-	       IF_a_MINUS_11_BIT_63_THEN_NEG_IF_a_MINUS_11_BI_ETC___d67 :
-	       (b_MINUS_6__q5[63] ?
-		  (a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) %
-		  (b_MINUS_6__q5[63] ? -(b - 64'd6) : b - 64'd6) -
-		  (b_MINUS_6__q5[63] ? -(b - 64'd6) : b - 64'd6) :
-		  (b_MINUS_6__q5[63] ? -(b - 64'd6) : b - 64'd6) -
-		  (a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) %
-		  (b_MINUS_6__q5[63] ? -(b - 64'd6) : b - 64'd6)) ;
-  assign IF_a_BIT_63_0_THEN_NEG_IF_a_BIT_63_0_THEN_NEG__ETC___d43 =
-	     a[63] ?
-	       -IF_a_BIT_63_0_THEN_NEG_a_2_ELSE_a_3_REM_IF_184_ETC___d41 :
-	       IF_a_BIT_63_0_THEN_NEG_a_2_ELSE_a_3_REM_IF_184_ETC___d41 ;
-  assign IF_a_BIT_63_0_THEN_NEG_a_2_ELSE_a_3_QUOT_IF_18_ETC___d38 =
-	     IF_a_BIT_63_THEN_NEG_a_ELSE_a__q16 /
-	     IF_18446744073709551613_BIT_63_1_THEN_NEG_1844_ETC___d35 ;
-  assign IF_a_BIT_63_0_THEN_NEG_a_2_ELSE_a_3_REM_IF_184_ETC___d41 =
-	     IF_a_BIT_63_THEN_NEG_a_ELSE_a__q16 %
-	     IF_18446744073709551613_BIT_63_1_THEN_NEG_1844_ETC___d35 ;
-  assign IF_a_BIT_63_EQ_0b1_THEN_IF_a_BIT_63_0_THEN_NEG_ETC__q17 =
-	     (a[63] == 1'b1) ?
-	       IF_a_BIT_63_0_THEN_NEG_a_2_ELSE_a_3_QUOT_IF_18_ETC___d38 :
-	       -IF_a_BIT_63_0_THEN_NEG_a_2_ELSE_a_3_QUOT_IF_18_ETC___d38 ;
-  assign IF_a_BIT_63_EQ_0b1_THEN_IF_a_BIT_63_0_THEN_NEG_ETC__q18 =
-	     (a[63] == 1'b1) ?
-	       IF_a_BIT_63_0_THEN_NEG_a_2_ELSE_a_3_QUOT_IF_18_ETC___d38 :
-	       NEG_IF_NOT_a_BIT_63_0_EQ_18446744073709551613__ETC___d49 ;
-  assign IF_a_BIT_63_THEN_NEG_a_ELSE_a__q16 = a[63] ? -a : a ;
-  assign IF_a_MINUS_11_BIT_63_EQ_0b0_THEN_IF_a_MINUS_11_ETC__q4 =
-	     (a_MINUS_11__q3[63] == 1'b0) ?
-	       (a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) / 64'd3 :
-	       -((a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) / 64'd3) ;
-  assign IF_a_MINUS_11_BIT_63_EQ_b_MINUS_6_BIT_63_THEN__ETC__q6 =
-	     (a_MINUS_11__q3[63] == b_MINUS_6__q5[63]) ?
-	       (a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) /
-	       (b_MINUS_6__q5[63] ? -(b - 64'd6) : b - 64'd6) :
-	       -((a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) /
-		 (b_MINUS_6__q5[63] ? -(b - 64'd6) : b - 64'd6)) ;
-  assign IF_a_MINUS_11_BIT_63_EQ_b_MINUS_6_BIT_63_THEN__ETC__q7 =
-	     (a_MINUS_11__q3[63] == b_MINUS_6__q5[63]) ?
-	       (a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) /
-	       (b_MINUS_6__q5[63] ? -(b - 64'd6) : b - 64'd6) :
-	       -((a_MINUS_11__q3[63] != b_MINUS_6__q5[63] &&
-		  (a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) %
-		  (b_MINUS_6__q5[63] ? -(b - 64'd6) : b - 64'd6) !=
-		  64'd0) ?
-		   (a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) /
-		   (b_MINUS_6__q5[63] ? -(b - 64'd6) : b - 64'd6) +
-		   64'd1 :
-		   (a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) /
-		   (b_MINUS_6__q5[63] ? -(b - 64'd6) : b - 64'd6)) ;
-  assign IF_a_MINUS_11_BIT_63_THEN_NEG_IF_a_MINUS_11_BI_ETC___d17 =
-	     a_MINUS_11__q3[63] ?
-	       -((a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) % 64'd3) :
-	       (a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) % 64'd3 ;
-  assign IF_a_MINUS_11_BIT_63_THEN_NEG_IF_a_MINUS_11_BI_ETC___d67 =
+		   64'd3) :
+	       (a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) / 64'd3 ;
+  assign IF_a_MINUS_11_6_BIT_63_7_THEN_NEG_IF_a_MINUS_1_ETC___d69 =
 	     a_MINUS_11__q3[63] ?
 	       -((a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) %
-		 (b_MINUS_6__q5[63] ? -(b - 64'd6) : b - 64'd6)) :
+		 (b_MINUS_6__q7[63] ? -(b - 64'd6) : b - 64'd6)) :
 	       (a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) %
-	       (b_MINUS_6__q5[63] ? -(b - 64'd6) : b - 64'd6) ;
-  assign NEG_IF_NOT_a_BIT_63_0_EQ_18446744073709551613__ETC___d49 =
-	     -((a[63] != 1'b1 &&
-		IF_a_BIT_63_0_THEN_NEG_a_2_ELSE_a_3_REM_IF_184_ETC___d41 !=
-		64'd0) ?
-		 IF_a_BIT_63_0_THEN_NEG_a_2_ELSE_a_3_QUOT_IF_18_ETC___d38 +
-		 64'd1 :
-		 IF_a_BIT_63_0_THEN_NEG_a_2_ELSE_a_3_QUOT_IF_18_ETC___d38) ;
-  assign NEG_a__q11 = -{ 16'd0, a } ;
-  assign NEG_a__q12 = -a ;
-  assign SEXT_IF_NEG_a2_BIT_63_EQ_0b0_THEN_IF_NEG_a2_BI_ETC__q14 =
-	     { {a{IF_NEG_a2_BIT_63_EQ_0b0_THEN_IF_NEG_a2_BIT_63__ETC__q13[63]}},
-	       IF_NEG_a2_BIT_63_EQ_0b0_THEN_IF_NEG_a2_BIT_63__ETC__q13 } ;
-  assign SEXT_IF_NOT_a_MINUS_11_BIT_63_EQ_3_BIT_63_0_1__ETC__q19 =
-	     { {a{IF_NOT_a_MINUS_11_BIT_63_EQ_3_BIT_63_0_1_THEN__ETC___d24[63]}},
-	       IF_NOT_a_MINUS_11_BIT_63_EQ_3_BIT_63_0_1_THEN__ETC___d24 } ;
-  assign a_MINUS_11__q10 = { 16'd0, a } - 80'd11 ;
+	       (b_MINUS_6__q7[63] ? -(b - 64'd6) : b - 64'd6) ;
+  assign IF_a_MINUS_11_BIT_63_EQ_b_MINUS_6_BIT_63_THEN__ETC__q11 =
+	     (a_MINUS_11__q3[63] == b_MINUS_6__q7[63]) ?
+	       (a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) /
+	       (b_MINUS_6__q7[63] ? -(b - 64'd6) : b - 64'd6) :
+	       -((a_MINUS_11__q3[63] != b_MINUS_6__q7[63] &&
+		  (a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) %
+		  (b_MINUS_6__q7[63] ? -(b - 64'd6) : b - 64'd6) !=
+		  64'd0) ?
+		   (a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) /
+		   (b_MINUS_6__q7[63] ? -(b - 64'd6) : b - 64'd6) +
+		   64'd1 :
+		   (a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) /
+		   (b_MINUS_6__q7[63] ? -(b - 64'd6) : b - 64'd6)) ;
+  assign IF_a_MINUS_11_BIT_63_EQ_b_MINUS_6_BIT_63_THEN__ETC__q8 =
+	     (a_MINUS_11__q3[63] == b_MINUS_6__q7[63]) ?
+	       (a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) /
+	       (b_MINUS_6__q7[63] ? -(b - 64'd6) : b - 64'd6) :
+	       -((a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) /
+		 (b_MINUS_6__q7[63] ? -(b - 64'd6) : b - 64'd6)) ;
+  assign IF_a_MINUS_11_BIT_63_THEN_NEG_IF_a_MINUS_11_BI_ETC__q4 =
+	     a_MINUS_11__q3[63] ?
+	       -((a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) / 64'd3) :
+	       (a_MINUS_11__q3[63] ? -(a - 64'd11) : a - 64'd11) / 64'd3 ;
+  assign NEG_a__q14 = -a ;
+  assign NEG_a__q18 = -{ 16'd0, a } ;
+  assign SEXT_IF_NEG_a4_BIT_63_THEN_NEG_IF_NEG_a4_BIT_6_ETC__q16 =
+	     { {a{IF_NEG_a4_BIT_63_THEN_NEG_IF_NEG_a4_BIT_63_AND_ETC__q15[63]}},
+	       IF_NEG_a4_BIT_63_THEN_NEG_IF_NEG_a4_BIT_63_AND_ETC__q15 } ;
+  assign SEXT_IF_a_MINUS_11_6_BIT_63_7_THEN_NEG_IF_a_MI_ETC__q20 =
+	     { {a{IF_a_MINUS_11_6_BIT_63_7_THEN_NEG_IF_a_MINUS_1_ETC___d32[63]}},
+	       IF_a_MINUS_11_6_BIT_63_7_THEN_NEG_IF_a_MINUS_1_ETC___d32 } ;
+  assign a_MINUS_11__q17 = { 16'd0, a } - 80'd11 ;
   assign a_MINUS_11__q3 = a - 64'd11 ;
-  assign a_QUOT_2__q15 = a / 64'd2 ;
+  assign a_QUOT_2__q19 = a / 64'd2 ;
   assign a_QUOT_3__q1 = a / 64'd3 ;
-  assign a_QUOT_b__q8 = a / b ;
+  assign a_QUOT_b__q12 = a / b ;
   assign a_REM_3__q2 = a % 64'd3 ;
-  assign a_REM_b__q9 = a % b ;
-  assign b_MINUS_6__q5 = b - 64'd6 ;
+  assign a_REM_b__q13 = a % b ;
+  assign b_MINUS_6__q7 = b - 64'd6 ;
 
   // handling of inlined registers
 
@@ -682,7 +656,7 @@ module mkSymDivMod(CLK,
     if (RST_N == `BSV_RESET_VALUE)
       begin
         rDivInit <= `BSV_ASSIGNMENT_DELAY
-	    IF_a_MINUS_113_BIT_63_EQ_0b0_THEN_IF_a_MINUS_1_ETC__q24[15:0];
+	    IF_a_MINUS_11_BIT_63_THEN_NEG_IF_a_MINUS_11_BI_ETC___d13[15:0];
       end
     else
       begin

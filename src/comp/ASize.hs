@@ -12,6 +12,7 @@ module ASize (
     compareSize,
     normSizeExpr,
     toSizeLin,
+    toSizeLinShallow,
     fromSizeLin,
     maxConcreteExp,
     sizeDiv,
@@ -587,6 +588,13 @@ instance NFData SizeFact where
     rnf (SFGe l r) = rnf2 l r
     rnf (SFEq l r) = rnf2 l r
 
+isIntDivOpName :: String -> Bool
+isIntDivOpName s = s == "div" || s == "mod" || s == "quot" || s == "rem"
+
+unwrapChildReason :: SizeReason -> SizeReason
+unwrapChildReason (SRChildReq _ r) = unwrapChildReason r
+unwrapChildReason r                = r
+
 isNonZeroReq :: SizeReq -> Maybe ASize
 isNonZeroReq req =
     case (sr_lhs req, sr_rhs req) of
@@ -595,11 +603,15 @@ isNonZeroReq req =
             Just $ case termsLF (toSizeLin x) of
                      ((_, c):_) | c < 0 -> y
                      _                  -> x
+      (lhs, SizeConst 1)
+        | not (isConcreteSize lhs)
+        , SRTypeOp op <- unwrapChildReason (sr_reason req)
+        , isIntDivOpName op -> Just lhs
       _ -> Nothing
 
 ppSizeReqCondWith :: Bool -> PDetail -> SizeReq -> Doc
 ppSizeReqCondWith classic d req
-    | Just expr <- isNonZeroReq req = ppASizeWith classic d 6 expr <+> text "/= 0"
+    | Just expr <- isNonZeroReq req = ppASizeWith classic d 0 expr <+> text "must be non-zero"
     | otherwise =
         case (sr_lhs req, sr_rhs req) of
           (SizeConst n, rhs) | not (isConcreteSize rhs) ->
@@ -635,7 +647,9 @@ ppSizeReasonWith _       (SRIntermWidth w)     =
     "intermediate integer subexpression must fit in " ++ itos w ++ " bits"
 ppSizeReasonWith classic (SRTypeOp "proviso")  =
     if classic then "required by module context" else "required by module proviso"
-ppSizeReasonWith _       (SRTypeOp op)         = op ++ " operand must be in domain"
+ppSizeReasonWith _       (SRTypeOp op)
+    | isIntDivOpName op = "divisor of " ++ op
+    | otherwise         = op ++ " operand must be in domain"
 ppSizeReasonWith _       SRExtractBounds       = "bit-slice bounds must be valid"
 ppSizeReasonWith classic (SRChildReq m r)      =
     "required by submodule " ++ m ++ " (" ++ ppSizeReasonWith classic r ++ ")"
