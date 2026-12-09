@@ -347,26 +347,6 @@ if { $vtest == 1 } {
     find_regexp_fail mkZeroWidthArgsSub.v {output.* getZero;}
     find_regexp_fail sysZeroWidthArgs.v {-1 : 0}
 }
-# Check bluetcl submodule full (mports) and bpackage vsignals omit dropped 0-bit ports
-if { $vtest == 1 } {
-    bluetcl_exec_pass ZeroWidthBluetcl.tcl ZeroWidthBluetcl.tcl
-    find_regexp ZeroWidthBluetcl.tcl.bluetcl-out {putFirst putFirst_x}
-    find_regexp ZeroWidthBluetcl.tcl.bluetcl-out {putMid putMid_a}
-    find_regexp ZeroWidthBluetcl.tcl.bluetcl-out {putMid putMid_b}
-    find_regexp ZeroWidthBluetcl.tcl.bluetcl-out {putLast putLast_a}
-    find_regexp ZeroWidthBluetcl.tcl.bluetcl-out {echoFirst echoFirst_x}
-    find_regexp ZeroWidthBluetcl.tcl.bluetcl-out {avZero avZero_x}
-    find_regexp ZeroWidthBluetcl.tcl.bluetcl-out {avFirst avFirst_x}
-    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {putFirst_z}
-    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {putMid_z}
-    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {putLast_z}
-    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {putAllZero_z}
-    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {putVoidFirst_u}
-    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {echoFirst_z}
-    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {getZero getZero$}
-    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {avZero avZero$}
-    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {fnZeroRes fnZeroRes$}
-}
 # Recompile and simulate under -no-lift (erase .bo so -u actually recompiles)
 erase ZeroWidthArgs.bo
 test_c_veri_bsv_modules_options ZeroWidthArgs {} {-no-lift}
@@ -399,6 +379,44 @@ if { $vtest == 1 } {
     find_regexp_fail sysZeroWidthSplitPorts.v {-1 : 0}
     find_regexp_fail module_fnSplitAddrData.v {-1 : 0}
     find_regexp_fail module_fnSplitAllZeroArg.v {-1 : 0}
+}
+if { $ctest == 1 } {
+    find_regexp mkZeroWidthSplitSub.cxx {PORT_getAddrData_data}
+    find_regexp mkZeroWidthSplitSub.cxx {PORT_avAddrData_data}
+    find_regexp_fail mkZeroWidthSplitSub.cxx {getAddrData_addr}
+    find_regexp_fail mkZeroWidthSplitSub.cxx {avAddrData_addr}
+}
+# Check bluetcl submodule full (mports) and bpackage vsignals omit dropped 0-bit ports
+if { $vtest == 1 } {
+    bluetcl_exec_pass ZeroWidthBluetcl.tcl ZeroWidthBluetcl.tcl
+    find_regexp ZeroWidthBluetcl.tcl.bluetcl-out {putFirst putFirst_x}
+    find_regexp ZeroWidthBluetcl.tcl.bluetcl-out {putMid putMid_a}
+    find_regexp ZeroWidthBluetcl.tcl.bluetcl-out {putMid putMid_b}
+    find_regexp ZeroWidthBluetcl.tcl.bluetcl-out {putLast putLast_a}
+    find_regexp ZeroWidthBluetcl.tcl.bluetcl-out {echoFirst echoFirst_x}
+    find_regexp ZeroWidthBluetcl.tcl.bluetcl-out {avZero avZero_x}
+    find_regexp ZeroWidthBluetcl.tcl.bluetcl-out {avFirst avFirst_x}
+    find_regexp ZeroWidthBluetcl.tcl.bluetcl-out {getAddrData getAddrData_data}
+    find_regexp ZeroWidthBluetcl.tcl.bluetcl-out {putAddrData putAddrData_req_data}
+    find_regexp ZeroWidthBluetcl.tcl.bluetcl-out {avAddrData avAddrData_data}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {putFirst_z}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {putMid_z}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {putLast_z}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {putAllZero_z}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {putVoidFirst_u}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {echoFirst_z}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {getZero getZero$}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {avZero avZero$}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {fnZeroRes fnZeroRes$}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {getAddrData_addr}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {putAddrData_req_addr}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {avAddrData_addr}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {putMidZero_req_mid}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {putAllZeroBefore_az}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {getAllZero_z}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {avAllZero_z}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {putDeep_req_tag}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {putZero32_req_z}
 }
 erase ZeroWidthSplitPorts.bo
 test_c_veri_bsv_modules_options ZeroWidthSplitPorts {} {-no-lift}
