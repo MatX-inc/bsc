@@ -314,8 +314,6 @@ data PrimOp =
         | PrimArrayUpdate
         | PrimArrayDynSelect
         | PrimArrayDynUpdate
-        | PrimArrayGen
-        | PrimArrayPack
         | PrimBuildArray -- only exists after IExpand and in ASyntax
 
         | PrimSetSelPosition
@@ -329,10 +327,13 @@ data PrimOp =
         -- and the evaluator unfolds them to the corresponding class method.
         -- They never survive past IExpand.
         -- NB: .bo files encode PrimOp via fromEnum (see writePrimOp below),
-        -- so any change to this enum requires bumping the .bo format tag
-        -- (GenBin.header).
+        -- so append new constructors at the end and bump both GenBin.header
+        -- and GenABin.header.
         | PrimPack
         | PrimUnpack
+        | PrimArrayGen
+        | PrimArrayPack
+        | PrimIsConcreteInteger
         deriving (Eq, Ord, Show, Enum, Bounded, Generic.Data, Generic.Typeable)
 
 -- Just some size, have to be coordinated with Prelude.bs
@@ -582,6 +583,7 @@ toPrim i = tp (getIdBaseString i)                -- XXXXX
 
         tp "primPack" = PrimPack
         tp "primUnpack" = PrimUnpack
+        tp "primIsConcreteInteger" = PrimIsConcreteInteger
         tp s = internalError ("unknown primitive: " ++ s ++ " " ++ prPosition (getIdPosition i))
 
 instance PPrint PrimOp where
@@ -894,6 +896,7 @@ instance NFData PrimOp where
     rnf PrimEQ3 = ()
     rnf PrimPack = ()
     rnf PrimUnpack = ()
+    rnf PrimIsConcreteInteger = ()
 
 -----
 

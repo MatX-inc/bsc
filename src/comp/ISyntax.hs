@@ -840,7 +840,8 @@ data IConInfo a =
         -- (Integer -> elem_t) over [0 .. iSymArrLen - 1]; created only during
         -- elaboration and never serialized to .bo files
         | ICSymArray { iConType :: IType, iSymArrLen :: !ASize,
-                       iSymArrElem :: IType, iSymArrGen :: IExpr a }
+                       iSymArrElem :: IType, iSymArrGen :: IExpr a,
+                       iSymArrUninit :: Maybe (IExpr a, IExpr a) }
           -- a held pack/unpack coercion (see PrimPack/PrimUnpack in IExpand):
           -- created only during elaboration; never appears in a .bo or in
           -- the final IModule (walkNF/evalStaticOp' eliminate it on demand).
@@ -1313,7 +1314,7 @@ instance NFData (IConInfo a) where
     rnf (ICName x1 x2) = rnf2 x1 x2
     rnf (ICAttrib x1 x2) = rnf2 x1 x2
     rnf (ICLazyArray x1 x2 x3) = rnf3 x1 x2 x3
-    rnf (ICSymArray x1 x2 x3 x4) = rnf4 x1 x2 x3 x4
+    rnf (ICSymArray x1 x2 x3 x4 x5) = rnf5 x1 x2 x3 x4 x5
     rnf (ICLazyPack x1 x2 x3 x4 x5) = rnf5 x1 x2 x3 x4 x5
     rnf (ICLazyUnpack x1 x2 x3 x4 x5) = rnf5 x1 x2 x3 x4 x5
     rnf (ICPosition x1 x2) = rnf2 x1 x2

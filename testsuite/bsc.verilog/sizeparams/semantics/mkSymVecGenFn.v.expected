@@ -132,16 +132,14 @@
 //   n * w <= 4294967295 (size expression must fit in Bit#(32))
 //   w + w * (n - 1) <= 4294967296 (size expression must fit in Bit#(32))
 //   w + w * (n - 2) <= 4294967296 (size expression must fit in Bit#(32))
-//   w + w * (2 * n - (TMax#(0, n) + 1)) <= 4294967296 (size expression must fit in Bit#(32))
-//   w + w * TMin#(n - 1, 2 * n - 1) <= 4294967296 (size expression must fit in Bit#(32))
+//   idx_w <= 18446744073709551551 (intermediate integer subexpression must fit in 64 bits)
+//   idx_w + w <= 18446744073709551615 (intermediate integer subexpression must fit in 64 bits)
 //   idx_w >= 1 (required by module proviso)
 //   n >= 2 (required by module proviso)
-//   w >= TLog#(TMax#(0, n - 1) + 1) (size expression must fit in Bit#(w))
-//   w >= TLog#(TMax#(0, 3 * n - 2) + 1) (size expression must fit in Bit#(w))
+//   w >= TLog#(n) (size expression must fit in Bit#(w))
+//   w >= TLog#(3 * n - 1) (size expression must fit in Bit#(w))
 //   n * w >= w + w * (n - 1) (bit-slice bounds must be valid)
 //   n * w >= w + w * (n - 2) (bit-slice bounds must be valid)
-//   n * w >= w + w * (2 * n - (TMax#(0, n) + 1)) (bit-slice bounds must be valid)
-//   n * w >= w + w * TMin#(n - 1, 2 * n - 1) (bit-slice bounds must be valid)
 //
 //
 
@@ -507,14 +505,14 @@ module mkSymVecGenFn(CLK,
   wire r$EN;
 
   // remaining internal signals
-  reg [w - 1 : 0] SEL_ARR_selAppendSymConc_c0_selAppendSymConc_c_ETC___d104;
-  wire [idx_w : 0] _0_CONCAT_selTranspose_col__q77;
+  reg [w - 1 : 0] SEL_ARR_selAppendSymConc_c0_selAppendSymConc_c_ETC___d106;
   wire [w - 1 : 0] _0_CONCAT_selGenWith_idx_BITS_w_MINUS_1_TO_0__q4,
 		   _0_CONCAT_selZipWith_idx4_BITS_w_MINUS_1_TO_0__q15,
 		   _3_BITS_w_MINUS_1_TO_0__q2;
   wire [w + 1 : 0] _3__q1;
-  wire [idx_w + 63 : 0] _0_CONCAT_selAppendSymConc_idx__q79,
+  wire [idx_w + 63 : 0] _0_CONCAT_selAppendSymConc_idx__q81,
 			_0_CONCAT_selAppendSymSym_idx__q39,
+			_0_CONCAT_selConcat_idx__q71,
 			_0_CONCAT_selCons_idx__q29,
 			_0_CONCAT_selRotateR_idx__q51,
 			_0_CONCAT_selRotate_idx__q47,
@@ -523,7 +521,6 @@ module mkSymVecGenFn(CLK,
 			_0_CONCAT_selStaticUpd_ridx__q69;
   wire [idx_w + 31 : 0] _0_CONCAT_selAppendSymConc_idx__q31,
 			_0_CONCAT_selAppendSymSym_idx__q33,
-			_0_CONCAT_selConcat_idx__q71,
 			_0_CONCAT_selCons_idx__q27,
 			_0_CONCAT_selDynUpd_ridx__q61,
 			_0_CONCAT_selGenVec_idx__q17,
@@ -539,22 +536,23 @@ module mkSymVecGenFn(CLK,
 			_0_CONCAT_selShiftInN_idx__q57,
 			_0_CONCAT_selStaticUpd_ridx__q67,
 			_0_CONCAT_selTail_idx__q35,
-			_0_CONCAT_selTranspose_row__q75,
+			_0_CONCAT_selTranspose_row__q77,
 			_0_CONCAT_selZipWith_idx__q12;
+  wire [idx_w + 1 : 0] _0_CONCAT_selTranspose_col__q79;
   wire [n * w -
-	1 : 0] r_SRL_0_CONCAT_selAppendSymConc_idx_6_BITS_31__ETC__q80,
-	       r_SRL_0_CONCAT_selAppendSymSym_idx_11_BITS_31__ETC__q40,
-	       r_SRL_0_CONCAT_selDynUpd_ridx_96_BITS_31_TO_0__ETC__q63,
-	       r_SRL_0_CONCAT_selGenVec_idx_1_BITS_31_TO_0_2__ETC__q19,
-	       r_SRL_0_CONCAT_selInit_idx_37_BITS_31_TO_0_38__ETC__q44,
-	       r_SRL_0_CONCAT_selMap_idx_6_BITS_31_TO_0_7_MUL_ETC__q8,
-	       r_SRL_0_CONCAT_selMuxVec_idx_16_BITS_31_TO_0_1_ETC__q66,
+	1 : 0] r_SRL_0_CONCAT_selAppendSymConc_idx_8_BITS_31__ETC__q82,
+	       r_SRL_0_CONCAT_selAppendSymSym_idx_13_BITS_31__ETC__q40,
+	       r_SRL_0_CONCAT_selDynUpd_ridx_98_BITS_31_TO_0__ETC__q63,
+	       r_SRL_0_CONCAT_selGenVec_idx_3_BITS_31_TO_0_4__ETC__q19,
+	       r_SRL_0_CONCAT_selInit_idx_39_BITS_31_TO_0_40__ETC__q44,
+	       r_SRL_0_CONCAT_selMap_idx_8_BITS_31_TO_0_9_MUL_ETC__q8,
+	       r_SRL_0_CONCAT_selMuxVec_idx_18_BITS_31_TO_0_1_ETC__q66,
 	       r_SRL_0_CONCAT_selRaw_idx_BITS_31_TO_0_MUL_w_B_ETC__q11,
-	       r_SRL_0_CONCAT_selRevRev_idx_3_BITS_31_TO_0_4__ETC__q26,
-	       r_SRL_0_CONCAT_selStaticUpd_ridx_07_BITS_31_TO_ETC__q70,
-	       r_SRL_0_CONCAT_selTranspose_row_45_BITS_31_TO__ETC__q78,
-	       r_SRL_0_CONCAT_selZipWith_idx_5_BITS_31_TO_0_6_ETC__q16,
-	       r_SRL_w_BITS_31_TO_0_MUL_0_CONCAT_selConcat_id_ETC__q81,
+	       r_SRL_0_CONCAT_selRevRev_idx_5_BITS_31_TO_0_6__ETC__q26,
+	       r_SRL_0_CONCAT_selStaticUpd_ridx_09_BITS_31_TO_ETC__q70,
+	       r_SRL_0_CONCAT_selTranspose_row_46_BITS_31_TO__ETC__q80,
+	       r_SRL_0_CONCAT_selZipWith_idx_7_BITS_31_TO_0_8_ETC__q16,
+	       r_SRL_w_BITS_31_TO_0_MUL_0_CONCAT_selConcat_id_ETC__q75,
 	       r_SRL_w_BITS_31_TO_0_MUL_0_CONCAT_selCons_idx__ETC__q30,
 	       r_SRL_w_BITS_31_TO_0_MUL_0_CONCAT_selRotateR_i_ETC__q52,
 	       r_SRL_w_BITS_31_TO_0_MUL_0_CONCAT_selRotate_id_ETC__q48,
@@ -562,41 +560,42 @@ module mkSymVecGenFn(CLK,
 	       r_SRL_w_BITS_31_TO_0_MUL_0_CONCAT_selShiftInN__ETC__q60,
 	       r_SRL_w_BITS_31_TO_0_MUL_0_CONCAT_selTail_idx__ETC__q37,
 	       r_SRL_w_BITS_31_TO_0_MUL_2_MUL_n_BITS_31_TO_0__ETC__q41,
-	       r_SRL_w_BITS_31_TO_0_MUL_n_BITS_31_TO_0_2_MINU_ETC__q23,
-	       r_SRL_w_BITS_31_TO_0_MUL_n_BITS_31_TO_0_2_MINU_ETC__q82;
+	       r_SRL_w_BITS_31_TO_0_MUL_n_BITS_31_TO_0_4_MINU_ETC__q23,
+	       r_SRL_w_BITS_31_TO_0_MUL_n_BITS_31_TO_0_4_MINU_ETC__q76;
   wire [idx_w + w - 1 : 0] _0_CONCAT_selGenVec_idx__q20,
 			   _0_CONCAT_selGenWith_idx__q3,
 			   _0_CONCAT_selZipWith_idx__q14;
   wire [2 * w -
-	1 : 0] _3_1_BITS_w_MINUS_1_TO_0_2_MUL_0_CONCAT_selGenW_ETC___d73,
-	       _3_1_BITS_w_MINUS_1_TO_0_2_MUL_0_CONCAT_selZipW_ETC___d35;
-  wire [63 : 0] _0_CONCAT_selAppendSymConc_idx_6_BITS_31_TO_0_7_ETC___d98,
-		_0_CONCAT_selAppendSymSym_idx_11_BITS_31_TO_0_1_ETC___d113,
-		_0_CONCAT_selDynUpd_ridx_96_BITS_31_TO_0_97_MUL_ETC___d198,
-		_0_CONCAT_selGenVec_idx_1_BITS_31_TO_0_2_MUL_w__ETC___d43,
-		_0_CONCAT_selInit_idx_37_BITS_31_TO_0_38_MUL_w__ETC___d139,
-		_0_CONCAT_selMap_idx_6_BITS_31_TO_0_7_MUL_w_BIT_ETC___d18,
-		_0_CONCAT_selMuxVec_idx_16_BITS_31_TO_0_17_MUL__ETC___d218,
-		_0_CONCAT_selRaw_idx_BITS_31_TO_0_MUL_w_BITS_31_ETC___d8,
-		_0_CONCAT_selRevRev_idx_3_BITS_31_TO_0_4_MUL_w__ETC___d65,
-		_0_CONCAT_selStaticUpd_ridx_07_BITS_31_TO_0_08__ETC___d209,
-		_0_CONCAT_selTranspose_row_45_BITS_31_TO_0_46_M_ETC___d247,
-		_0_CONCAT_selZipWith_idx_5_BITS_31_TO_0_6_MUL_w_ETC___d27,
-		w_BITS_31_TO_0_MUL_0_CONCAT_selConcat_idx_25_B_ETC___d228,
-		w_BITS_31_TO_0_MUL_0_CONCAT_selCons_idx_3_BITS_ETC___d86,
-		w_BITS_31_TO_0_MUL_0_CONCAT_selRotateR_idx_60__ETC___d163,
-		w_BITS_31_TO_0_MUL_0_CONCAT_selRotate_idx_48_B_ETC___d151,
-		w_BITS_31_TO_0_MUL_0_CONCAT_selShiftIn0_idx_72_ETC___d175,
-		w_BITS_31_TO_0_MUL_0_CONCAT_selShiftInN_idx_84_ETC___d187,
-		w_BITS_31_TO_0_MUL_0_CONCAT_selTail_idx_28_BIT_ETC___d131,
-		w_BITS_31_TO_0_MUL_2_MUL_n_BITS_31_TO_0_2_17_M_ETC___d120,
-		w_BITS_31_TO_0_MUL_n_BITS_31_TO_0_2_MINUS_0_CO_ETC___d234,
-		w_BITS_31_TO_0_MUL_n_BITS_31_TO_0_2_MINUS_0_CO_ETC___d57;
+	1 : 0] _3_3_BITS_w_MINUS_1_TO_0_4_MUL_0_CONCAT_selGenW_ETC___d75,
+	       _3_3_BITS_w_MINUS_1_TO_0_4_MUL_0_CONCAT_selZipW_ETC___d37;
+  wire [63 : 0] _0_CONCAT_selAppendSymConc_idx_8_BITS_31_TO_0_9_ETC___d100,
+		_0_CONCAT_selAppendSymSym_idx_13_BITS_31_TO_0_1_ETC___d115,
+		_0_CONCAT_selConcat_idx1_BITS_63_TO_0__q72,
+		_0_CONCAT_selConcat_idx_25_BITS_63_TO_0_27_QUOT_n___d241,
+		_0_CONCAT_selConcat_idx_25_BITS_63_TO_0_27_REM_n___d228,
+		_0_CONCAT_selDynUpd_ridx_98_BITS_31_TO_0_99_MUL_ETC___d200,
+		_0_CONCAT_selGenVec_idx_3_BITS_31_TO_0_4_MUL_w__ETC___d45,
+		_0_CONCAT_selInit_idx_39_BITS_31_TO_0_40_MUL_w__ETC___d141,
+		_0_CONCAT_selMap_idx_8_BITS_31_TO_0_9_MUL_w_BIT_ETC___d20,
+		_0_CONCAT_selMuxVec_idx_18_BITS_31_TO_0_19_MUL__ETC___d220,
+		_0_CONCAT_selRaw_idx_BITS_31_TO_0_MUL_w_BITS_31_ETC___d10,
+		_0_CONCAT_selRevRev_idx_5_BITS_31_TO_0_6_MUL_w__ETC___d67,
+		_0_CONCAT_selStaticUpd_ridx_09_BITS_31_TO_0_10__ETC___d211,
+		_0_CONCAT_selTranspose_row_46_BITS_31_TO_0_47_M_ETC___d248,
+		_0_CONCAT_selZipWith_idx_7_BITS_31_TO_0_8_MUL_w_ETC___d29,
+		w_BITS_31_TO_0_MUL_0_CONCAT_selConcat_idx_25_B_ETC___d230,
+		w_BITS_31_TO_0_MUL_0_CONCAT_selCons_idx_5_BITS_ETC___d88,
+		w_BITS_31_TO_0_MUL_0_CONCAT_selRotateR_idx_62__ETC___d165,
+		w_BITS_31_TO_0_MUL_0_CONCAT_selRotate_idx_50_B_ETC___d153,
+		w_BITS_31_TO_0_MUL_0_CONCAT_selShiftIn0_idx_74_ETC___d177,
+		w_BITS_31_TO_0_MUL_0_CONCAT_selShiftInN_idx_86_ETC___d189,
+		w_BITS_31_TO_0_MUL_0_CONCAT_selTail_idx_30_BIT_ETC___d133,
+		w_BITS_31_TO_0_MUL_2_MUL_n_BITS_31_TO_0_4_19_M_ETC___d122,
+		w_BITS_31_TO_0_MUL_n_BITS_31_TO_0_4_MINUS_0_CO_ETC___d236,
+		w_BITS_31_TO_0_MUL_n_BITS_31_TO_0_4_MINUS_0_CO_ETC___d59;
   wire [31 : 0] _0_CONCAT_selAppendSymConc_idx1_BITS_31_TO_0__q32,
 		_0_CONCAT_selAppendSymSym_idx3_BITS_31_TO_0__q34,
-		_0_CONCAT_selConcat_idx1_BITS_31_TO_0__q72,
-		_0_CONCAT_selConcat_idx_25_BITS_31_TO_0_26_QUOT_ETC___d239,
-		_0_CONCAT_selConcat_idx_25_BITS_31_TO_0_26_REM__ETC___d227,
+		_0_CONCAT_selConcat_idx_25_BITS_63_TO_0_27_REM__ETC__q73,
 		_0_CONCAT_selCons_idx7_BITS_31_TO_0_MINUS_1__q28,
 		_0_CONCAT_selDynUpd_ridx1_BITS_31_TO_0__q62,
 		_0_CONCAT_selGenVec_idx7_BITS_31_TO_0__q18,
@@ -611,12 +610,11 @@ module mkSymVecGenFn(CLK,
 		_0_CONCAT_selShiftInN_idx7_BITS_31_TO_0_PLUS_1__q58,
 		_0_CONCAT_selStaticUpd_ridx7_BITS_31_TO_0__q68,
 		_0_CONCAT_selTail_idx5_BITS_31_TO_0_PLUS_1__q36,
-		_0_CONCAT_selTranspose_row5_BITS_31_TO_0__q76,
+		_0_CONCAT_selTranspose_row7_BITS_31_TO_0__q78,
 		_0_CONCAT_selZipWith_idx2_BITS_31_TO_0__q13,
 		_2_MUL_n_BITS_31_TO_0_MINUS_0_CONCAT_selAppendS_ETC__q38,
 		n_BITS_31_TO_0_MINUS_0_CONCAT_selConcat_idx_25_ETC__q74,
 		n_BITS_31_TO_0_MINUS_0_CONCAT_selRev_idx1_BITS_ETC__q22,
-		n_BITS_31_TO_0__q73,
 		w_BITS_31_TO_0__q7;
 
   // action method load
@@ -638,41 +636,41 @@ module mkSymVecGenFn(CLK,
 
   // value method selMap
   assign selMap =
-	     r_SRL_0_CONCAT_selMap_idx_6_BITS_31_TO_0_7_MUL_ETC__q8[w - 1:0] +
+	     r_SRL_0_CONCAT_selMap_idx_8_BITS_31_TO_0_9_MUL_ETC__q8[w - 1:0] +
 	     { {(w - 1){1'b0}}, 1'b1 } ;
   assign RDY_selMap = 1'd1 ;
 
   // value method selZipWith
   assign selZipWith =
-	     r_SRL_0_CONCAT_selZipWith_idx_5_BITS_31_TO_0_6_ETC__q16[w -
+	     r_SRL_0_CONCAT_selZipWith_idx_7_BITS_31_TO_0_8_ETC__q16[w -
 								     1:0] ^
-	     _3_1_BITS_w_MINUS_1_TO_0_2_MUL_0_CONCAT_selZipW_ETC___d35[w -
+	     _3_3_BITS_w_MINUS_1_TO_0_4_MUL_0_CONCAT_selZipW_ETC___d37[w -
 								       1:0] +
 	     { {(w - 1){1'b0}}, 1'b1 } ;
   assign RDY_selZipWith = 1'd1 ;
 
   // value method selGenVec
   assign selGenVec =
-	     r_SRL_0_CONCAT_selGenVec_idx_1_BITS_31_TO_0_2__ETC__q19[w -
+	     r_SRL_0_CONCAT_selGenVec_idx_3_BITS_31_TO_0_4__ETC__q19[w -
 								     1:0] +
 	     _0_CONCAT_selGenVec_idx__q20[w - 1:0] ;
   assign RDY_selGenVec = 1'd1 ;
 
   // value method selRev
   assign selRev =
-	     r_SRL_w_BITS_31_TO_0_MUL_n_BITS_31_TO_0_2_MINU_ETC__q23[w -
+	     r_SRL_w_BITS_31_TO_0_MUL_n_BITS_31_TO_0_4_MINU_ETC__q23[w -
 								     1:0] ;
   assign RDY_selRev = 1'd1 ;
 
   // value method selRevRev
   assign selRevRev =
-	     r_SRL_0_CONCAT_selRevRev_idx_3_BITS_31_TO_0_4__ETC__q26[w -
+	     r_SRL_0_CONCAT_selRevRev_idx_5_BITS_31_TO_0_6__ETC__q26[w -
 								     1:0] ;
   assign RDY_selRevRev = 1'd1 ;
 
   // value method selGenWith
   assign selGenWith =
-	     _3_1_BITS_w_MINUS_1_TO_0_2_MUL_0_CONCAT_selGenW_ETC___d73[w -
+	     _3_3_BITS_w_MINUS_1_TO_0_4_MUL_0_CONCAT_selGenW_ETC___d75[w -
 								       1:0] +
 	     { {(w - 1){1'b0}}, 1'b1 } ;
   assign RDY_selGenWith = 1'd1 ;
@@ -691,16 +689,16 @@ module mkSymVecGenFn(CLK,
 
   // value method selAppendSymConc
   assign selAppendSymConc =
-	     (_0_CONCAT_selAppendSymConc_idx__q79[63:0] < n) ?
-	       r_SRL_0_CONCAT_selAppendSymConc_idx_6_BITS_31__ETC__q80[w -
+	     (_0_CONCAT_selAppendSymConc_idx__q81[63:0] < n) ?
+	       r_SRL_0_CONCAT_selAppendSymConc_idx_8_BITS_31__ETC__q82[w -
 								       1:0] :
-	       SEL_ARR_selAppendSymConc_c0_selAppendSymConc_c_ETC___d104 ;
+	       SEL_ARR_selAppendSymConc_c0_selAppendSymConc_c_ETC___d106 ;
   assign RDY_selAppendSymConc = 1'd1 ;
 
   // value method selAppendSymSym
   assign selAppendSymSym =
 	     (_0_CONCAT_selAppendSymSym_idx__q39[63:0] < n) ?
-	       r_SRL_0_CONCAT_selAppendSymSym_idx_11_BITS_31__ETC__q40[w -
+	       r_SRL_0_CONCAT_selAppendSymSym_idx_13_BITS_31__ETC__q40[w -
 								       1:0] :
 	       r_SRL_w_BITS_31_TO_0_MUL_2_MUL_n_BITS_31_TO_0__ETC__q41[w -
 								       1:0] ;
@@ -714,7 +712,7 @@ module mkSymVecGenFn(CLK,
 
   // value method selInit
   assign selInit =
-	     r_SRL_0_CONCAT_selInit_idx_37_BITS_31_TO_0_38__ETC__q44[w -
+	     r_SRL_0_CONCAT_selInit_idx_39_BITS_31_TO_0_40__ETC__q44[w -
 								     1:0] ;
   assign RDY_selInit = 1'd1 ;
 
@@ -754,7 +752,7 @@ module mkSymVecGenFn(CLK,
   assign selDynUpd =
 	     ({ 64'd0, selDynUpd_ridx } == { 64'd0, selDynUpd_uidx }) ?
 	       selDynUpd_uval :
-	       r_SRL_0_CONCAT_selDynUpd_ridx_96_BITS_31_TO_0__ETC__q63[w -
+	       r_SRL_0_CONCAT_selDynUpd_ridx_98_BITS_31_TO_0__ETC__q63[w -
 								       1:0] ;
   assign RDY_selDynUpd = 1'd1 ;
 
@@ -762,31 +760,31 @@ module mkSymVecGenFn(CLK,
   assign selStaticUpd =
 	     (_0_CONCAT_selStaticUpd_ridx__q69[63:0] == 64'd1) ?
 	       selStaticUpd_uval :
-	       r_SRL_0_CONCAT_selStaticUpd_ridx_07_BITS_31_TO_ETC__q70[w -
+	       r_SRL_0_CONCAT_selStaticUpd_ridx_09_BITS_31_TO_ETC__q70[w -
 								       1:0] ;
   assign RDY_selStaticUpd = 1'd1 ;
 
   // value method selMuxVec
   assign selMuxVec =
 	     selMuxVec_c ?
-	       r_SRL_0_CONCAT_selMuxVec_idx_16_BITS_31_TO_0_1_ETC__q66[w -
+	       r_SRL_0_CONCAT_selMuxVec_idx_18_BITS_31_TO_0_1_ETC__q66[w -
 								       1:0] :
 	       selMuxVec_alt ;
   assign RDY_selMuxVec = 1'd1 ;
 
   // value method selConcat
-  always@(_0_CONCAT_selConcat_idx_25_BITS_31_TO_0_26_QUOT_ETC___d239 or
-	  r_SRL_w_BITS_31_TO_0_MUL_0_CONCAT_selConcat_id_ETC__q81 or
-	  w or r_SRL_w_BITS_31_TO_0_MUL_n_BITS_31_TO_0_2_MINU_ETC__q82)
+  always@(_0_CONCAT_selConcat_idx_25_BITS_63_TO_0_27_QUOT_n___d241 or
+	  r_SRL_w_BITS_31_TO_0_MUL_0_CONCAT_selConcat_id_ETC__q75 or
+	  w or r_SRL_w_BITS_31_TO_0_MUL_n_BITS_31_TO_0_4_MINU_ETC__q76)
   begin
-    case (_0_CONCAT_selConcat_idx_25_BITS_31_TO_0_26_QUOT_ETC___d239)
+    case (_0_CONCAT_selConcat_idx_25_BITS_63_TO_0_27_QUOT_n___d241[31:0])
       32'd0:
 	  selConcat =
-	      r_SRL_w_BITS_31_TO_0_MUL_0_CONCAT_selConcat_id_ETC__q81[w -
+	      r_SRL_w_BITS_31_TO_0_MUL_0_CONCAT_selConcat_id_ETC__q75[w -
 								      1:0];
       32'd1:
 	  selConcat =
-	      r_SRL_w_BITS_31_TO_0_MUL_n_BITS_31_TO_0_2_MINU_ETC__q82[w -
+	      r_SRL_w_BITS_31_TO_0_MUL_n_BITS_31_TO_0_4_MINU_ETC__q76[w -
 								      1:0];
       default: selConcat =
 		   { {(w % 2){1'b0}},
@@ -796,19 +794,25 @@ module mkSymVecGenFn(CLK,
   assign RDY_selConcat = 1'd1 ;
 
   // value method selTranspose
-  always@(_0_CONCAT_selTranspose_col__q77 or
-	  r_SRL_0_CONCAT_selTranspose_row_45_BITS_31_TO__ETC__q78 or w)
+  always@(selTranspose_col or
+	  _0_CONCAT_selTranspose_col__q79 or
+	  r_SRL_0_CONCAT_selTranspose_row_46_BITS_31_TO__ETC__q80 or w)
   begin
-    case (_0_CONCAT_selTranspose_col__q77[0])
-      1'd0:
+    case (({ 2'd0, selTranspose_col } <= { {(idx_w + 1){1'b0}}, 1'b1 }) ?
+	    _0_CONCAT_selTranspose_col__q79[1:0] :
+	    2'd2)
+      2'd0:
 	  selTranspose =
-	      r_SRL_0_CONCAT_selTranspose_row_45_BITS_31_TO__ETC__q78[w -
+	      r_SRL_0_CONCAT_selTranspose_row_46_BITS_31_TO__ETC__q80[w -
 								      1:0];
-      1'd1:
+      2'd1:
 	  selTranspose =
-	      r_SRL_0_CONCAT_selTranspose_row_45_BITS_31_TO__ETC__q78[w -
+	      r_SRL_0_CONCAT_selTranspose_row_46_BITS_31_TO__ETC__q80[w -
 								      1:0] +
 	      { {(w - 1){1'b0}}, 1'b1 };
+      default: selTranspose =
+		   { {(w % 2){1'b0}},
+		     {(w / 2){2'b10}} } /* unspecified value */ ;
     endcase
   end
   assign RDY_selTranspose = 1'd1 ;
@@ -840,42 +844,42 @@ module mkSymVecGenFn(CLK,
   // remaining internal signals
   assign _0_CONCAT_selAppendSymConc_idx1_BITS_31_TO_0__q32 =
 	     _0_CONCAT_selAppendSymConc_idx__q31[31:0] ;
-  assign _0_CONCAT_selAppendSymConc_idx_6_BITS_31_TO_0_7_ETC___d98 =
+  assign _0_CONCAT_selAppendSymConc_idx_8_BITS_31_TO_0_9_ETC___d100 =
 	     _0_CONCAT_selAppendSymConc_idx1_BITS_31_TO_0__q32 *
 	     w_BITS_31_TO_0__q7 ;
   assign _0_CONCAT_selAppendSymConc_idx__q31 =
 	     { 32'd0, selAppendSymConc_idx } ;
-  assign _0_CONCAT_selAppendSymConc_idx__q79 =
+  assign _0_CONCAT_selAppendSymConc_idx__q81 =
 	     { 64'd0, selAppendSymConc_idx } ;
   assign _0_CONCAT_selAppendSymSym_idx3_BITS_31_TO_0__q34 =
 	     _0_CONCAT_selAppendSymSym_idx__q33[31:0] ;
-  assign _0_CONCAT_selAppendSymSym_idx_11_BITS_31_TO_0_1_ETC___d113 =
+  assign _0_CONCAT_selAppendSymSym_idx_13_BITS_31_TO_0_1_ETC___d115 =
 	     _0_CONCAT_selAppendSymSym_idx3_BITS_31_TO_0__q34 *
 	     w_BITS_31_TO_0__q7 ;
   assign _0_CONCAT_selAppendSymSym_idx__q33 = { 32'd0, selAppendSymSym_idx } ;
   assign _0_CONCAT_selAppendSymSym_idx__q39 = { 64'd0, selAppendSymSym_idx } ;
-  assign _0_CONCAT_selConcat_idx1_BITS_31_TO_0__q72 =
-	     _0_CONCAT_selConcat_idx__q71[31:0] ;
-  assign _0_CONCAT_selConcat_idx_25_BITS_31_TO_0_26_QUOT_ETC___d239 =
-	     _0_CONCAT_selConcat_idx1_BITS_31_TO_0__q72 /
-	     n_BITS_31_TO_0__q73 ;
-  assign _0_CONCAT_selConcat_idx_25_BITS_31_TO_0_26_REM__ETC___d227 =
-	     _0_CONCAT_selConcat_idx1_BITS_31_TO_0__q72 %
-	     n_BITS_31_TO_0__q73 ;
-  assign _0_CONCAT_selConcat_idx__q71 = { 32'd0, selConcat_idx } ;
+  assign _0_CONCAT_selConcat_idx1_BITS_63_TO_0__q72 =
+	     _0_CONCAT_selConcat_idx__q71[63:0] ;
+  assign _0_CONCAT_selConcat_idx_25_BITS_63_TO_0_27_QUOT_n___d241 =
+	     _0_CONCAT_selConcat_idx1_BITS_63_TO_0__q72 / n ;
+  assign _0_CONCAT_selConcat_idx_25_BITS_63_TO_0_27_REM__ETC__q73 =
+	     _0_CONCAT_selConcat_idx_25_BITS_63_TO_0_27_REM_n___d228[31:0] ;
+  assign _0_CONCAT_selConcat_idx_25_BITS_63_TO_0_27_REM_n___d228 =
+	     _0_CONCAT_selConcat_idx1_BITS_63_TO_0__q72 % n ;
+  assign _0_CONCAT_selConcat_idx__q71 = { 64'd0, selConcat_idx } ;
   assign _0_CONCAT_selCons_idx7_BITS_31_TO_0_MINUS_1__q28 =
 	     _0_CONCAT_selCons_idx__q27[31:0] - 32'd1 ;
   assign _0_CONCAT_selCons_idx__q27 = { 32'd0, selCons_idx } ;
   assign _0_CONCAT_selCons_idx__q29 = { 64'd0, selCons_idx } ;
   assign _0_CONCAT_selDynUpd_ridx1_BITS_31_TO_0__q62 =
 	     _0_CONCAT_selDynUpd_ridx__q61[31:0] ;
-  assign _0_CONCAT_selDynUpd_ridx_96_BITS_31_TO_0_97_MUL_ETC___d198 =
+  assign _0_CONCAT_selDynUpd_ridx_98_BITS_31_TO_0_99_MUL_ETC___d200 =
 	     _0_CONCAT_selDynUpd_ridx1_BITS_31_TO_0__q62 *
 	     w_BITS_31_TO_0__q7 ;
   assign _0_CONCAT_selDynUpd_ridx__q61 = { 32'd0, selDynUpd_ridx } ;
   assign _0_CONCAT_selGenVec_idx7_BITS_31_TO_0__q18 =
 	     _0_CONCAT_selGenVec_idx__q17[31:0] ;
-  assign _0_CONCAT_selGenVec_idx_1_BITS_31_TO_0_2_MUL_w__ETC___d43 =
+  assign _0_CONCAT_selGenVec_idx_3_BITS_31_TO_0_4_MUL_w__ETC___d45 =
 	     _0_CONCAT_selGenVec_idx7_BITS_31_TO_0__q18 * w_BITS_31_TO_0__q7 ;
   assign _0_CONCAT_selGenVec_idx__q17 = { 32'd0, selGenVec_idx } ;
   assign _0_CONCAT_selGenVec_idx__q20 = { {w{1'b0}}, selGenVec_idx } ;
@@ -884,27 +888,27 @@ module mkSymVecGenFn(CLK,
   assign _0_CONCAT_selGenWith_idx__q3 = { {w{1'b0}}, selGenWith_idx } ;
   assign _0_CONCAT_selInit_idx2_BITS_31_TO_0__q43 =
 	     _0_CONCAT_selInit_idx__q42[31:0] ;
-  assign _0_CONCAT_selInit_idx_37_BITS_31_TO_0_38_MUL_w__ETC___d139 =
+  assign _0_CONCAT_selInit_idx_39_BITS_31_TO_0_40_MUL_w__ETC___d141 =
 	     _0_CONCAT_selInit_idx2_BITS_31_TO_0__q43 * w_BITS_31_TO_0__q7 ;
   assign _0_CONCAT_selInit_idx__q42 = { 32'd0, selInit_idx } ;
-  assign _0_CONCAT_selMap_idx_6_BITS_31_TO_0_7_MUL_w_BIT_ETC___d18 =
+  assign _0_CONCAT_selMap_idx_8_BITS_31_TO_0_9_MUL_w_BIT_ETC___d20 =
 	     _0_CONCAT_selMap_idx_BITS_31_TO_0__q6 * w_BITS_31_TO_0__q7 ;
   assign _0_CONCAT_selMap_idx_BITS_31_TO_0__q6 =
 	     _0_CONCAT_selMap_idx__q5[31:0] ;
   assign _0_CONCAT_selMap_idx__q5 = { 32'd0, selMap_idx } ;
   assign _0_CONCAT_selMuxVec_idx4_BITS_31_TO_0__q65 =
 	     _0_CONCAT_selMuxVec_idx__q64[31:0] ;
-  assign _0_CONCAT_selMuxVec_idx_16_BITS_31_TO_0_17_MUL__ETC___d218 =
+  assign _0_CONCAT_selMuxVec_idx_18_BITS_31_TO_0_19_MUL__ETC___d220 =
 	     _0_CONCAT_selMuxVec_idx4_BITS_31_TO_0__q65 * w_BITS_31_TO_0__q7 ;
   assign _0_CONCAT_selMuxVec_idx__q64 = { 32'd0, selMuxVec_idx } ;
-  assign _0_CONCAT_selRaw_idx_BITS_31_TO_0_MUL_w_BITS_31_ETC___d8 =
+  assign _0_CONCAT_selRaw_idx_BITS_31_TO_0_MUL_w_BITS_31_ETC___d10 =
 	     _0_CONCAT_selRaw_idx_BITS_31_TO_0__q10 * w_BITS_31_TO_0__q7 ;
   assign _0_CONCAT_selRaw_idx_BITS_31_TO_0__q10 =
 	     _0_CONCAT_selRaw_idx__q9[31:0] ;
   assign _0_CONCAT_selRaw_idx__q9 = { 32'd0, selRaw_idx } ;
   assign _0_CONCAT_selRevRev_idx4_BITS_31_TO_0__q25 =
 	     _0_CONCAT_selRevRev_idx__q24[31:0] ;
-  assign _0_CONCAT_selRevRev_idx_3_BITS_31_TO_0_4_MUL_w__ETC___d65 =
+  assign _0_CONCAT_selRevRev_idx_5_BITS_31_TO_0_6_MUL_w__ETC___d67 =
 	     _0_CONCAT_selRevRev_idx4_BITS_31_TO_0__q25 * w_BITS_31_TO_0__q7 ;
   assign _0_CONCAT_selRevRev_idx__q24 = { 32'd0, selRevRev_idx } ;
   assign _0_CONCAT_selRev_idx__q21 = { 32'd0, selRev_idx } ;
@@ -926,7 +930,7 @@ module mkSymVecGenFn(CLK,
   assign _0_CONCAT_selShiftInN_idx__q59 = { 64'd0, selShiftInN_idx } ;
   assign _0_CONCAT_selStaticUpd_ridx7_BITS_31_TO_0__q68 =
 	     _0_CONCAT_selStaticUpd_ridx__q67[31:0] ;
-  assign _0_CONCAT_selStaticUpd_ridx_07_BITS_31_TO_0_08__ETC___d209 =
+  assign _0_CONCAT_selStaticUpd_ridx_09_BITS_31_TO_0_10__ETC___d211 =
 	     _0_CONCAT_selStaticUpd_ridx7_BITS_31_TO_0__q68 *
 	     w_BITS_31_TO_0__q7 ;
   assign _0_CONCAT_selStaticUpd_ridx__q67 = { 32'd0, selStaticUpd_ridx } ;
@@ -934,18 +938,18 @@ module mkSymVecGenFn(CLK,
   assign _0_CONCAT_selTail_idx5_BITS_31_TO_0_PLUS_1__q36 =
 	     _0_CONCAT_selTail_idx__q35[31:0] + 32'd1 ;
   assign _0_CONCAT_selTail_idx__q35 = { 32'd0, selTail_idx } ;
-  assign _0_CONCAT_selTranspose_col__q77 = { 1'd0, selTranspose_col } ;
-  assign _0_CONCAT_selTranspose_row5_BITS_31_TO_0__q76 =
-	     _0_CONCAT_selTranspose_row__q75[31:0] ;
-  assign _0_CONCAT_selTranspose_row_45_BITS_31_TO_0_46_M_ETC___d247 =
-	     _0_CONCAT_selTranspose_row5_BITS_31_TO_0__q76 *
+  assign _0_CONCAT_selTranspose_col__q79 = { 2'd0, selTranspose_col } ;
+  assign _0_CONCAT_selTranspose_row7_BITS_31_TO_0__q78 =
+	     _0_CONCAT_selTranspose_row__q77[31:0] ;
+  assign _0_CONCAT_selTranspose_row_46_BITS_31_TO_0_47_M_ETC___d248 =
+	     _0_CONCAT_selTranspose_row7_BITS_31_TO_0__q78 *
 	     w_BITS_31_TO_0__q7 ;
-  assign _0_CONCAT_selTranspose_row__q75 = { 32'd0, selTranspose_row } ;
+  assign _0_CONCAT_selTranspose_row__q77 = { 32'd0, selTranspose_row } ;
   assign _0_CONCAT_selZipWith_idx2_BITS_31_TO_0__q13 =
 	     _0_CONCAT_selZipWith_idx__q12[31:0] ;
   assign _0_CONCAT_selZipWith_idx4_BITS_w_MINUS_1_TO_0__q15 =
 	     _0_CONCAT_selZipWith_idx__q14[w - 1:0] ;
-  assign _0_CONCAT_selZipWith_idx_5_BITS_31_TO_0_6_MUL_w_ETC___d27 =
+  assign _0_CONCAT_selZipWith_idx_7_BITS_31_TO_0_8_MUL_w_ETC___d29 =
 	     _0_CONCAT_selZipWith_idx2_BITS_31_TO_0__q13 *
 	     w_BITS_31_TO_0__q7 ;
   assign _0_CONCAT_selZipWith_idx__q12 = { 32'd0, selZipWith_idx } ;
@@ -953,115 +957,114 @@ module mkSymVecGenFn(CLK,
   assign _2_MUL_n_BITS_31_TO_0_MINUS_0_CONCAT_selAppendS_ETC__q38 =
 	     32'd2 * n[31:0] -
 	     (_0_CONCAT_selAppendSymSym_idx__q33[31:0] + 32'd1) ;
-  assign _3_1_BITS_w_MINUS_1_TO_0_2_MUL_0_CONCAT_selGenW_ETC___d73 =
+  assign _3_3_BITS_w_MINUS_1_TO_0_4_MUL_0_CONCAT_selGenW_ETC___d75 =
 	     _3_BITS_w_MINUS_1_TO_0__q2 *
 	     _0_CONCAT_selGenWith_idx_BITS_w_MINUS_1_TO_0__q4 ;
-  assign _3_1_BITS_w_MINUS_1_TO_0_2_MUL_0_CONCAT_selZipW_ETC___d35 =
+  assign _3_3_BITS_w_MINUS_1_TO_0_4_MUL_0_CONCAT_selZipW_ETC___d37 =
 	     _3_BITS_w_MINUS_1_TO_0__q2 *
 	     _0_CONCAT_selZipWith_idx4_BITS_w_MINUS_1_TO_0__q15 ;
   assign _3_BITS_w_MINUS_1_TO_0__q2 = _3__q1[w - 1:0] ;
   assign _3__q1 = { {w{1'b0}}, 2'd3 } ;
   assign n_BITS_31_TO_0_MINUS_0_CONCAT_selConcat_idx_25_ETC__q74 =
 	     n[31:0] -
-	     (_0_CONCAT_selConcat_idx_25_BITS_31_TO_0_26_REM__ETC___d227 +
+	     (_0_CONCAT_selConcat_idx_25_BITS_63_TO_0_27_REM_n___d228[31:0] +
 	      32'd1) ;
   assign n_BITS_31_TO_0_MINUS_0_CONCAT_selRev_idx1_BITS_ETC__q22 =
 	     n[31:0] - (_0_CONCAT_selRev_idx__q21[31:0] + 32'd1) ;
-  assign n_BITS_31_TO_0__q73 = n[31:0] ;
-  assign r_SRL_0_CONCAT_selAppendSymConc_idx_6_BITS_31__ETC__q80 =
+  assign r_SRL_0_CONCAT_selAppendSymConc_idx_8_BITS_31__ETC__q82 =
 	     r >>
-	     _0_CONCAT_selAppendSymConc_idx_6_BITS_31_TO_0_7_ETC___d98[31:0] ;
-  assign r_SRL_0_CONCAT_selAppendSymSym_idx_11_BITS_31__ETC__q40 =
+	     _0_CONCAT_selAppendSymConc_idx_8_BITS_31_TO_0_9_ETC___d100[31:0] ;
+  assign r_SRL_0_CONCAT_selAppendSymSym_idx_13_BITS_31__ETC__q40 =
 	     r >>
-	     _0_CONCAT_selAppendSymSym_idx_11_BITS_31_TO_0_1_ETC___d113[31:0] ;
-  assign r_SRL_0_CONCAT_selDynUpd_ridx_96_BITS_31_TO_0__ETC__q63 =
+	     _0_CONCAT_selAppendSymSym_idx_13_BITS_31_TO_0_1_ETC___d115[31:0] ;
+  assign r_SRL_0_CONCAT_selDynUpd_ridx_98_BITS_31_TO_0__ETC__q63 =
 	     r >>
-	     _0_CONCAT_selDynUpd_ridx_96_BITS_31_TO_0_97_MUL_ETC___d198[31:0] ;
-  assign r_SRL_0_CONCAT_selGenVec_idx_1_BITS_31_TO_0_2__ETC__q19 =
+	     _0_CONCAT_selDynUpd_ridx_98_BITS_31_TO_0_99_MUL_ETC___d200[31:0] ;
+  assign r_SRL_0_CONCAT_selGenVec_idx_3_BITS_31_TO_0_4__ETC__q19 =
 	     r >>
-	     _0_CONCAT_selGenVec_idx_1_BITS_31_TO_0_2_MUL_w__ETC___d43[31:0] ;
-  assign r_SRL_0_CONCAT_selInit_idx_37_BITS_31_TO_0_38__ETC__q44 =
+	     _0_CONCAT_selGenVec_idx_3_BITS_31_TO_0_4_MUL_w__ETC___d45[31:0] ;
+  assign r_SRL_0_CONCAT_selInit_idx_39_BITS_31_TO_0_40__ETC__q44 =
 	     r >>
-	     _0_CONCAT_selInit_idx_37_BITS_31_TO_0_38_MUL_w__ETC___d139[31:0] ;
-  assign r_SRL_0_CONCAT_selMap_idx_6_BITS_31_TO_0_7_MUL_ETC__q8 =
+	     _0_CONCAT_selInit_idx_39_BITS_31_TO_0_40_MUL_w__ETC___d141[31:0] ;
+  assign r_SRL_0_CONCAT_selMap_idx_8_BITS_31_TO_0_9_MUL_ETC__q8 =
 	     r >>
-	     _0_CONCAT_selMap_idx_6_BITS_31_TO_0_7_MUL_w_BIT_ETC___d18[31:0] ;
-  assign r_SRL_0_CONCAT_selMuxVec_idx_16_BITS_31_TO_0_1_ETC__q66 =
+	     _0_CONCAT_selMap_idx_8_BITS_31_TO_0_9_MUL_w_BIT_ETC___d20[31:0] ;
+  assign r_SRL_0_CONCAT_selMuxVec_idx_18_BITS_31_TO_0_1_ETC__q66 =
 	     r >>
-	     _0_CONCAT_selMuxVec_idx_16_BITS_31_TO_0_17_MUL__ETC___d218[31:0] ;
+	     _0_CONCAT_selMuxVec_idx_18_BITS_31_TO_0_19_MUL__ETC___d220[31:0] ;
   assign r_SRL_0_CONCAT_selRaw_idx_BITS_31_TO_0_MUL_w_B_ETC__q11 =
 	     r >>
-	     _0_CONCAT_selRaw_idx_BITS_31_TO_0_MUL_w_BITS_31_ETC___d8[31:0] ;
-  assign r_SRL_0_CONCAT_selRevRev_idx_3_BITS_31_TO_0_4__ETC__q26 =
+	     _0_CONCAT_selRaw_idx_BITS_31_TO_0_MUL_w_BITS_31_ETC___d10[31:0] ;
+  assign r_SRL_0_CONCAT_selRevRev_idx_5_BITS_31_TO_0_6__ETC__q26 =
 	     r >>
-	     _0_CONCAT_selRevRev_idx_3_BITS_31_TO_0_4_MUL_w__ETC___d65[31:0] ;
-  assign r_SRL_0_CONCAT_selStaticUpd_ridx_07_BITS_31_TO_ETC__q70 =
+	     _0_CONCAT_selRevRev_idx_5_BITS_31_TO_0_6_MUL_w__ETC___d67[31:0] ;
+  assign r_SRL_0_CONCAT_selStaticUpd_ridx_09_BITS_31_TO_ETC__q70 =
 	     r >>
-	     _0_CONCAT_selStaticUpd_ridx_07_BITS_31_TO_0_08__ETC___d209[31:0] ;
-  assign r_SRL_0_CONCAT_selTranspose_row_45_BITS_31_TO__ETC__q78 =
+	     _0_CONCAT_selStaticUpd_ridx_09_BITS_31_TO_0_10__ETC___d211[31:0] ;
+  assign r_SRL_0_CONCAT_selTranspose_row_46_BITS_31_TO__ETC__q80 =
 	     r >>
-	     _0_CONCAT_selTranspose_row_45_BITS_31_TO_0_46_M_ETC___d247[31:0] ;
-  assign r_SRL_0_CONCAT_selZipWith_idx_5_BITS_31_TO_0_6_ETC__q16 =
+	     _0_CONCAT_selTranspose_row_46_BITS_31_TO_0_47_M_ETC___d248[31:0] ;
+  assign r_SRL_0_CONCAT_selZipWith_idx_7_BITS_31_TO_0_8_ETC__q16 =
 	     r >>
-	     _0_CONCAT_selZipWith_idx_5_BITS_31_TO_0_6_MUL_w_ETC___d27[31:0] ;
-  assign r_SRL_w_BITS_31_TO_0_MUL_0_CONCAT_selConcat_id_ETC__q81 =
+	     _0_CONCAT_selZipWith_idx_7_BITS_31_TO_0_8_MUL_w_ETC___d29[31:0] ;
+  assign r_SRL_w_BITS_31_TO_0_MUL_0_CONCAT_selConcat_id_ETC__q75 =
 	     r >>
-	     w_BITS_31_TO_0_MUL_0_CONCAT_selConcat_idx_25_B_ETC___d228[31:0] ;
+	     w_BITS_31_TO_0_MUL_0_CONCAT_selConcat_idx_25_B_ETC___d230[31:0] ;
   assign r_SRL_w_BITS_31_TO_0_MUL_0_CONCAT_selCons_idx__ETC__q30 =
 	     r >>
-	     w_BITS_31_TO_0_MUL_0_CONCAT_selCons_idx_3_BITS_ETC___d86[31:0] ;
+	     w_BITS_31_TO_0_MUL_0_CONCAT_selCons_idx_5_BITS_ETC___d88[31:0] ;
   assign r_SRL_w_BITS_31_TO_0_MUL_0_CONCAT_selRotateR_i_ETC__q52 =
 	     r >>
-	     w_BITS_31_TO_0_MUL_0_CONCAT_selRotateR_idx_60__ETC___d163[31:0] ;
+	     w_BITS_31_TO_0_MUL_0_CONCAT_selRotateR_idx_62__ETC___d165[31:0] ;
   assign r_SRL_w_BITS_31_TO_0_MUL_0_CONCAT_selRotate_id_ETC__q48 =
 	     r >>
-	     w_BITS_31_TO_0_MUL_0_CONCAT_selRotate_idx_48_B_ETC___d151[31:0] ;
+	     w_BITS_31_TO_0_MUL_0_CONCAT_selRotate_idx_50_B_ETC___d153[31:0] ;
   assign r_SRL_w_BITS_31_TO_0_MUL_0_CONCAT_selShiftIn0__ETC__q56 =
 	     r >>
-	     w_BITS_31_TO_0_MUL_0_CONCAT_selShiftIn0_idx_72_ETC___d175[31:0] ;
+	     w_BITS_31_TO_0_MUL_0_CONCAT_selShiftIn0_idx_74_ETC___d177[31:0] ;
   assign r_SRL_w_BITS_31_TO_0_MUL_0_CONCAT_selShiftInN__ETC__q60 =
 	     r >>
-	     w_BITS_31_TO_0_MUL_0_CONCAT_selShiftInN_idx_84_ETC___d187[31:0] ;
+	     w_BITS_31_TO_0_MUL_0_CONCAT_selShiftInN_idx_86_ETC___d189[31:0] ;
   assign r_SRL_w_BITS_31_TO_0_MUL_0_CONCAT_selTail_idx__ETC__q37 =
 	     r >>
-	     w_BITS_31_TO_0_MUL_0_CONCAT_selTail_idx_28_BIT_ETC___d131[31:0] ;
+	     w_BITS_31_TO_0_MUL_0_CONCAT_selTail_idx_30_BIT_ETC___d133[31:0] ;
   assign r_SRL_w_BITS_31_TO_0_MUL_2_MUL_n_BITS_31_TO_0__ETC__q41 =
 	     r >>
-	     w_BITS_31_TO_0_MUL_2_MUL_n_BITS_31_TO_0_2_17_M_ETC___d120[31:0] ;
-  assign r_SRL_w_BITS_31_TO_0_MUL_n_BITS_31_TO_0_2_MINU_ETC__q23 =
+	     w_BITS_31_TO_0_MUL_2_MUL_n_BITS_31_TO_0_4_19_M_ETC___d122[31:0] ;
+  assign r_SRL_w_BITS_31_TO_0_MUL_n_BITS_31_TO_0_4_MINU_ETC__q23 =
 	     r >>
-	     w_BITS_31_TO_0_MUL_n_BITS_31_TO_0_2_MINUS_0_CO_ETC___d57[31:0] ;
-  assign r_SRL_w_BITS_31_TO_0_MUL_n_BITS_31_TO_0_2_MINU_ETC__q82 =
+	     w_BITS_31_TO_0_MUL_n_BITS_31_TO_0_4_MINUS_0_CO_ETC___d59[31:0] ;
+  assign r_SRL_w_BITS_31_TO_0_MUL_n_BITS_31_TO_0_4_MINU_ETC__q76 =
 	     r >>
-	     w_BITS_31_TO_0_MUL_n_BITS_31_TO_0_2_MINUS_0_CO_ETC___d234[31:0] ;
-  assign w_BITS_31_TO_0_MUL_0_CONCAT_selConcat_idx_25_B_ETC___d228 =
+	     w_BITS_31_TO_0_MUL_n_BITS_31_TO_0_4_MINUS_0_CO_ETC___d236[31:0] ;
+  assign w_BITS_31_TO_0_MUL_0_CONCAT_selConcat_idx_25_B_ETC___d230 =
 	     w_BITS_31_TO_0__q7 *
-	     _0_CONCAT_selConcat_idx_25_BITS_31_TO_0_26_REM__ETC___d227 ;
-  assign w_BITS_31_TO_0_MUL_0_CONCAT_selCons_idx_3_BITS_ETC___d86 =
+	     _0_CONCAT_selConcat_idx_25_BITS_63_TO_0_27_REM__ETC__q73 ;
+  assign w_BITS_31_TO_0_MUL_0_CONCAT_selCons_idx_5_BITS_ETC___d88 =
 	     w_BITS_31_TO_0__q7 *
 	     _0_CONCAT_selCons_idx7_BITS_31_TO_0_MINUS_1__q28 ;
-  assign w_BITS_31_TO_0_MUL_0_CONCAT_selRotateR_idx_60__ETC___d163 =
+  assign w_BITS_31_TO_0_MUL_0_CONCAT_selRotateR_idx_62__ETC___d165 =
 	     w_BITS_31_TO_0__q7 *
 	     _0_CONCAT_selRotateR_idx9_BITS_31_TO_0_MINUS_1__q50 ;
-  assign w_BITS_31_TO_0_MUL_0_CONCAT_selRotate_idx_48_B_ETC___d151 =
+  assign w_BITS_31_TO_0_MUL_0_CONCAT_selRotate_idx_50_B_ETC___d153 =
 	     w_BITS_31_TO_0__q7 *
 	     _0_CONCAT_selRotate_idx5_BITS_31_TO_0_PLUS_1__q46 ;
-  assign w_BITS_31_TO_0_MUL_0_CONCAT_selShiftIn0_idx_72_ETC___d175 =
+  assign w_BITS_31_TO_0_MUL_0_CONCAT_selShiftIn0_idx_74_ETC___d177 =
 	     w_BITS_31_TO_0__q7 *
 	     _0_CONCAT_selShiftIn0_idx3_BITS_31_TO_0_MINUS_1__q54 ;
-  assign w_BITS_31_TO_0_MUL_0_CONCAT_selShiftInN_idx_84_ETC___d187 =
+  assign w_BITS_31_TO_0_MUL_0_CONCAT_selShiftInN_idx_86_ETC___d189 =
 	     w_BITS_31_TO_0__q7 *
 	     _0_CONCAT_selShiftInN_idx7_BITS_31_TO_0_PLUS_1__q58 ;
-  assign w_BITS_31_TO_0_MUL_0_CONCAT_selTail_idx_28_BIT_ETC___d131 =
+  assign w_BITS_31_TO_0_MUL_0_CONCAT_selTail_idx_30_BIT_ETC___d133 =
 	     w_BITS_31_TO_0__q7 *
 	     _0_CONCAT_selTail_idx5_BITS_31_TO_0_PLUS_1__q36 ;
-  assign w_BITS_31_TO_0_MUL_2_MUL_n_BITS_31_TO_0_2_17_M_ETC___d120 =
+  assign w_BITS_31_TO_0_MUL_2_MUL_n_BITS_31_TO_0_4_19_M_ETC___d122 =
 	     w_BITS_31_TO_0__q7 *
 	     _2_MUL_n_BITS_31_TO_0_MINUS_0_CONCAT_selAppendS_ETC__q38 ;
-  assign w_BITS_31_TO_0_MUL_n_BITS_31_TO_0_2_MINUS_0_CO_ETC___d234 =
+  assign w_BITS_31_TO_0_MUL_n_BITS_31_TO_0_4_MINUS_0_CO_ETC___d236 =
 	     w_BITS_31_TO_0__q7 *
 	     n_BITS_31_TO_0_MINUS_0_CONCAT_selConcat_idx_25_ETC__q74 ;
-  assign w_BITS_31_TO_0_MUL_n_BITS_31_TO_0_2_MINUS_0_CO_ETC___d57 =
+  assign w_BITS_31_TO_0_MUL_n_BITS_31_TO_0_4_MINUS_0_CO_ETC___d59 =
 	     w_BITS_31_TO_0__q7 *
 	     n_BITS_31_TO_0_MINUS_0_CONCAT_selRev_idx1_BITS_ETC__q22 ;
   assign w_BITS_31_TO_0__q7 = w[31:0] ;
@@ -1070,12 +1073,12 @@ module mkSymVecGenFn(CLK,
   begin
     case (_0_CONCAT_selAppendSymConc_idx__q31[31:0] - n[31:0])
       32'd0:
-	  SEL_ARR_selAppendSymConc_c0_selAppendSymConc_c_ETC___d104 =
+	  SEL_ARR_selAppendSymConc_c0_selAppendSymConc_c_ETC___d106 =
 	      selAppendSymConc_c0;
       32'd1:
-	  SEL_ARR_selAppendSymConc_c0_selAppendSymConc_c_ETC___d104 =
+	  SEL_ARR_selAppendSymConc_c0_selAppendSymConc_c_ETC___d106 =
 	      selAppendSymConc_c1;
-      default: SEL_ARR_selAppendSymConc_c0_selAppendSymConc_c_ETC___d104 =
+      default: SEL_ARR_selAppendSymConc_c0_selAppendSymConc_c_ETC___d106 =
 		   { {(w % 2){1'b0}},
 		     {(w / 2){2'b10}} } /* unspecified value */ ;
     endcase

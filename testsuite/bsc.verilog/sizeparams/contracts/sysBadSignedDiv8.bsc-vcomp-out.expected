@@ -1,0 +1,24 @@
+checking package dependencies
+compiling BadSymVecGenFnReviewBSV.bsv
+code generation for mkBadMod1Tmpl starts
+Verilog file created: mkBadMod1Tmpl.v
+code generation for mkBadEqBranchTmpl starts
+Verilog file created: mkBadEqBranchTmpl.v
+code generation for mkBadPackDropDivTmpl starts
+Verilog file created: mkBadPackDropDivTmpl.v
+code generation for mkBadDropReqTmpl starts
+Verilog file created: mkBadDropReqTmpl.v
+code generation for mkBadSignedDivTmpl starts
+Verilog file created: mkBadSignedDivTmpl.v
+code generation for sysBadSignedDiv8 starts
+Error: "BadSymVecGenFnReviewBSV.bsv", line 32, column 13: (G0140)
+  Instantiation of size-parameterized module `mkBadSignedDivTmpl' violates
+  numeric requirement `div(n - 2, 2) <= 2' (size expression must fit in
+  UInt#(2)).
+  
+    Evaluated div(n - 2, 2) = 3, which exceeds 2.
+    Requirement originated at "BadSymVecGenFnReviewBSV.bsv", line 25, column 69.
+  During elaboration of `dut' at "BadSymVecGenFnReviewBSV.bsv", line 32,
+  column 13.
+  During elaboration of `sysBadSignedDiv8' at "BadSymVecGenFnReviewBSV.bsv",
+  line 31, column 8.

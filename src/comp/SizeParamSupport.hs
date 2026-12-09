@@ -25,6 +25,10 @@ import Pragma (PProp(..))
 data SizePolyReason
     = SPRDynIndexSymLen
     | SPRSymVecPack
+    | SPRSymIdxReq
+    | SPRSymIdxCmpWidth
+    | SPRSymVecImpCond
+    | SPRSymIdxStaticCheck
     | SPRForeignVerilogFn
     | SPRDPIImport
     | SPRBitBlast
@@ -45,6 +49,22 @@ sizePolyReasonText reason =
           SPRSymVecPack ->
               ( "Packing a transformed symbolic-length Vector into a flat bit vector"
               , "Select elements from the Vector directly, pass an unpacked Vector through unchanged, or remove " ++
+                attrWord ++ " so the module is specialized per call site." )
+          SPRSymIdxReq ->
+              ( "A numeric obligation over a symbolic Vector index that cannot be projected to module size parameters"
+              , "Simplify the index arithmetic so its bounds are linear or piecewise-monotone in the index, or remove " ++
+                attrWord ++ " so the module is specialized per call site." )
+          SPRSymIdxCmpWidth ->
+              ( "An Integer comparison over a symbolic Vector index whose operand width exceeds 256 bits"
+              , "Reduce the constant magnitudes in the comparison, or remove " ++
+                attrWord ++ " so the module is specialized per call site." )
+          SPRSymVecImpCond ->
+              ( "An implicit condition of a symbolic-length Vector that depends on the element index"
+              , "Use a uniform element guard across lanes, select a single element before inspecting its condition, or remove " ++
+                attrWord ++ " so the module is specialized per call site." )
+          SPRSymIdxStaticCheck ->
+              ( "Inspecting `isStaticInteger' on a symbolic Vector generator index"
+              , "Avoid branching on `isStaticInteger' of a generator index (branch on `valueOf(n)' instead), or remove " ++
                 attrWord ++ " so the module is specialized per call site." )
           SPRForeignVerilogFn ->
               ( "Classic `foreign' Verilog function with a port list applied at a symbolic bit width"

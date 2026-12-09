@@ -1,0 +1,23 @@
+checking package dependencies
+compiling BadSymVecGenFnReviewBSV.bsv
+code generation for mkBadSignedDivTmpl starts
+Verilog file created: mkBadSignedDivTmpl.v
+code generation for mkBadMod1Tmpl starts
+Verilog file created: mkBadMod1Tmpl.v
+code generation for mkBadPackDropDivTmpl starts
+Verilog file created: mkBadPackDropDivTmpl.v
+code generation for mkBadDropReqTmpl starts
+Verilog file created: mkBadDropReqTmpl.v
+code generation for mkBadEqBranchTmpl starts
+Verilog file created: mkBadEqBranchTmpl.v
+code generation for sysBadEqBranch8 starts
+Error: "BadSymVecGenFnReviewBSV.bsv", line 73, column 13: (G0140)
+  Instantiation of size-parameterized module `mkBadEqBranchTmpl' violates
+  numeric requirement `n <= 7' (size expression must fit in UInt#(2)).
+  
+    Evaluated n = 8, which exceeds 7.
+    Requirement originated at "BadSymVecGenFnReviewBSV.bsv", line 63, column 8.
+  During elaboration of `dut' at "BadSymVecGenFnReviewBSV.bsv", line 73,
+  column 13.
+  During elaboration of `sysBadEqBranch8' at "BadSymVecGenFnReviewBSV.bsv",
+  line 72, column 8.

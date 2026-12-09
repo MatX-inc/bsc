@@ -584,7 +584,7 @@ instance NFData SizeReq where
 data SizeFact
     = SFGe !ASize !ASize
     | SFEq !ASize !ASize
-    deriving (Eq, Show)
+    deriving (Eq, Ord, Show)
 
 instance NFData SizeFact where
     rnf (SFGe l r) = rnf2 l r

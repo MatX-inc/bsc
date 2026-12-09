@@ -1,0 +1,12 @@
+s0: div=0 quad=0 mod=0 nestDep=0 eq0=0 eq2=0 share=1,1 nestIdx=2
+a0: narrow=5 half=2 abs=2 divS=-2 divS3=fe modS=1 remS=-1 minS=-2 big=1,1 log=2,0
+e0: u1=5a u0=00 uix=5a ext=1 gOob=ff gIn=12 impE=0
+s1: div=1 quad=0 mod=1 nestDep=1 eq2=0 share=0,0 nestIdx=1
+a1: big=0,0 log=1 ext=0 impF=1
+p1: p9=0a5 p16=a5a5 p20=0a5a5
+l1: takeAt=12 clamp=0,2,3 concat=0,8 pack0=1 trans=5,3
+s2: div=3 quad=2 nestDep=255 share=1,1 log=2 takeAt=13
+t2: ten=1 ch=8 adv=50 bnd=77,77,99,77 sten=0,0,0
+s3: div=3 quad=6 log=2 ten=6 ch=13 adv=53 sten=0,4
+s4: log=3 ten=10 sten=6
+s5: tenMiss=ee sten=0

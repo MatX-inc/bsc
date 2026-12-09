@@ -116,7 +116,11 @@ markVectorUninitialized pos name (V v) = V (primMarkArrayUninitialized pos name 
 instance (PrimMakeUninitialized a) => PrimMakeUninitialized (Vector n a)
   where
     primMakeUninitialized pos name =
-      let f i = primMakeUninitialized pos (name + "[" + integerToString(i) + "]")
+      let f i =
+            let nm = if isStaticInteger (valueOf n)
+                     then name + "[" + integerToString(i) + "]"
+                     else name + "[_]"
+            in primMakeUninitialized pos nm
       in markVectorUninitialized pos name (genWith f)
 
 --@
@@ -377,14 +381,24 @@ drop = takeTail
 --@   provisos (Add#(vsize2,xxx,vsize)); // vsize2 <= vsize
 --@ \end{libverbatim}
 takeAt :: (Add m k n) => Integer -> Vector n a -> Vector m a
-takeAt start (V v) = if (isStaticInteger (valueOf m)) && ((valueOf m) == 0)
-                     then V (primArrayNewU 0)
-                     else if (isStaticInteger start) && (isStaticInteger (valueOf k)) && (start > (valueOf k))
-                          then error ("Vector::takeAt start element (" +++ integerToString(start)
-                                      +++ ") plus result size (" +++ integerToString(valueOf m)
-                                      +++ ") is greater than the source vector size ("
-                                      +++ integerToString(valueOf n) +++ ")."  )
-                          else V (Array.takeAt v (start + valueOf(m) - 1) start )
+takeAt start (V v) =
+    if (isStaticInteger (valueOf m)) && ((valueOf m) == 0)
+    then V (primArrayNewU 0)
+    else if (primIsConcreteInteger start == 1) && (isStaticInteger (valueOf k)) && (start > (valueOf k))
+    then error ("Vector::takeAt start element (" +++ integerToString(start)
+                +++ ") plus result size (" +++ integerToString(valueOf m)
+                +++ ") is greater than the source vector size ("
+                +++ integerToString(valueOf n) +++ ")."  )
+    else if (primIsConcreteInteger start == 0) || not (isStaticInteger (valueOf k)) || not (isStaticInteger (valueOf m))
+    then let dummy :: Array ()
+             dummy = primArrayNew (valueOf n) ()
+             chk0  = primArraySelect dummy start
+             chk1  = primArraySelect dummy (start + (valueOf m) - 1)
+             res   = V (Array.takeAt v (start + valueOf(m) - 1) start)
+         in if (valueOf m) == 0
+            then V (primArrayNewU 0)
+            else primSeq chk0 (primSeq chk1 res)
+    else V (Array.takeAt v (start + valueOf(m) - 1) start )
 
 
 ---------------------------------------------------------------------------------
@@ -840,6 +854,8 @@ transpose :: Vector m (Vector n a) -> Vector n (Vector m a)
 transpose v =
     if not (isStaticInteger (valueOf m)) || not (isStaticInteger (valueOf n))
     then V (primArrayGen (valueOf n) (\j -> V (primArrayGen (valueOf m) (\i -> primArraySelect (flatten (primArraySelect (flatten v) i)) j))))
+    else if (valueOf m) == 0
+    then replicate (V (primArrayNewU 0))
     else let l = toList (map toList v)
          in  V (Array.listToArray (List.map (\ vx -> V (Array.listToArray vx)) (List.transpose l)))
 
@@ -1451,8 +1467,15 @@ instance (PrimMakeUndefined'' r) => PrimMakeUndefined'' (Vector n r) where
 
 instance (PrimMakeUninitialized'' r) => PrimMakeUninitialized'' (Vector n r) where
   primMakeUninitialized'' _ pos name =
-    let f i = primMakeUninitialized'' _ pos (name + "[" + integerToString(i) + "]")
+    let f i =
+          let nm = if isStaticInteger (valueOf n)
+                   then name + "[" + integerToString(i) + "]"
+                   else name + "[_]"
+          in primMakeUninitialized'' _ pos nm
     in genWith f
 
 instance (PrimDeepSeqCond' r) => PrimDeepSeqCond' (Vector n r) where
-  primDeepSeqCond' = flip $ foldr primDeepSeqCond'
+  primDeepSeqCond' v@(V xs) b =
+    if isStaticInteger (valueOf n)
+    then foldr primDeepSeqCond' b v
+    else primSeqCond xs b

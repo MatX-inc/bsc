@@ -1,0 +1,44 @@
+-- Regression for 480.32: Classic BH PrimDeepSeqCond' on symbolic Vector#(n, Bit#(8))
+package SymVecDeepSeqBH where
+
+import Vector
+import FIFO
+
+interface (DeepSeqBHIfc :: # -> *) n =
+    enq     :: Bit 8 -> Action
+    deq     :: Action
+    vecCond :: Bool
+    seqVal  :: Bit 8
+
+{-# verilog mkSymVecDeepSeqBH #-}
+mkSymVecDeepSeqBH :: (Add 1 _n n) => Module (DeepSeqBHIfc n)
+mkSymVecDeepSeqBH =
+  module
+    f :: FIFO (Bit 8) <- mkFIFO
+    interface
+      enq x = f.enq x
+      deq   = f.deq
+      vecCond =
+        let v :: Vector n (Bit 8)
+            v = replicate f.first
+        in impCondOf v
+      seqVal =
+        let v :: Vector n (Bit 8)
+            v = genWith (\i -> fromInteger i)
+        in primDeepSeqCond v 0x5A
+
+{-# verilog sysSymVecDeepSeqBH #-}
+sysSymVecDeepSeqBH :: Module Empty
+sysSymVecDeepSeqBH =
+  module
+    dut :: DeepSeqBHIfc 3 <- mkSymVecDeepSeqBH
+    st :: Reg (Bit 4) <- mkReg 0
+    rules
+      "step0": when st == 0 ==> do
+        $display "bh_deepseq0 cond=%0d val=%02h" (pack dut.vecCond) dut.seqVal
+        dut.enq 0x77
+        st := 1
+      "step1": when st == 1 ==> do
+        $display "bh_deepseq1 cond=%0d val=%02h" (pack dut.vecCond) dut.seqVal
+        dut.deq
+        $finish 0

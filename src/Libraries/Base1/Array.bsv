@@ -168,46 +168,45 @@ function Bit#(vsz) packArray(Array#(any_T) v)
   provisos
          (Bits#(any_T, sz));
 
-   Integer inferLength =
-     (isStaticInteger(valueOf(sz)) && (valueOf(sz) == 0))
-       ? 0
-       : div(valueOf(vsz), valueOf(sz));
-
-   if (!isStaticInteger(inferLength)) begin
+   if (isStaticInteger(valueOf(vsz)) && (valueOf(vsz) == 0)) begin
      if (isStaticInteger(valueOf(sz)) && (valueOf(sz) == 0))
        return 0;
+     else if (isStaticInteger(arrayLength(v)) && (arrayLength(v) == 0))
+       return 0;
+     else if (isStaticInteger(valueOf(sz)) && isStaticInteger(arrayLength(v)))
+       return error ("Zero result vector when non-zero size expected!");
      else
        return primArrayPack(map(pack, v));
    end
+   else if (isStaticInteger(valueOf(sz)) && (valueOf(sz) == 0))
+     return 0;
    else begin
+     Integer inferLength = div(valueOf(vsz), valueOf(sz));
 
-     function Bit#(m) flatN(Integer n, Array#(Bit#(k)) b);
-
-       if (n == inferLength)
-         return 0;
-       else
-         return (flatN(n+1, b) << (valueOf(k))) | b[n][(valueOf(k) - 1):0];
-     endfunction
-
-     // need to handle 0-bit elements and 0-element arrays
-     if(valueOf(vsz) == 0) begin
-       if(valueOf(sz) == 0)
-         return(0);
-       else if (arrayLength(v) == 0)
-         return(0);
-       else
-         return error ("Zero result vector when non-zero size expected!");
+     if (!isStaticInteger(inferLength)) begin
+       return primArrayPack(map(pack, v));
      end
-     else if (inferLength > 0)
-     begin
-       Array#(Bit#(sz)) packedArray = primArrayNewU(inferLength);
-       for(Integer i = inferLength - 1; i >= 0; i = i - 1)
-         packedArray[i] = pack(v[i]);
+     else begin
 
-       return flatN(0, packedArray);
+       function Bit#(m) flatN(Integer n, Array#(Bit#(k)) b);
+
+         if (n == inferLength)
+           return 0;
+         else
+           return (flatN(n+1, b) << (valueOf(k))) | b[n][(valueOf(k) - 1):0];
+       endfunction
+
+       if (inferLength > 0)
+       begin
+         Array#(Bit#(sz)) packedArray = primArrayNewU(inferLength);
+         for(Integer i = inferLength - 1; i >= 0; i = i - 1)
+           packedArray[i] = pack(v[i]);
+
+         return flatN(0, packedArray);
+       end
+       else
+         return error ("Result vector too short for pack!");
      end
-     else
-       return error ("Result vector too short for pack!");
    end
    //cannot take length because array might be _, which includes using primArrayMap
    //return flatN(arrayLength(v), map(pack, v));
@@ -250,7 +249,7 @@ endfunction
 function Array#(any_T) takeAt(Array#(any_T) v, Integer hi, Integer lo);
 
   Integer ln = hi - lo + 1;
-  if (!isStaticInteger(ln)) begin
+  if (primIsConcreteInteger(ln) == 0) begin
     function any_T mkElem(Integer x);
       return primArraySelect(v, x + lo);
     endfunction
@@ -341,22 +340,34 @@ endfunction
 function Array#(any_T) concat(Array#(Array#(any_T)) v);
 
    Integer ln1 = arrayLength(v);
-   Integer ln2 = (isStaticInteger(ln1) && (ln1 == 0)) ? 0 : arrayLength(v[0]);
-   if (!isStaticInteger(ln1) || !isStaticInteger(ln2)) begin
-     function any_T mkElem(Integer k);
-       return primArraySelect(primArraySelect(v, div(k, ln2)), mod(k, ln2));
-     endfunction
-     return primArrayGen(ln1 * ln2, mkElem);
+   if (isStaticInteger(ln1)) begin
+     Integer ln2 = (ln1 == 0) ? 0 : arrayLength(v[0]);
+     if (!isStaticInteger(ln2)) begin
+       function any_T mkElem(Integer k);
+         return primArraySelect(primArraySelect(v, div(k, ln2)), mod(k, ln2));
+       endfunction
+       return primArrayGen(ln1 * ln2, mkElem);
+     end
+     else begin
+       Array#(any_T) resv = primArrayNewU(ln1 * ln2);
+
+       for(Integer i = (ln1 - 1); i >= 0; i = i - 1)
+         for(Integer j = (ln2 - 1); j >= 0; j = j - 1)
+           resv[(i*ln2) + j] = v[i][j];
+
+       return resv;
+     end
    end
    else begin
-     Array#(any_T) resv = primArrayNewU(ln1 * ln2);
-
-
-     for(Integer i = (ln1 - 1); i >= 0; i = i - 1)
-       for(Integer j = (ln2 - 1); j >= 0; j = j - 1)
-         resv[(i*ln2) + j] = v[i][j];
-
-     return resv;
+     if (ln1 == 0)
+       return primArrayNewU(0);
+     else begin
+       Integer ln2 = arrayLength(v[0]);
+       function any_T mkElem(Integer k);
+         return primArraySelect(primArraySelect(v, div(k, ln2)), mod(k, ln2));
+       endfunction
+       return primArrayGen(ln1 * ln2, mkElem);
+     end
    end
 
 endfunction

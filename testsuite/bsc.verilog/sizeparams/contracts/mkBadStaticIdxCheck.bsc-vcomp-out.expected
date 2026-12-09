@@ -1,0 +1,24 @@
+checking package dependencies
+compiling BadSymVecGenFnReviewBSV.bsv
+code generation for mkBadSignedDivTmpl starts
+Verilog file created: mkBadSignedDivTmpl.v
+code generation for mkBadMod1Tmpl starts
+Verilog file created: mkBadMod1Tmpl.v
+code generation for mkBadEqBranchTmpl starts
+Verilog file created: mkBadEqBranchTmpl.v
+code generation for mkBadPackDropDivTmpl starts
+Verilog file created: mkBadPackDropDivTmpl.v
+code generation for mkBadDropReqTmpl starts
+Verilog file created: mkBadDropReqTmpl.v
+code generation for mkBadStaticIdxCheck starts
+Error: "BadSymVecGenFnReviewBSV.bsv", line 156, column 8: (G0143)
+  Inspecting `isStaticInteger' on a symbolic Vector generator index is
+  currently not supported with synthesized size parameter `n'.
+  
+  Avoid branching on `isStaticInteger' of a generator index (branch on
+  `valueOf(n)' instead), or remove the synthesize attribute so the module is
+  specialized per call site.
+  During elaboration of the interface method `sel' at
+  "BadSymVecGenFnReviewBSV.bsv", line 156, column 8.
+  During elaboration of `mkBadStaticIdxCheck' at
+  "BadSymVecGenFnReviewBSV.bsv", line 156, column 8.

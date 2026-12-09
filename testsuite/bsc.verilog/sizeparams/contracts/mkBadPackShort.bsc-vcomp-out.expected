@@ -1,0 +1,21 @@
+checking package dependencies
+compiling BadSymVecGenFnReviewBSV.bsv
+code generation for mkBadSignedDivTmpl starts
+Verilog file created: mkBadSignedDivTmpl.v
+code generation for mkBadMod1Tmpl starts
+Verilog file created: mkBadMod1Tmpl.v
+code generation for mkBadEqBranchTmpl starts
+Verilog file created: mkBadEqBranchTmpl.v
+code generation for mkBadPackDropDivTmpl starts
+Verilog file created: mkBadPackDropDivTmpl.v
+code generation for mkBadDropReqTmpl starts
+Verilog file created: mkBadDropReqTmpl.v
+code generation for mkBadPackShort starts
+Error: "BadSymVecGenFnReviewBSV.bsv", line 147, column 14: (G0141)
+  Module `mkBadPackShort' has unsatisfiable numeric requirements:
+    0 >= 1 (primArrayPack operand must be in domain)
+
+  During elaboration of the interface method `get' at
+  "BadSymVecGenFnReviewBSV.bsv", line 145, column 8.
+  During elaboration of `mkBadPackShort' at "BadSymVecGenFnReviewBSV.bsv",
+  line 145, column 8.

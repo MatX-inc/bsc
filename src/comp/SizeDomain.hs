@@ -64,7 +64,11 @@ module SizeDomain (
     checkSizeReqsConcreteByName,
     propagateSizeReqsByName,
     projectBoundedSize,
+    ProjBounds(..),
+    ProjReqResult(..),
+    projectBoundedSizeEx,
     projectBoundedReq,
+    projectBoundedReqEx,
     decideCmpBounded
 ) where
 
@@ -802,8 +806,10 @@ decideCmpDepth sd depth op a b =
           Nothing | depth > 0 && op == CmpLE ->
               case normSizeExpr b of
                 SizeMax x y | le a x || le a y -> Just True
+                SizeMin x y | le a x && le a y -> Just True
                 _ -> case normSizeExpr a of
                        SizeMin x y | le x b || le y b -> Just True
+                       SizeMax x y | le x b && le y b -> Just True
                        SizeLog2 x | le (SizeConst 0) b ->
                            if le x (b + 1)
                            then Just True
@@ -1535,86 +1541,353 @@ propagateSizeReqsByName instPos childName nameSubst reqs sd0 =
     in  L.foldl' step (Right sd0) reqs
 
 -- Sound universal min/max projection over bounded index variables
--- (e.g. `0 <= v <= n - 1`). Returns (minExpr, maxExpr) free of all keys in bmap
--- such that for every valid valuation of bmap, minExpr <= expr <= maxExpr.
+-- (e.g. `0 <= v <= n - 1`). Tracks whether each projected bound is exact
+-- (equivalent to the universal quantifier) or a conservative over-approximation.
+data ProjBounds = ProjBounds {
+    pb_lo       :: !ASize,
+    pb_hi       :: !ASize,
+    pb_lo_exact :: !Bool,
+    pb_hi_exact :: !Bool,
+    pb_vars     :: !(S.Set Id)
+} deriving (Eq, Show)
+
+data ProjReqResult
+    = ProjExact !SizeReq
+    | ProjApprox !SizeReq
+    | ProjUnprojectable
+    deriving (Eq, Show)
+
 projectBoundedSize :: SizeDomain
                    -> M.Map Id (ASize, ASize)
                    -> ASize
                    -> Maybe (ASize, ASize)
-projectBoundedSize sd bmap expr
-    | M.null bmap || S.disjoint (freeSizeVars expr) bkeys = Just (expr, expr)
-    | otherwise = projectLin expr
+projectBoundedSize sd bmap expr =
+    fmap (\pb -> (pb_lo pb, pb_hi pb)) (projectBoundedSizeEx sd bmap expr)
+
+projectBoundedSizeEx :: SizeDomain
+                     -> M.Map Id (ASize, ASize)
+                     -> ASize
+                     -> Maybe ProjBounds
+projectBoundedSizeEx sd bmap expr
+    | M.null bmap || S.disjoint (freeSizeVars expr) bkeys =
+        Just (ProjBounds expr expr True True S.empty)
+    | otherwise = projectLin S.empty expr
   where
     bkeys = M.keysSet bmap
     isNonNegExpr s = case evalItv sd s of { Itv (Just lo) _ -> lo >= 0; _ -> False }
     isPosExpr s    = case evalItv sd s of { Itv (Just lo) _ -> lo >= 1; _ -> False }
+    isNonPosExpr s = case evalItv sd s of { Itv _ (Just hi) -> hi <= 0; _ -> False }
+    isNegExpr s    = case evalItv sd s of { Itv _ (Just hi) -> hi <= -1; _ -> False }
 
-    projectLin s = do
+    sdMax x y
+      | decideCmp sd CmpLE x y == Just True = y
+      | decideCmp sd CmpLE y x == Just True = x
+      | otherwise = sizeMax x y
+    sdMin x y
+      | decideCmp sd CmpLE x y == Just True = x
+      | decideCmp sd CmpLE y x == Just True = y
+      | otherwise = sizeMin x y
+
+    isUnitStepExpr x =
+        case termsLF (toSizeLin x) of
+          [(SizeVar v, k)] -> abs k == 1 && M.member v bmap
+          _                -> False
+
+    -- Combine two additive ProjBounds, preserving exactness only when their
+    -- bounded variable dependencies are disjoint.
+    addPB (ProjBounds l1 h1 le1 he1 v1) (ProjBounds l2 h2 le2 he2 v2) =
+        let indep = S.disjoint v1 v2
+        in  ProjBounds (normSizeExpr (l1 + l2))
+                       (normSizeExpr (h1 + h2))
+                       (indep && le1 && le2)
+                       (indep && he1 && he2)
+                       (S.union v1 v2)
+
+    scalePB k (ProjBounds lo hi loEx hiEx vs)
+        | k >= 0    = ProjBounds (normSizeExpr (SizeConst k * lo))
+                                 (normSizeExpr (SizeConst k * hi))
+                                 loEx hiEx vs
+        | otherwise = ProjBounds (normSizeExpr (SizeConst k * hi))
+                                 (normSizeExpr (SizeConst k * lo))
+                                 hiEx loEx vs
+
+    -- Exact projection for a univariate quadratic `a*v^2 + b*v` (a > 0) over
+    -- a bounded variable `v` in `[lo, hi]`.
+    projectPosQuad a b (ProjBounds lo hi loEx hiEx vs) =
+        let evalQ x = normSizeExpr (SizeConst a * x * x + SizeConst b * x)
+            evalQI x = a * x * x + b * x
+            hiVal = sdMax (evalQ lo) (evalQ hi)
+            hiEx' = loEx && hiEx
+            -- Nearest integers to the continuous vertex -b / (2*a).
+            vFl = (-b) `div` (2 * a)
+            vCe = (-b + 2 * a - 1) `div` (2 * a)
+            globalMin = min (evalQI vFl) (evalQI vCe)
+            vOpt = if evalQI vFl <= evalQI vCe then vFl else vCe
+            (loVal, loEx')
+              | decideCmp sd CmpLE (SizeConst vCe) lo == Just True =
+                  (evalQ lo, loEx)
+              | decideCmp sd CmpLE hi (SizeConst vFl) == Just True =
+                  (evalQ hi, hiEx)
+              | lo == SizeConst vOpt && loEx =
+                  -- For every non-empty interval [lo, hi], vOpt == lo lies in
+                  -- [lo, hi] and attains the global integer minimum.
+                  (SizeConst globalMin, True)
+              | hi == SizeConst vOpt && hiEx =
+                  (SizeConst globalMin, True)
+              | decideCmp sd CmpLE lo (SizeConst vOpt) == Just True &&
+                decideCmp sd CmpLE (SizeConst vOpt) hi == Just True =
+                  (SizeConst globalMin, True)
+              | otherwise =
+                  (SizeConst globalMin, False)
+        in  ProjBounds loVal hiVal loEx' hiEx' vs
+
+    projectLin vis s = do
         let lf = toSizeLin s
             c0 = SizeConst (constPartLF lf)
-        foldM stepTerm (c0, c0) (termsLF lf)
+            ts = termsLF lf
+            -- Detect univariate quadratic terms `a * (v * v) + b * v` for a
+            -- bounded variable `v` that does not occur in any other term.
+            quadVars = [ (v, a) | (SizeMul (SizeVar v) (SizeVar v'), a) <- ts
+                                , v == v', M.member v bmap ]
+            pickQuad [] accTs = ([], accTs)
+            pickQuad ((v, a):rest) accTs =
+                let isSq (SizeMul (SizeVar u) (SizeVar u'), _) = u == v && u' == v
+                    isSq _ = False
+                    isLin (SizeVar u, _) = u == v
+                    isLin _ = False
+                    others = filter (\t -> not (isSq t) && not (isLin t)) accTs
+                    bCoeff = sum [ k | t@(_, k) <- accTs, isLin t ]
+                in  if all (\(atom, _) -> S.notMember v (freeSizeVars atom)) others
+                      then let (qs, remTs) = pickQuad rest others
+                           in  ((v, a, bCoeff) : qs, remTs)
+                      else pickQuad rest accTs
+            (quads, linTs) = pickQuad quadVars ts
+        acc0 <- foldM stepQuad (ProjBounds c0 c0 True True S.empty) quads
+        foldM stepTerm acc0 linTs
       where
-        stepTerm (accLo, accHi) (atom, k) = do
-            (aLo, aHi) <- projectAtom atom
-            let kc = SizeConst k
-            if k >= 0
-              then Just (normSizeExpr (accLo + kc * aLo), normSizeExpr (accHi + kc * aHi))
-              else Just (normSizeExpr (accLo + kc * aHi), normSizeExpr (accHi + kc * aLo))
+        stepQuad acc (v, a, b) = do
+            pbV <- projectAtom vis (SizeVar v)
+            let pbQ = if a > 0
+                        then projectPosQuad a b pbV
+                        else scalePB (-1) (projectPosQuad (-a) (-b) pbV)
+            Just (addPB acc pbQ)
 
-    projectAtom (SizeConst c) = Just (SizeConst c, SizeConst c)
-    projectAtom (SizeVar v)   = Just (M.findWithDefault (SizeVar v, SizeVar v) v bmap)
-    projectAtom (SizeMul a b) = do
-        (aLo, aHi) <- projectLin a
-        (bLo, bHi) <- projectLin b
-        if isNonNegExpr aLo && isNonNegExpr bLo
-          then Just (normSizeExpr (aLo * bLo), normSizeExpr (aHi * bHi))
+        stepTerm acc (atom, k) = do
+            pbA <- projectAtom vis atom
+            Just (addPB acc (scalePB k pbA))
+
+    projectAtom _ (SizeConst c) = Just (ProjBounds (SizeConst c) (SizeConst c) True True S.empty)
+    projectAtom vis (SizeVar v) =
+        case M.lookup v bmap of
+          Nothing -> Just (ProjBounds (SizeVar v) (SizeVar v) True True S.empty)
+          Just (lo, hi)
+            | S.member v vis -> Nothing  -- cyclic bounded-var dependency
+            | otherwise -> do
+                let vis' = S.insert v vis
+                pbLo <- projectLin vis' lo
+                pbHi <- projectLin vis' hi
+                Just (ProjBounds (pb_lo pbLo)
+                                 (pb_hi pbHi)
+                                 (pb_lo_exact pbLo)
+                                 (pb_hi_exact pbHi)
+                                 (S.insert v (S.union (pb_vars pbLo) (pb_vars pbHi))))
+    projectAtom vis (SizeMul a b) = do
+        pbA <- projectLin vis a
+        pbB <- projectLin vis b
+        let aLo = pb_lo pbA
+            aHi = pb_hi pbA
+            bLo = pb_lo pbB
+            bHi = pb_hi pbB
+            vs  = S.union (pb_vars pbA) (pb_vars pbB)
+            indep = S.disjoint (pb_vars pbA) (pb_vars pbB)
+        if S.null (pb_vars pbA)
+          then if isNonNegExpr aLo
+                 then Just (ProjBounds (normSizeExpr (aLo * bLo)) (normSizeExpr (aLo * bHi))
+                                       (pb_lo_exact pbB) (pb_hi_exact pbB) vs)
+                 else if isNonPosExpr aHi
+                 then Just (ProjBounds (normSizeExpr (aLo * bHi)) (normSizeExpr (aLo * bLo))
+                                       (pb_hi_exact pbB) (pb_lo_exact pbB) vs)
+                 else let p1 = normSizeExpr (aLo * bLo)
+                          p2 = normSizeExpr (aLo * bHi)
+                          ex = pb_lo_exact pbB && pb_hi_exact pbB
+                      in  Just (ProjBounds (sdMin p1 p2) (sdMax p1 p2) ex ex vs)
+        else if S.null (pb_vars pbB)
+          then if isNonNegExpr bLo
+                 then Just (ProjBounds (normSizeExpr (aLo * bLo)) (normSizeExpr (aHi * bLo))
+                                       (pb_lo_exact pbA) (pb_hi_exact pbA) vs)
+                 else if isNonPosExpr bHi
+                 then Just (ProjBounds (normSizeExpr (aHi * bLo)) (normSizeExpr (aLo * bLo))
+                                       (pb_hi_exact pbA) (pb_lo_exact pbA) vs)
+                 else let p1 = normSizeExpr (aLo * bLo)
+                          p2 = normSizeExpr (aHi * bLo)
+                          ex = pb_lo_exact pbA && pb_hi_exact pbA
+                      in  Just (ProjBounds (sdMin p1 p2) (sdMax p1 p2) ex ex vs)
+        else if isNonNegExpr aLo && isNonNegExpr bLo
+          then Just (ProjBounds (normSizeExpr (aLo * bLo)) (normSizeExpr (aHi * bHi))
+                                (indep && pb_lo_exact pbA && pb_lo_exact pbB)
+                                (indep && pb_hi_exact pbA && pb_hi_exact pbB) vs)
           else let corners = [ normSizeExpr (x * y) | x <- [aLo, aHi], y <- [bLo, bHi] ]
                in  case corners of
-                     (c:cs) -> Just (L.foldl' sizeMin c cs, L.foldl' sizeMax c cs)
+                     (c:cs) -> Just (ProjBounds (L.foldl' sdMin c cs) (L.foldl' sdMax c cs)
+                                                False False vs)
                      []     -> Nothing
-    projectAtom (SizeMax a b) = do
-        (aLo, aHi) <- projectLin a
-        (bLo, bHi) <- projectLin b
-        Just (sizeMax aLo bLo, sizeMax aHi bHi)
-    projectAtom (SizeMin a b) = do
-        (aLo, aHi) <- projectLin a
-        (bLo, bHi) <- projectLin b
-        Just (sizeMin aLo bLo, sizeMin aHi bHi)
-    projectAtom (SizeDiv a b) = do
-        (aLo, aHi) <- projectLin a
-        (bLo, bHi) <- projectLin b
-        if isNonNegExpr aLo && isPosExpr bLo
-          then Just (sizeDiv aLo bHi, sizeDiv aHi bLo)
+    projectAtom vis (SizeMax a b)
+        | normSizeExpr (a + b) == SizeConst 0 = do
+            -- abs(a) = max(a, -a): upper bound is exact max(-aLo, aHi); lower
+            -- bound is at least 0 (exact when a has constant sign).
+            pbA <- projectLin vis a
+            let aLo = pb_lo pbA
+                aHi = pb_hi pbA
+                hi' = sdMax (negate aLo) aHi
+                hiEx' = pb_lo_exact pbA && pb_hi_exact pbA
+            if isNonNegExpr aLo
+              then Just (ProjBounds aLo aHi (pb_lo_exact pbA) (pb_hi_exact pbA) (pb_vars pbA))
+              else if isNonPosExpr aHi
+              then Just (ProjBounds (negate aHi) (negate aLo) (pb_hi_exact pbA) (pb_lo_exact pbA) (pb_vars pbA))
+              else Just (ProjBounds (SizeConst 0) hi' False hiEx' (pb_vars pbA))
+        | otherwise = do
+            pbA <- projectLin vis a
+            pbB <- projectLin vis b
+            let vs = S.union (pb_vars pbA) (pb_vars pbB)
+                indep = S.disjoint (pb_vars pbA) (pb_vars pbB)
+                -- max commutes with universal max even across correlated vars.
+                hiEx = pb_hi_exact pbA && pb_hi_exact pbB
+                loEx = indep && pb_lo_exact pbA && pb_lo_exact pbB
+            Just (ProjBounds (sdMax (pb_lo pbA) (pb_lo pbB))
+                             (sdMax (pb_hi pbA) (pb_hi pbB))
+                             loEx hiEx vs)
+    projectAtom vis (SizeMin a b) = do
+        pbA <- projectLin vis a
+        pbB <- projectLin vis b
+        let vs = S.union (pb_vars pbA) (pb_vars pbB)
+            indep = S.disjoint (pb_vars pbA) (pb_vars pbB)
+            -- min commutes with universal min even across correlated vars.
+            loEx = pb_lo_exact pbA && pb_lo_exact pbB
+            hiEx = indep && pb_hi_exact pbA && pb_hi_exact pbB
+        Just (ProjBounds (sdMin (pb_lo pbA) (pb_lo pbB))
+                         (sdMin (pb_hi pbA) (pb_hi pbB))
+                         loEx hiEx vs)
+    projectAtom vis (SizeDiv a b) = do
+        pbA <- projectLin vis a
+        pbB <- projectLin vis b
+        let vs = S.union (pb_vars pbA) (pb_vars pbB)
+            indep = S.disjoint (pb_vars pbA) (pb_vars pbB)
+        if isNonNegExpr (pb_lo pbA) && isPosExpr (pb_lo pbB)
+          then Just (ProjBounds (sizeDiv (pb_lo pbA) (pb_hi pbB))
+                                (sizeDiv (pb_hi pbA) (pb_lo pbB))
+                                (indep && pb_lo_exact pbA && pb_hi_exact pbB)
+                                (indep && pb_hi_exact pbA && pb_lo_exact pbB) vs)
           else Nothing
-    projectAtom (SizeLog2 a) = do
-        (aLo, aHi) <- projectLin a
-        if isPosExpr aLo
-          then Just (sizeLog2 aLo, sizeLog2 aHi)
+    projectAtom vis (SizeLog2 a) = do
+        pbA <- projectLin vis a
+        if isPosExpr (pb_lo pbA)
+          then Just (ProjBounds (sizeLog2 (pb_lo pbA)) (sizeLog2 (pb_hi pbA))
+                                (pb_lo_exact pbA) (pb_hi_exact pbA) (pb_vars pbA))
           else Nothing
-    projectAtom (SizeExp2 a) = do
-        (aLo, aHi) <- projectLin a
-        if isNonNegExpr aLo
-          then Just (sizeExp2 aLo, sizeExp2 aHi)
+    projectAtom vis (SizeExp2 a) = do
+        pbA <- projectLin vis a
+        if isNonNegExpr (pb_lo pbA)
+          then Just (ProjBounds (sizeExp2 (pb_lo pbA)) (sizeExp2 (pb_hi pbA))
+                                (pb_lo_exact pbA) (pb_hi_exact pbA) (pb_vars pbA))
           else Nothing
-    projectAtom (SizeIDiv kind a b) = do
-        (aLo, aHi) <- projectLin a
-        (bLo, bHi) <- projectLin b
-        if isNonNegExpr aLo && isPosExpr bLo
+    projectAtom vis (SizeIDiv kind a b) = do
+        pbA <- projectLin vis a
+        pbB <- projectLin vis b
+        let aLo = pb_lo pbA
+            aHi = pb_hi pbA
+            bLo = pb_lo pbB
+            bHi = pb_hi pbB
+            vs  = S.union (pb_vars pbA) (pb_vars pbB)
+            indep  = S.disjoint (pb_vars pbA) (pb_vars pbB)
+            bFixed = S.null (pb_vars pbB) && bLo == bHi
+        if isPosExpr bLo
           then case kind of
-                 IDiv  -> Just (sizeIDiv IDiv  aLo bHi, divHiBound aHi bLo)
-                 IQuot -> Just (sizeIDiv IQuot aLo bHi, divHiBound aHi bLo)
-                 IMod  -> Just (SizeConst 0, normSizeExpr (bHi - SizeConst 1))
-                 IRem  -> Just (SizeConst 0, normSizeExpr (bHi - SizeConst 1))
-          else Nothing
+                 IDiv ->
+                   if bFixed
+                     then Just (ProjBounds (sizeIDiv IDiv aLo bLo) (divHiBound IDiv aHi bLo)
+                                           (pb_lo_exact pbA) (pb_hi_exact pbA) vs)
+                   else if isNonNegExpr aLo
+                     then Just (ProjBounds (sizeIDiv IDiv aLo bHi) (divHiBound IDiv aHi bLo)
+                                           (indep && pb_lo_exact pbA && pb_hi_exact pbB)
+                                           (indep && pb_hi_exact pbA && pb_lo_exact pbB) vs)
+                   else Just (ProjBounds (sdMin (sizeIDiv IDiv aLo bLo) (sizeIDiv IDiv aLo bHi))
+                                         (sdMax (divHiBound IDiv aHi bLo) (divHiBound IDiv aHi bHi))
+                                         False False vs)
+                 IQuot ->
+                   if bFixed
+                     then Just (ProjBounds (sizeIDiv IQuot aLo bLo) (divHiBound IQuot aHi bLo)
+                                           (pb_lo_exact pbA) (pb_hi_exact pbA) vs)
+                   else if isNonNegExpr aLo
+                     then Just (ProjBounds (sizeIDiv IQuot aLo bHi) (divHiBound IQuot aHi bLo)
+                                           (indep && pb_lo_exact pbA && pb_hi_exact pbB)
+                                           (indep && pb_hi_exact pbA && pb_lo_exact pbB) vs)
+                   else Just (ProjBounds (sdMin (sizeIDiv IQuot aLo bLo) (sizeIDiv IQuot aLo bHi))
+                                         (sdMax (divHiBound IQuot aHi bLo) (divHiBound IQuot aHi bHi))
+                                         False False vs)
+                 IMod ->
+                   if isNonNegExpr aLo
+                     then if decideCmp sd CmpLT aHi bLo == Just True
+                            then Just (ProjBounds aLo aHi (pb_lo_exact pbA) (pb_hi_exact pbA) vs)
+                            else let hi'  = sdMin (normSizeExpr (bHi - SizeConst 1)) aHi
+                                     unit = bFixed && aLo == SizeConst 0 && isUnitStepExpr a
+                                     loEx = unit && pb_lo_exact pbA
+                                     hiEx = unit && pb_lo_exact pbA && pb_hi_exact pbA
+                                 in  Just (ProjBounds (SizeConst 0) hi' loEx hiEx vs)
+                     else Just (ProjBounds (SizeConst 0) (normSizeExpr (bHi - SizeConst 1))
+                                           False False vs)
+                 IRem ->
+                   if isNonNegExpr aLo
+                     then if decideCmp sd CmpLT aHi bLo == Just True
+                            then Just (ProjBounds aLo aHi (pb_lo_exact pbA) (pb_hi_exact pbA) vs)
+                            else let hi'  = sdMin (normSizeExpr (bHi - SizeConst 1)) aHi
+                                     unit = bFixed && aLo == SizeConst 0 && isUnitStepExpr a
+                                     loEx = unit && pb_lo_exact pbA
+                                     hiEx = unit && pb_lo_exact pbA && pb_hi_exact pbA
+                                 in  Just (ProjBounds (SizeConst 0) hi' loEx hiEx vs)
+                     else let lo' = sdMax (normSizeExpr (SizeConst 1 - bHi)) (sdMin (SizeConst 0) aLo)
+                              hi' = sdMin (normSizeExpr (bHi - SizeConst 1)) (sdMax (SizeConst 0) aHi)
+                          in  Just (ProjBounds lo' hi' False False vs)
+        else if isNegExpr bHi
+          then case kind of
+                 IDiv ->
+                   if bFixed
+                     then Just (ProjBounds (sizeIDiv IDiv aHi bLo) (sizeIDiv IDiv aLo bLo)
+                                           (pb_hi_exact pbA) (pb_lo_exact pbA) vs)
+                     else let cs = [ sizeIDiv IDiv x y | x <- [aLo, aHi], y <- [bLo, bHi] ]
+                          in  case cs of
+                                (c:rest) -> Just (ProjBounds (L.foldl' sdMin c rest)
+                                                             (L.foldl' sdMax c rest)
+                                                             False False vs)
+                                []       -> Nothing
+                 IQuot ->
+                   if bFixed
+                     then Just (ProjBounds (sizeIDiv IQuot aHi bLo) (sizeIDiv IQuot aLo bLo)
+                                           (pb_hi_exact pbA) (pb_lo_exact pbA) vs)
+                     else let cs = [ sizeIDiv IQuot x y | x <- [aLo, aHi], y <- [bLo, bHi] ]
+                          in  case cs of
+                                (c:rest) -> Just (ProjBounds (L.foldl' sdMin c rest)
+                                                             (L.foldl' sdMax c rest)
+                                                             False False vs)
+                                []       -> Nothing
+                 IMod ->
+                   Just (ProjBounds (normSizeExpr (bLo + SizeConst 1)) (SizeConst 0) False False vs)
+                 IRem ->
+                   let lo' = sdMax (normSizeExpr (bLo + SizeConst 1)) (sdMin (SizeConst 0) aLo)
+                       hi' = sdMin (normSizeExpr (negate bLo - SizeConst 1)) (sdMax (SizeConst 0) aHi)
+                   in  Just (ProjBounds lo' hi' False False vs)
+        else Nothing
       where
         -- Exact simplification: if aHi + 1 == q * b with b >= 1, then
-        -- floor(aHi / b) = q - 1 (crucial for Vector.concat indexing).
-        divHiBound aH bL =
-            case normSizeExpr (aH + SizeConst 1) of
-              SizeMul x y | x == bL -> normSizeExpr (y - SizeConst 1)
-                          | y == bL -> normSizeExpr (x - SizeConst 1)
-              _ -> sizeIDiv IDiv aH bL
-    projectAtom s = projectLin s
+        -- floor(aHi / b) = q - 1 (crucial for Vector.concat indexing); for
+        -- truncated IQuot, require aHi >= 0.
+        divHiBound k aH bL =
+            case (k, normSizeExpr (aH + SizeConst 1)) of
+              (IDiv, SizeMul x y) | x == bL -> normSizeExpr (y - SizeConst 1)
+                                  | y == bL -> normSizeExpr (x - SizeConst 1)
+              (IQuot, SizeMul x y) | isNonNegExpr aH && x == bL -> normSizeExpr (y - SizeConst 1)
+                                   | isNonNegExpr aH && y == bL -> normSizeExpr (x - SizeConst 1)
+              _ -> sizeIDiv k aH bL
+    projectAtom vis s = projectLin vis s
 
 -- Decide a comparison `s1 <op> s2` universally over bounded index variables
 -- in `bmap` (e.g. `0 <= i <= n - 1`). Falls back to `decideCmp` when no
@@ -1653,18 +1926,37 @@ projectBoundedReq :: SizeDomain
                   -> M.Map Id (ASize, ASize)
                   -> SizeReq
                   -> Maybe SizeReq
-projectBoundedReq sd bmap req
-    | M.null bmap = Just req
-    | S.disjoint (S.union (freeSizeVars l) (freeSizeVars r)) bkeys = Just req
-    | S.disjoint (freeSizeVars l) bkeys = do
-        (_, rHi) <- projectBoundedSize sd bmap r
-        Just (req { sr_rhs = normSizeExpr rHi })
-    | S.disjoint (freeSizeVars r) bkeys = do
-        (lLo, _) <- projectBoundedSize sd bmap l
-        Just (req { sr_lhs = normSizeExpr lLo })
-    | otherwise = do
-        (minDiff, _) <- projectBoundedSize sd bmap (normSizeExpr (SizeSub l r))
-        Just (req { sr_lhs = normSizeExpr minDiff, sr_rhs = SizeConst 0 })
+projectBoundedReq sd bmap req =
+    case projectBoundedReqEx sd bmap req of
+      ProjExact r  -> Just r
+      ProjApprox r -> Just r
+      ProjUnprojectable -> Nothing
+
+projectBoundedReqEx :: SizeDomain
+                    -> M.Map Id (ASize, ASize)
+                    -> SizeReq
+                    -> ProjReqResult
+projectBoundedReqEx sd bmap req
+    | M.null bmap = ProjExact req
+    | S.disjoint (S.union (freeSizeVars l) (freeSizeVars r)) bkeys = ProjExact req
+    | S.disjoint (freeSizeVars l) bkeys =
+        case projectBoundedSizeEx sd bmap r of
+          Nothing -> ProjUnprojectable
+          Just pb ->
+            let req' = req { sr_rhs = normSizeExpr (pb_hi pb) }
+            in  if pb_hi_exact pb then ProjExact req' else ProjApprox req'
+    | S.disjoint (freeSizeVars r) bkeys =
+        case projectBoundedSizeEx sd bmap l of
+          Nothing -> ProjUnprojectable
+          Just pb ->
+            let req' = req { sr_lhs = normSizeExpr (pb_lo pb) }
+            in  if pb_lo_exact pb then ProjExact req' else ProjApprox req'
+    | otherwise =
+        case projectBoundedSizeEx sd bmap (normSizeExpr (SizeSub l r)) of
+          Nothing -> ProjUnprojectable
+          Just pb ->
+            let req' = req { sr_lhs = normSizeExpr (pb_lo pb), sr_rhs = SizeConst 0 }
+            in  if pb_lo_exact pb then ProjExact req' else ProjApprox req'
   where
     l = sr_lhs req
     r = sr_rhs req

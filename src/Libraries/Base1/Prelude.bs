@@ -51,6 +51,7 @@ package Prelude(
 
         isStaticValue,
         isStaticInteger,
+        primIsConcreteInteger,
         impCondOf,
 
         primZeroExt, primSignExt, primTrunc,
@@ -728,7 +729,7 @@ instance PrimIndex (Bit n) n where
 instance PrimShiftIndex (Bit n) n where {}
 
 instance PrimIndex Integer 32 where
-  isStaticIndex  = isStaticInteger
+  isStaticIndex  = compose primChr primIsConcreteInteger
 -- if you need to check for negativeness for the following two functions
 -- you may wish to use indexableToBits
   toStaticIndex  = id
@@ -3052,6 +3053,7 @@ primitive primBitToInteger :: Bit n -> Integer
 
 -- checks if an integer is a compile-time constant or not
 primitive primIsStaticInteger :: Integer -> Bit 1
+primitive primIsConcreteInteger :: Integer -> Bit 1
 isStaticInteger :: Integer -> Bool
 isStaticInteger = compose primChr primIsStaticInteger
 
@@ -3938,7 +3940,7 @@ instance (PrimDeepSeqCond a) => PrimDeepSeqCond (Array a) where
            in if (i >= l)
               then b
               else primDeepSeqCond x (seqCells (i+1) b)
-     in if isStaticInteger l then seqCells 0 else id
+     in if isStaticInteger l then seqCells 0 else primSeqCond xs
 
 primArrayInitialize :: List a -> Array a
 primArrayInitialize l =

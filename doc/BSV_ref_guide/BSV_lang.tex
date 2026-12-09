@@ -3399,7 +3399,9 @@ size-parameterized modules:
   width with \te{-use-dpi} (omit \te{-use-dpi} or wrap with fixed widths),
   classic \te{foreign} {\veri} functions with a port list at symbolic
   widths, packing a transformed symbolic-length \te{Vector} whose elements
-  cannot cancel to a slice of an existing bit vector, the \te{bit\_blast}
+  cannot cancel to a slice of an existing bit vector, inspecting
+  \te{isStaticInteger} or index-dependent implicit conditions on a
+  symbolic-length \te{Vector} generator index, the \te{bit\_blast}
   attribute, and the
   \te{-synthesize} pass (error G0143); the \te{-ddumpLambdaCalculus} and
   \te{-ddumpSAL} dumps emit warning G0144 and are skipped;

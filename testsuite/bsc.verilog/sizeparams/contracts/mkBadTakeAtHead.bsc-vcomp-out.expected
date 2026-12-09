@@ -1,0 +1,21 @@
+checking package dependencies
+compiling BadSymVecGenFnReviewBSV.bsv
+code generation for mkBadSignedDivTmpl starts
+Verilog file created: mkBadSignedDivTmpl.v
+code generation for mkBadMod1Tmpl starts
+Verilog file created: mkBadMod1Tmpl.v
+code generation for mkBadEqBranchTmpl starts
+Verilog file created: mkBadEqBranchTmpl.v
+code generation for mkBadPackDropDivTmpl starts
+Verilog file created: mkBadPackDropDivTmpl.v
+code generation for mkBadDropReqTmpl starts
+Verilog file created: mkBadDropReqTmpl.v
+code generation for mkBadTakeAtHead starts
+Error: "BadSymVecGenFnReviewBSV.bsv", line 172, column 50: (G0141)
+  Module `mkBadTakeAtHead' has unsatisfiable numeric requirements:
+    0 >= 1 (bit-slice bounds must be valid)
+
+  During elaboration of the interface method `badHead' at
+  "BadSymVecGenFnReviewBSV.bsv", line 169, column 8.
+  During elaboration of `mkBadTakeAtHead' at "BadSymVecGenFnReviewBSV.bsv",
+  line 169, column 8.
