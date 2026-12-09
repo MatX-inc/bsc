@@ -1,0 +1,13 @@
+checking package dependencies
+compiling ParamPipeTest.bs
+code generation for mkPipe starts
+Verilog file created: mkPipe.v
+code generation for mkDoublePipe starts
+Verilog file created: mkDoublePipe.v
+code generation for mkWiden starts
+Verilog file created: mkWiden.v
+code generation for mkPairSwap starts
+Verilog file created: mkPairSwap.v
+code generation for sysParamPipeTest starts
+Verilog file created: sysParamPipeTest.v
+All packages are up to date.

@@ -1,0 +1,10 @@
+checking package dependencies
+compiling BadForeignVerilogFn.bs
+code generation for mkBadForeignVerilogFn starts
+Error: "BadForeignVerilogFn.bs", line 13, column 13: (G0143)
+  Classic `foreign' Verilog function applied at a symbolic bit width is
+  currently not supported with synthesized size parameter `w'.
+  
+  Use a fixed-width foreign Verilog function, import the module via `import
+  "BVI"', or remove the synthesize attribute so the module is specialized per
+  call site.

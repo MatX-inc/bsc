@@ -25,6 +25,26 @@ compare_verilog mkGCD.v UserGuide_mkGCD.v.expected
 compile_verilog_pass UserGuide_RegInsts.bsv
 compare_verilog sysUserGuide_RegInsts.v
 
+# It also describes size-parameterized synthesis with a Pair example.
+#
+# NOTE: If this test fails, update the UG to match the compiler changes!
+#
+compile_verilog_pass UserGuide_Pair.bsv
+compare_verilog mkPair.v UserGuide_mkPair.v.expected
+elaborate_verilog_defaults_pass mkPair
+
+# ==========
+# BSV Reference Guide
+
+# "Synthesizing Modules -> Type Polymorphism" synthesizes mkGCD directly
+# with numeric type parameter size_t.
+#
+# NOTE: If this test fails, update the BSV Reference Guide!
+#
+compile_verilog_pass RefGuide_GCD.bsv
+compare_verilog mkGCD.v RefGuide_mkGCD.v.expected
+elaborate_verilog_defaults_pass mkGCD
+
 # -----
 
 # XXX Add a check here that the UG contains doc for the public flags

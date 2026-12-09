@@ -1,0 +1,15 @@
+checking package dependencies
+compiling ZeroWidthBad.bs
+code generation for mkLeaf starts
+Verilog file created: mkLeaf.v
+code generation for mkSubOuter starts
+Verilog file created: mkSubOuter.v
+code generation for sysZeroPort starts
+Error: "ZeroWidthBad.bs", line 26, column 4: (G0140)
+  Instantiation of size-parameterized module `mkLeaf' violates numeric
+  requirement `w >= 1' (hardware primitive width must be at least 1 bit).
+  
+    Evaluated w = 0, which is less than 1.
+    Requirement originated at "Prelude.bs", line MMM, column NNN.
+  During elaboration of `u' at "ZeroWidthBad.bs", line 26, column 4.
+  During elaboration of `sysZeroPort' at "ZeroWidthBad.bs", line 23, column 0.

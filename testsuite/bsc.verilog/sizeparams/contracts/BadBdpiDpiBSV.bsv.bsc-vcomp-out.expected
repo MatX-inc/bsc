@@ -1,0 +1,11 @@
+checking package dependencies
+compiling BadBdpiDpiBSV.bsv
+Foreign import file created: c_id.ba
+code generation for mkBadBdpiDpi starts
+Error: "BadBdpiDpiBSV.bsv", line 1, column 32: (G0143)
+  Polymorphic `import "BDPI"' function called at a symbolic width with
+  `-use-dpi' is currently not supported with synthesized size parameter `w'.
+  
+  Omit `-use-dpi' (VPI supports arbitrary widths at run time), call a
+  fixed-width BDPI import, or remove the synthesize attribute so the module is
+  specialized per call site.

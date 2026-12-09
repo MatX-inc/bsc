@@ -1,0 +1,13 @@
+checking package dependencies
+compiling ArithDagBluesimBSV.bsv
+code generation for mkArith starts
+Verilog file created: mkArith.v
+code generation for mkArith4 starts
+Verilog file created: mkArith4.v
+code generation for mkDag30 starts
+Verilog file created: mkDag30.v
+code generation for mkLeafWide starts
+Verilog file created: mkLeafWide.v
+code generation for sysArithDagBluesimBSV starts
+Verilog file created: sysArithDagBluesimBSV.v
+All packages are up to date.

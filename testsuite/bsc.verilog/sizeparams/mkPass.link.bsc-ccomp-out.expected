@@ -1,0 +1,7 @@
+Error: "Pass.bs", line 4, column 0: (G0143)
+  Linking a size-parameterized module directly as the Bluesim top-level module
+  is currently not supported with synthesized size parameter `w'.
+  
+  Instantiate the module at concrete numeric type arguments inside a
+  non-parameterized wrapper module and link that wrapper as the Bluesim top
+  level.

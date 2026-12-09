@@ -1,0 +1,24 @@
+checking package dependencies
+compiling WarnDumpSkippedBSV.bsv
+code generation for mkWarnDump starts
+Warning: "WarnDumpSkippedBSV.bsv", line 6, column 8: (G0144)
+  Skipping `-ddumpLambdaCalculus' for module with synthesized size parameter
+  `w' (not currently supported).
+=== dumpLambdaCalculus (WarnDumpSkippedBSV mkWarnDump):
+
+
+-----
+
+Warning: "WarnDumpSkippedBSV.bsv", line 6, column 8: (G0144)
+  Skipping `-ddumpSAL' for module with synthesized size parameter `w' (not
+  currently supported).
+=== dumpSAL (WarnDumpSkippedBSV mkWarnDump):
+CTX_mkWarnDump : CONTEXT =
+BEGIN
+  
+END
+
+-----
+
+Verilog file created: mkWarnDump.v
+All packages are up to date.

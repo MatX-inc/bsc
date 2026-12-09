@@ -1,0 +1,9 @@
+checking package dependencies
+compiling NumericFuncsTest.bs
+code generation for mkMinMaxLeaf starts
+Verilog file created: mkMinMaxLeaf.v
+code generation for mkNumFuncBox starts
+Verilog file created: mkNumFuncBox.v
+code generation for sysNumericFuncsTest starts
+Verilog file created: sysNumericFuncsTest.v
+All packages are up to date.

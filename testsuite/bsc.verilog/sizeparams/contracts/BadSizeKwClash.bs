@@ -1,0 +1,11 @@
+package BadSizeKwClash(mkBadSizeKwClash) where
+
+interface Ifc wire =
+    get :: Bit wire
+
+{-# verilog mkBadSizeKwClash #-}
+mkBadSizeKwClash :: Module (Ifc wire)
+mkBadSizeKwClash =
+  module
+    interface
+      get = 0

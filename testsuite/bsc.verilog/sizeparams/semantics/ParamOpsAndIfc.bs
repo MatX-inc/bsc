@@ -1,0 +1,60 @@
+-- Arithmetic, signed comparison, shifts, signExtend, and optimization-flag
+-- regressions at widths 1, 5, and 40.
+package ParamOpsAndIfc(OpsIfc(..), mkParamOps, sysParamOpsAndIfc) where
+
+interface OpsIfc w =
+    ops   :: Bit w -> Bit w -> Bit 3 -> Bit w
+    scmp  :: Int w -> Int w -> Bit 2
+    sext  :: Bit w -> Bit (TAdd w 4)
+    ashr  :: Int w -> Bit 3 -> Int w
+    mux4  :: Bit 2 -> Bit w -> Bit w -> Bit w
+
+{-# verilog mkParamOps #-}
+mkParamOps :: Module (OpsIfc w)
+mkParamOps =
+  module
+    r :: Reg (Bit w) <- mkRegU
+    interface
+      ops a b sh =
+        let d :: Bit w = b | 1
+            s1 = (a << sh) ^ (a >> sh)
+            s2 = (a * b) + (negate a)
+            s3 = (a / d) ^ (a % d)
+        in  s1 ^ s2 ^ s3
+      scmp a b = (pack (a < b)) ++ (pack (a <= b))
+      sext x = signExtend x
+      ashr a sh = a >> sh
+      mux4 sel a b = case sel of
+                       0 -> a
+                       1 -> b
+                       2 -> a ^ b
+                       _ -> _
+
+{-# verilog sysParamOpsAndIfc #-}
+sysParamOpsAndIfc :: Module Empty
+sysParamOpsAndIfc =
+  module
+    u1  :: OpsIfc 1  <- mkParamOps
+    u5  :: OpsIfc 5  <- mkParamOps
+    u40 :: OpsIfc 40 <- mkParamOps
+    rules
+      "r": when True ==> do
+             $display "w1=%h,%b,%02h,%h,%h"
+                      (u1.ops 1'b1 1'b1 3'd0)
+                      (u1.scmp (unpack 1'b1) (unpack 1'b0))
+                      (u1.sext 1'b1)
+                      (pack (u1.ashr (unpack 1'b1) 3'd1))
+                      (u1.mux4 2'd2 1'b1 1'b0)
+             $display "w5=%02h,%b,%03h,%02h,%02h"
+                      (u5.ops 5'h13 5'h05 3'd2)
+                      (u5.scmp (unpack 5'h1C) (unpack 5'h03))
+                      (u5.sext 5'h15)
+                      (pack (u5.ashr (unpack 5'h14) 3'd2))
+                      (u5.mux4 2'd2 5'h15 5'h0A)
+             $display "w40=%010h,%b,%011h,%010h,%010h"
+                      (u40.ops 40'hA5_1234_5678 40'h00_0000_0007 3'd3)
+                      (u40.scmp (unpack 40'hFF_FFFF_FFFC) (unpack 40'h00_0000_0002))
+                      (u40.sext 40'h80_0000_0001)
+                      (pack (u40.ashr (unpack 40'h80_0000_0010) 3'd4))
+                      (u40.mux4 2'd2 40'hAA_5555_AAAA 40'h55_AAAA_5555)
+             $finish 0

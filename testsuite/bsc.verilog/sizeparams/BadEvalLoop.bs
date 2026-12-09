@@ -6,7 +6,7 @@ mkBadEvalLoop =
   module
     r :: Reg (Bit w) <- mkReg 0
     _ <- if valueOf w > 8 then
-           do extra :: Reg (Bit w) <- mkReg 1
+           do _ :: Reg (Bit w) <- mkReg 1
               return ()
          else
            return ()

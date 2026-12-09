@@ -1,0 +1,65 @@
+# Contract, name-clash, and boundary-diagnostic tests for size-parameterized
+# module synthesis.
+
+# =========================================================================
+# 1. Size parameter name clashes (P0183, P0184, G0107, G0027, G0145)
+# =========================================================================
+
+compile_verilog_fail_error_output BadSizeValClashBSV.bsv P0183
+compile_verilog_fail_error_output BadSizePortClashBSV.bsv P0183
+compile_verilog_fail_error_output BadSizeKwClash.bs P0184
+compile_verilog_fail_error_output BadSizeIfcPortClashBSV.bsv G0107
+compile_verilog_fail_error_output BadSizeNetClash.bs G0027
+
+# Bluesim specialization name clash (<mod>_s_<params> vs user module) in both
+# instantiation orders.
+compile_object_pass SpecNameClashBSV.bsv
+link_objects_fail_error_output {sysClashA.ba mkLeaf.ba mkLeaf_s_8.ba} sysClashA G0145
+link_objects_fail_error_output {sysClashB.ba mkLeaf_s_8.ba mkLeaf.ba} sysClashB G0145
+
+# =========================================================================
+# 2. Numeric contract enforcement (G0140, G0141) and KNum zero-width domain
+# =========================================================================
+
+# Zero-width port/register and TSub propagation.
+compile_verilog_fail_error_output ZeroWidthBad.bs G0140 1 sysZeroPort "" sysZeroPort.bsc-vcomp-out.expected
+compile_verilog_fail_error_output ZeroWidthBad.bs G0140 1 sysSubZero "" sysSubZero.bsc-vcomp-out.expected
+compile_verilog_fail_error_output ZeroWidthBad.bs G0140 1 sysSubOne "" sysSubOne.bsc-vcomp-out.expected
+
+# Literal-fit requirements (including case-arm patterns).
+compile_verilog_fail_error_output LiteralFitBad.bs G0140 1 sysLitTooSmall "" sysLitTooSmall.bsc-vcomp-out.expected
+compile_verilog_fail_error_output LiteralFitBad.bs G0140 1 sysCaseTooSmall "" sysCaseTooSmall.bsc-vcomp-out.expected
+
+# Narrowing valueOf cast (w <= 255 for Bit#(8)).
+compile_verilog_fail_error_output NarrowParamBadBSV.bsv G0140
+
+# Type-operator domain checks (TLog#(0), TDiv#(8, 0)).
+compile_verilog_fail_error_output TypeOpDomainBadBSV.bsv G0140 1 sysLogZero "" sysLogZero.bsc-vcomp-out.expected
+compile_verilog_fail_error_output TypeOpDomainBadBSV.bsv G0140 1 sysDivZero "" sysDivZero.bsc-vcomp-out.expected
+
+# Unsatisfiable contract (proviso requires w >= 300, body requires w <= 255).
+compile_verilog_fail_error_output ImpossibleReqBadBSV.bsv G0141
+
+# Positive: KNum base domain allows w = 0 when all hardware widths are >= 1
+# (e.g. Bit#(TAdd#(w, 1))), and emits no w >= 1 requirement.
+test_c_veri_bsv_modules ZeroWidthAllowedBSV {mkZeroOk}
+compare_compile_output ZeroWidthAllowedBSV.bsv
+compare_verilog_modules {mkZeroOk sysZeroWidthAllowedBSV}
+compare_bluesim_link_output sysZeroWidthAllowedBSV
+elaborate_verilog_defaults_pass mkZeroOk
+
+# =========================================================================
+# 3. Structural elaboration decisions (G0142) and unsupported constructs
+#    (G0143, G0144)
+# =========================================================================
+
+compile_verilog_fail_error_output BadVecOfRegBSV.bsv G0142
+compile_verilog_fail_error_output BadVecDynIdxBSV.bsv G0143
+compile_verilog_fail_error_output BadBitBlastBSV.bsv G0143
+compile_verilog_fail_error_output BadSynthesizePassBSV.bsv G0143 1 "" "-synthesize"
+compile_verilog_fail_error_output BadBdpiDpiBSV.bsv G0143 1 "" "-use-dpi"
+compile_verilog_fail_error_output BadForeignVerilogFn.bs G0143
+
+compile_verilog_pass_warning WarnDumpSkippedBSV.bsv G0144 2 "" "-ddumpLambdaCalculus -ddumpSAL"
+compare_compile_output WarnDumpSkippedBSV.bsv
+compare_verilog mkWarnDump.v

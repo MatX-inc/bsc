@@ -1,0 +1,4 @@
+checking package dependencies
+compiling BadClassProvisoBSV.bsv
+Error: "BadClassProvisoBSV.bsv", line 8, column 8: (T0043)
+  Cannot synthesize `mkBadClassProvisoBSV': It has a proviso.

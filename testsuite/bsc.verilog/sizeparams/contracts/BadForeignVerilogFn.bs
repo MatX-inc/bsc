@@ -1,0 +1,13 @@
+package BadForeignVerilogFn(mkBadForeignVerilogFn) where
+
+foreign f_inv :: Bit w -> Bit w = "v_inv",("a","y")
+
+interface Ifc w =
+    go :: Bit w -> Bit w
+
+{-# verilog mkBadForeignVerilogFn #-}
+mkBadForeignVerilogFn :: Module (Ifc w)
+mkBadForeignVerilogFn =
+  module
+    interface
+      go a = f_inv a

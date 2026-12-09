@@ -28,7 +28,7 @@ mkMinMaxLeaf =
 -- Comprehensive module exercising all 8 numeric type functions
 -- (TAdd, TSub, TMul, TDiv, TLog, TExp, TMax, TMin) and all 7 numeric
 -- proviso classes (Add, Mul, Div, Log, Max, Min, NumEq), plus nested
--- instantiation of mkMinMaxLeaf with reversed (b, a) and derived (TLog a, TDiv a b) sizes.
+-- instantiation of mkMinMaxLeaf with reversed (b, a) sizes.
 interface NumFuncBox a b =
     step     :: Bit a -> Bit b -> Action
     sumPort  :: Bit (TAdd a b)

@@ -1,0 +1,16 @@
+void bdpi_xor_sym(unsigned int *res,
+                  unsigned int *a,
+                  unsigned int *b,
+                  unsigned int wbits)
+{
+  unsigned int full_words = wbits / 32;
+  unsigned int rem = wbits % 32;
+  unsigned int i;
+  for (i = 0; i < full_words; ++i) {
+    res[i] = a[i] ^ b[i];
+  }
+  if (rem > 0) {
+    unsigned int mask = (1u << rem) - 1u;
+    res[full_words] = (a[full_words] ^ b[full_words]) & mask;
+  }
+}

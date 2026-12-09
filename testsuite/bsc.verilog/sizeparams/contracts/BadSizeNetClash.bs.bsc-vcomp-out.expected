@@ -1,0 +1,5 @@
+checking package dependencies
+compiling BadSizeNetClash.bs
+code generation for mkBadSizeNetClash starts
+Error: "BadSizeNetClash.bs", line 10, column 4: (G0027)
+  The generated net id "w" conflicts with an instance of the same name.

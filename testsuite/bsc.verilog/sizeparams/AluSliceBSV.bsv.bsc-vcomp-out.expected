@@ -1,0 +1,7 @@
+checking package dependencies
+compiling AluSliceBSV.bsv
+code generation for mkSplitJoin starts
+Verilog file created: mkSplitJoin.v
+code generation for sysAluSliceBSV starts
+Verilog file created: sysAluSliceBSV.v
+All packages are up to date.

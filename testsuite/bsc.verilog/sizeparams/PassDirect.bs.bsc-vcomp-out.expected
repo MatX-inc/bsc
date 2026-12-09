@@ -1,0 +1,5 @@
+checking package dependencies
+compiling PassDirect.bs
+code generation for sysPassDirect starts
+Verilog file created: sysPassDirect.v
+All packages are up to date.

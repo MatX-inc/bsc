@@ -1,0 +1,6 @@
+checking package dependencies
+compiling BadSizePortClashBSV.bsv
+Error: "BadSizePortClashBSV.bsv", line 6, column 8: (P0183)
+  The names of these ports clash:
+    n from argument n at "BadSizePortClashBSV.bsv", line 6, column 33,
+    n from argument n at "BadSizePortClashBSV.bsv", line 6, column 36

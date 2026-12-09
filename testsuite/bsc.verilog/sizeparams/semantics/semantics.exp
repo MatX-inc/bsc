@@ -1,0 +1,118 @@
+# Semantic, SAT abstraction, optimization, Bluesim specialization, BDPI, and
+# Bluetcl regression tests for size-parameterized module synthesis.
+
+# =========================================================================
+# 1. SAT abstraction (Yices + STP) and negative-literal soundness
+# =========================================================================
+
+test_c_veri_bsv_modules SatGuardsBSV {mkGCD mkTimer mkNegSound}
+compare_compile_output SatGuardsBSV.bsv
+compare_verilog_modules {mkGCD mkTimer mkNegSound sysSatGuardsBSV}
+compare_bluesim_link_output sysSatGuardsBSV
+elaborate_verilog_defaults_pass mkGCD
+elaborate_verilog_defaults_pass mkTimer
+elaborate_verilog_defaults_pass mkNegSound
+
+# Verify STP backend also discharges symbolic guards without urgency warnings.
+compile_verilog_pass SatGuardsBSV.bsv "" "-sat-stp"
+if { $vtest == 1 } {
+    find_n_warning SatGuardsBSV.bsv.bsc-vcomp-out G0010 0
+}
+
+# =========================================================================
+# 2. Non-canonical extracts, dynamic slices, TSub, edge comparisons, and
+#    value-parameter-only concrete module at 0
+# =========================================================================
+
+test_c_veri_bsv_modules ExtractAndEdgeBSV {mkNonCanonExtract mkDynSlice mkSubWidth mkEdgeCmp mkValParamZero}
+compare_compile_output ExtractAndEdgeBSV.bsv
+compare_verilog_modules {mkNonCanonExtract mkDynSlice mkSubWidth mkEdgeCmp mkValParamZero sysExtractAndEdgeBSV}
+compare_bluesim_link_output sysExtractAndEdgeBSV
+elaborate_verilog_defaults_pass mkNonCanonExtract
+elaborate_verilog_defaults_pass mkDynSlice
+elaborate_verilog_defaults_pass mkSubWidth
+elaborate_verilog_defaults_pass mkEdgeCmp
+elaborate_verilog_defaults_pass mkValParamZero
+
+# =========================================================================
+# 3. Bluesim constant-folding masking, 30-level DAG scaling, wide (>64-bit)
+#    specializations, and -sim -c emission of reachable specializations
+# =========================================================================
+
+test_c_veri_bsv_modules ArithDagBluesimBSV {mkArith mkArith4 mkDag30 mkLeafWide}
+compare_compile_output ArithDagBluesimBSV.bsv
+compare_verilog_modules {mkArith mkArith4 mkDag30 mkLeafWide sysArithDagBluesimBSV}
+compare_bluesim_link_output sysArithDagBluesimBSV
+elaborate_verilog_defaults_pass mkArith
+elaborate_verilog_defaults_pass mkArith4
+elaborate_verilog_defaults_pass mkDag30
+elaborate_verilog_defaults_pass mkLeafWide
+
+if { $ctest == 1 } {
+    gen_modules_pass {sysArithDagBluesimBSV}
+    files_exist {
+        sysArithDagBluesimBSV.h sysArithDagBluesimBSV.cxx
+        mkArith_s_4.h mkArith_s_4.cxx
+        mkDag30_s_17.h mkDag30_s_17.cxx
+        mkLeafWide_s_8.h mkLeafWide_s_8.cxx
+        mkLeafWide_s_70.h mkLeafWide_s_70.cxx
+    }
+}
+
+# =========================================================================
+# 4. Multi-level derived hierarchy differential oracle (synthesized vs inlined)
+# =========================================================================
+
+test_c_veri_bs_param_vs_inline ParamHier {mkLeafH mkMidH mkTopH}
+elaborate_verilog_defaults_pass mkLeafH
+elaborate_verilog_defaults_pass mkMidH
+elaborate_verilog_defaults_pass mkTopH
+
+# =========================================================================
+# 5. Arithmetic/signed ops across widths 1, 5, 40 and codegen/opt flags
+# =========================================================================
+
+test_c_veri_bs_modules ParamOpsAndIfc {mkParamOps}
+compare_compile_output ParamOpsAndIfc.bs
+compare_verilog_modules {mkParamOps sysParamOpsAndIfc}
+compare_bluesim_link_output sysParamOpsAndIfc
+elaborate_verilog_defaults_pass mkParamOps
+
+foreach flag {
+    "-opt-mux-expand"
+    "-no-inline-reg"
+    "-keep-fires"
+    "-unspecified-to 0"
+    "-unspecified-to 1"
+    "-unspecified-to A"
+} {
+    compile_verilog_pass ParamOpsAndIfc.bs "" $flag
+}
+
+# =========================================================================
+# 6. Library state, wide (>64-bit) case/display, concrete-indexed Vector of
+#    symbolic-width regs, reversed type params, and Bluetcl port queries
+# =========================================================================
+
+test_c_veri_bsv_modules_options ParamLibStateBSV {mkRevPair mkParamLibState} "-elab"
+compare_compile_output ParamLibStateBSV.bsv
+compare_verilog_modules {mkRevPair mkParamLibState sysParamLibStateBSV}
+compare_bluesim_link_output sysParamLibStateBSV
+elaborate_verilog_defaults_pass mkRevPair
+elaborate_verilog_defaults_pass mkParamLibState
+
+if { $vtest == 1 } {
+    bluetcl_run_compare_pass sizeparams_bluetcl.tcl
+}
+
+# =========================================================================
+# 7. Polymorphic BDPI at symbolic width (VPI and Bluesim)
+# =========================================================================
+
+copy bdpi_sym.c.keep bdpi_sym.c
+verinorun verilator "symbolic-width polymorphic BDPI requires VPI (not -use-dpi)"
+test_c_veri_bsv_multi_options BdpiSymBSV sysBdpiSymBSV "mkBdpiSym bdpi_xor_sym.ba bdpi_sym.c" "-no-use-dpi" "" "" "" 1 1 "-no-use-dpi"
+verinorun_end
+compare_verilog_modules {mkBdpiSym sysBdpiSymBSV}
+compare_bluesim_link_output sysBdpiSymBSV
+elaborate_verilog_defaults_pass mkBdpiSym

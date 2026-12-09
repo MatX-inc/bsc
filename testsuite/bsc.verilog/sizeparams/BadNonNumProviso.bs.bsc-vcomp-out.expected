@@ -1,0 +1,4 @@
+checking package dependencies
+compiling BadNonNumProviso.bs
+Error: "BadNonNumProviso.bs", line 7, column 0: (T0043)
+  Cannot synthesize `mkBadNonNumProviso': It has a context.

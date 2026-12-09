@@ -1,0 +1,7 @@
+checking package dependencies
+compiling ParamInoutTest.bs
+code generation for mkParamInoutPassthrough starts
+Verilog file created: mkParamInoutPassthrough.v
+code generation for mkTopInoutBundle starts
+Verilog file created: mkTopInoutBundle.v
+All packages are up to date.

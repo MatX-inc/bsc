@@ -1,0 +1,4 @@
+checking package dependencies
+compiling BadPolyMethodBSV.bsv
+Error: "BadPolyMethodBSV.bsv", line 6, column 8: (T0043)
+  Cannot synthesize `mkBadPolyMethodBSV': It has a proviso.

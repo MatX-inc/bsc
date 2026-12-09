@@ -1,0 +1,7 @@
+checking package dependencies
+compiling NumericProvisosBSV.bsv
+code generation for mkPacketFramer starts
+Verilog file created: mkPacketFramer.v
+code generation for sysNumericProvisosBSV starts
+Verilog file created: sysNumericProvisosBSV.v
+All packages are up to date.

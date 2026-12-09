@@ -1,0 +1,7 @@
+checking package dependencies
+compiling ParamFifoBSV.bsv
+code generation for mkParamFIFOL1 starts
+Verilog file created: mkParamFIFOL1.v
+code generation for sysParamFifoBSV starts
+Verilog file created: sysParamFifoBSV.v
+All packages are up to date.

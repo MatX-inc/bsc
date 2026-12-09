@@ -1,0 +1,11 @@
+checking package dependencies
+compiling SatGuardsBSV.bsv
+code generation for mkGCD starts
+Verilog file created: mkGCD.v
+code generation for mkTimer starts
+Verilog file created: mkTimer.v
+code generation for mkNegSound starts
+Verilog file created: mkNegSound.v
+code generation for sysSatGuardsBSV starts
+Verilog file created: sysSatGuardsBSV.v
+All packages are up to date.

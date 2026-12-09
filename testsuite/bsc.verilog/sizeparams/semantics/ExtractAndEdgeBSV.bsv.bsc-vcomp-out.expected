@@ -1,0 +1,15 @@
+checking package dependencies
+compiling ExtractAndEdgeBSV.bsv
+code generation for mkNonCanonExtract starts
+Verilog file created: mkNonCanonExtract.v
+code generation for mkDynSlice starts
+Verilog file created: mkDynSlice.v
+code generation for mkSubWidth starts
+Verilog file created: mkSubWidth.v
+code generation for mkEdgeCmp starts
+Verilog file created: mkEdgeCmp.v
+code generation for mkValParamZero starts
+Verilog file created: mkValParamZero.v
+code generation for sysExtractAndEdgeBSV starts
+Verilog file created: sysExtractAndEdgeBSV.v
+All packages are up to date.
