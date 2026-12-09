@@ -34,10 +34,11 @@ checkSystemCIfc errh flags sim_system = do
         path_desc = ppReadable pathinfo
         path_err = (noPosition,ESystemCWrapperComboPaths path_desc)
     when (not (null paths)) $ bsError errh [path_err]
-    let isBad m@(AIDef {})         = not (null (aIfaceArgs m))
+    let hasNonZeroArgs m           = any ((> 0) . aSize . snd) (aIfaceArgs m)
+        isBad m@(AIDef {})         = hasNonZeroArgs m
         isBad m@(AIActionValue {}) = -- we allow ActionValue methods only
                                      -- if they have no arguments and no enable
-                                     not ((null (aIfaceArgs m)) &&
+                                     not ((not (hasNonZeroArgs m)) &&
                                           (isEnWhenRdy pps (aif_name m)))
         isBad _                    = False
         bad_methods = [ getIdBaseString (aif_name m)

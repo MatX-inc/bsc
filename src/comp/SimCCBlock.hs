@@ -838,6 +838,7 @@ wideConcatPrim ret out_width args =
                (Just (False,aid)) -> ([aDefIdToC aid], (wdata_test aid))
                (Just (True,aid))  -> ([aPortIdToC aid], (wdata_test aid))
            add_concat_part :: CCExpr -> (CCExpr,Integer,Integer) -> CCExpr
+           add_concat_part base (_,_,0) = base
            add_concat_part base (e,sh,w) =
              if (((sh `rem` 32) == 0) && (w == 32))
              then (base `cDot` "set_whole_word") `cCall` [e, mkUInt32 (sh `quot` 32)]
@@ -1078,8 +1079,9 @@ aExprToCExpr ret e@(ATuple _ exprs) =
 -- NB: idx is 1-based (see AConv and AState), so 'genericDrop idx' yields the
 -- elements strictly below the selected one; sizeAfter is therefore the low bit
 -- of element idx, and [aSize t + sizeAfter - 1 : sizeAfter] is its bit range.
-aExprToCExpr ret (ATupleSel t e idx) =
-  wideExtractPrim ret (aSize t) e hi lo
+aExprToCExpr ret (ATupleSel t e idx)
+  | aSize t == 0 = return (mkUInt8 0)
+  | otherwise = wideExtractPrim ret (aSize t) e hi lo
   where (hi, lo) = tupleElemRange (ae_type e) idx
 aExprToCExpr _ e@(AMGate _ id clkid) =
   do gmap <- gets gate_map
@@ -1432,7 +1434,9 @@ mkPortInit ((ATBit n),_,vn) | n > 32 =
   [ assign (aPortIdToCLval (vName_to_id vn)) (mkUInt64 0) ]
 mkPortInit ((ATBit n),_,vn) =
   [ assign (aPortIdToCLval (vName_to_id vn)) (mkUInt32 0) ]
-mkPortInit (t@(ATTuple _),_,vn) =
+mkPortInit (t@(ATTuple _),_,vn)
+  | aSize t == 0 = []
+  | otherwise =
   let p = aPortIdToC (vName_to_id vn)
   in [ stmt $ p `cDot` "setSize" `cCall` [ mkUInt32 $ aSize t ]
      , stmt $ p `cDot` "clear" `cCall` []
@@ -1935,6 +1939,9 @@ simCCBlockToClassDefinition genVCD sb_map sch_map sb =
          cmp_def (_,i1,_) (_,i2,_) = i1 `cmpIdByName` i2
          is_string_type (ATString _) = True
          is_string_type _            = False
+         is_zero_bit_type (ATBit 0)    = True
+         is_zero_bit_type (ATTuple ts) = all is_zero_bit_type ts
+         is_zero_bit_type _            = False
          members = if not genVCD then [] else sortBy cmp_def $
                           [ (t,i,True)
                           | (t,i) <- (sb_resetDefs sb)
@@ -1943,10 +1950,12 @@ simCCBlockToClassDefinition genVCD sb_map sch_map sb =
                           | (t,i) <- ((sb_privateDefs sb) ++
                                       (sb_publicDefs sb))
                           , not (is_string_type t)
+                          , not (is_zero_bit_type t)
                           ]
          ports = if not genVCD then [] else sortBy cmp_def
                         [ (t,vName_to_id vn,True)
-                        | (t,_,vn) <- sb_methodPorts sb ]
+                        | (t,_,vn) <- sb_methodPorts sb
+                        , not (is_zero_bit_type t) ]
          num_ids = (length members) + (length ports) + (length prims)
 
          -- vcd definitions function

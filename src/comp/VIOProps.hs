@@ -383,6 +383,8 @@ okUse :: AId -> AExpr -> Bool
 okUse i (APrim _ _ PrimConcat es)         = and (map (okUse i) es)
 okUse i (APrim _ _ PrimExtract [e, _, _]) = okUse i e
 okUse i (APrim _ _ _ es)                  = and (map (noUse i) es)
+okUse i (ATuple _ es)                     = and (map (okUse i) es)
+okUse i (ATupleSel _ e _)                 = okUse i e
 okUse i (ANoInlineFunCall _ _ _ es)       = and (map (noUse i) es)
 okUse i (AFunCall _ _ _ _ es)             = and (map (noUse i) es)
 okUse i (ASInt _ _ _)                     = True
@@ -396,6 +398,8 @@ okUse i e                                 = internalError ("getIOProps.okUse " +
 
 noUse :: AId -> AExpr -> Bool
 noUse i (APrim _ _ _ es)     = and (map (noUse i) es)
+noUse i (ATuple _ es)        = and (map (noUse i) es)
+noUse i (ATupleSel _ e _)    = noUse i e
 noUse i (ANoInlineFunCall _ _ _ es) = and (map (noUse i) es)
 noUse i (AFunCall _ _ _ _ es) = and (map (noUse i) es)
 noUse i (AMethCall _ _ _ es) = and (map (noUse i) es)
@@ -407,6 +411,7 @@ noUse _ _                    = True
 -- compute the size of a port
 size :: AType -> Integer
 size (ATBit n) = n
+size (ATTuple ts) = sum (map size ts)
 size (ATAbstract a _) | a == idPrimAction = 1
 size (ATAbstract a [n]) | a == idInout_ = n
 size (ATAbstract a _) | a == idPrimUnit = 0

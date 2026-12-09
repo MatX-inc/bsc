@@ -740,18 +740,28 @@ outputDefToADefs _ _ a@(AIReset{})        = []
 outputDefToADefs _ _ a@(AIInout{})        = []
 
 outputADefToADefs :: ADef -> [Id] -> [ADef]
-outputADefToADefs (ADef { adef_type = ATTuple ts, adef_expr = ATuple _ es }) resNames =
-    zipWith3 (\t e resName -> ADef { adef_objid = resName,
-                                      adef_type  = t,
-                                      adef_expr  = e,
-                                      adef_props = [] })
-            ts es resNames
+outputADefToADefs (ADef { adef_type = ATTuple ts, adef_expr = ATuple _ es }) resNames
+    | length ts == length resNames =
+        zipWith3 (\t e resName -> ADef { adef_objid = resName,
+                                          adef_type  = t,
+                                          adef_expr  = e,
+                                          adef_props = [] })
+                ts es resNames
+outputADefToADefs (ADef { adef_type = ATTuple ts, adef_expr = e }) resNames
+    | length ts == length resNames =
+        zipWith3 (\idx t resName -> ADef { adef_objid = resName,
+                                           adef_type  = t,
+                                           adef_expr  = ATupleSel t e idx,
+                                           adef_props = [] })
+                [1..] ts resNames
 outputADefToADefs (ADef { adef_type = t, adef_expr = e }) [resName] =
     [ADef { adef_objid = resName,
             adef_type  = t,
             adef_expr  = e,
             adef_props = [] }]
 outputADefToADefs (ADef { adef_type = ATBit 0}) [] = []
+outputADefToADefs (ADef { adef_type = ATTuple ts}) []
+    | all (== ATBit 0) ts = []
 outputADefToADefs def resNames =
     internalError $ "outputADefToADefs: unexpected ADef resNames: " ++ ppReadable (def, resNames)
 
@@ -1107,6 +1117,9 @@ mkEmuxs tl cnd rdb value_method_ids om o m ino emrs =
 mkEmux :: ExclusiveRulesDB -> [AId] -> OrderMap ->
           Maybe Integer -> AId -> AId -> Integer -> Maybe Integer ->
           [(AExpr, AExpr, Maybe [ARuleId])] -> ([ADef], [ADef], [ADef])
+mkEmux _ _ _ ino o m argN portM ((e, _, _):_) | aType e == ATBit 0 =
+    -- Zero-width port: emit a trivial constant so no dead mux/select logic is generated
+    ([], [], [ ADef (argId ino o m argN portM) (ATBit 0) (ASInt defaultAId (ATBit 0) (ilDec 0)) [] ])
 mkEmux exclusive_rules_db value_method_ids om ino o m argN portM [(e, _, _)] =
     -- Only one input to the mux
     ([], [], [ ADef (argId ino o m argN portM) (aType e) e [] ])

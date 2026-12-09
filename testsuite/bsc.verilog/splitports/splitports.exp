@@ -320,3 +320,62 @@ compile_verilog_pass SplitIfTuple.bsv
 compile_verilog_pass SplitIfTuple.bsv {} {-no-lift}
 # The cross-rule variant exercises AState's per-port muxing of tuple args.
 compile_verilog_pass CrossRule.bsv
+
+# ----------
+# Zero-width method arguments, results, and SplitPorts fields (including
+# Bit#(TLog#(1)) address before data, void arguments, all-zero structs,
+# 32-bit word boundary with leading Bit#(0), and noinline functions).
+test_c_veri_bsv ZeroWidthArgs
+if { $vtest == 1 } {
+    find_regexp mkZeroWidthArgsSub.v {input  \[4 : 0\] putFirst_x;}
+    find_regexp mkZeroWidthArgsSub.v {input  \[4 : 0\] putMid_a;}
+    find_regexp mkZeroWidthArgsSub.v {input  \[3 : 0\] putMid_b;}
+    find_regexp mkZeroWidthArgsSub.v {input  \[4 : 0\] putLast_a;}
+    find_regexp mkZeroWidthArgsSub.v {input  \[4 : 0\] putVoidFirst_x;}
+    find_regexp mkZeroWidthArgsSub.v {input  \[4 : 0\] putVoidMid_a;}
+    find_regexp mkZeroWidthArgsSub.v {input  \[3 : 0\] putVoidMid_b;}
+    find_regexp mkZeroWidthArgsSub.v {input  \[4 : 0\] echoFirst_x;}
+    find_regexp mkZeroWidthArgsSub.v {input  \[4 : 0\] avZero_x;}
+    find_regexp mkZeroWidthArgsSub.v {input  \[4 : 0\] avFirst_x;}
+    find_regexp_fail mkZeroWidthArgsSub.v {-1 : 0}
+    find_regexp_fail mkZeroWidthArgsSub.v {putFirst_z}
+    find_regexp_fail mkZeroWidthArgsSub.v {putMid_z}
+    find_regexp_fail mkZeroWidthArgsSub.v {putLast_z}
+    find_regexp_fail mkZeroWidthArgsSub.v {putAllZero_z}
+    find_regexp_fail mkZeroWidthArgsSub.v {putVoidFirst_u}
+    find_regexp_fail mkZeroWidthArgsSub.v {echoFirst_z}
+    find_regexp_fail mkZeroWidthArgsSub.v {output.* getZero;}
+    find_regexp_fail sysZeroWidthArgs.v {-1 : 0}
+}
+compile_verilog_pass ZeroWidthArgs.bsv {} {-no-lift}
+
+test_c_veri_bsv ZeroWidthSplitPorts
+if { $vtest == 1 } {
+    find_regexp mkZeroWidthSplitSub.v {input  \[7 : 0\] putAddrData_req_data;}
+    find_regexp mkZeroWidthSplitSub.v {output \[7 : 0\] getAddrData_data;}
+    find_regexp mkZeroWidthSplitSub.v {input  \[7 : 0\] avAddrData_req_data;}
+    find_regexp mkZeroWidthSplitSub.v {output \[7 : 0\] avAddrData_data;}
+    find_regexp mkZeroWidthSplitSub.v {input  \[7 : 0\] putMidZero_req_hi;}
+    find_regexp mkZeroWidthSplitSub.v {input  \[3 : 0\] putMidZero_req_lo;}
+    find_regexp mkZeroWidthSplitSub.v {input  \[7 : 0\] putAllZeroBefore_x;}
+    find_regexp mkZeroWidthSplitSub.v {input  \[7 : 0\] putDeep_req_payload_data;}
+    find_regexp mkZeroWidthSplitSub.v {output \[7 : 0\] getDeep_payload_data;}
+    find_regexp mkZeroWidthSplitSub.v {input  \[31 : 0\] putZero32_req_word;}
+    find_regexp mkZeroWidthSplitSub.v {output \[31 : 0\] getZero32_word;}
+    find_regexp mkZeroWidthSplitSub.v {input  \[7 : 0\] putSplitVecs_tail;}
+    find_regexp_fail mkZeroWidthSplitSub.v {-1 : 0}
+    find_regexp_fail mkZeroWidthSplitSub.v {putAddrData_req_addr}
+    find_regexp_fail mkZeroWidthSplitSub.v {getAddrData_addr}
+    find_regexp_fail mkZeroWidthSplitSub.v {putMidZero_req_mid}
+    find_regexp_fail mkZeroWidthSplitSub.v {putAllZeroBefore_az}
+    find_regexp_fail mkZeroWidthSplitSub.v {getAllZero_z}
+    find_regexp_fail mkZeroWidthSplitSub.v {avAllZero_z}
+    find_regexp_fail mkZeroWidthSplitSub.v {putDeep_req_tag}
+    find_regexp_fail mkZeroWidthSplitSub.v {putZero32_req_z}
+    find_regexp_fail mkZeroWidthSplitSub.v {putSplitVecs_emptyV}
+    find_regexp_fail mkZeroWidthSplitSub.v {putSplitVecs_zeroV}
+    find_regexp_fail sysZeroWidthSplitPorts.v {-1 : 0}
+    find_regexp_fail module_fnSplitAddrData.v {-1 : 0}
+    find_regexp_fail module_fnSplitAllZeroArg.v {-1 : 0}
+}
+compile_verilog_pass ZeroWidthSplitPorts.bsv {} {-no-lift}
