@@ -42,7 +42,7 @@ import InlineReg
 import BackendNamingConventions(isInlinedRegInst, isInoutConnect)
 import ForeignFunctions(ForeignFuncMap, mkDPIDeclarations, getDPIInstantiations)
 import qualified GraphWrapper as G
-import SizeDomain(mkSizeDomainFromReqs, minimalAdmissible)
+import SizeDomain(SatResult(..), mkSizeDomainFromReqs, solveSizeDomain, sizeLowerBound)
 
 --import Debug.Trace
 --import Util(traces)
@@ -455,10 +455,11 @@ aVerilog errh flags pps aspack ffmap =
         -- XXX might be good to allow the user to specify a default
 
         sizeParamIds = [ i | (i, ATAbstract c []) <- ps, c == i ]
+        sizeDomainForDefaults = mkSizeDomainFromReqs sizeParamIds (aspkg_size_reqs aspack)
         defaultSizeMap =
-            case minimalAdmissible (mkSizeDomainFromReqs sizeParamIds (aspkg_size_reqs aspack)) of
-              Right m -> m
-              Left _  -> M.empty
+            case solveSizeDomain sizeDomainForDefaults of
+              SatWitness m -> m
+              _            -> M.empty
 
         args :: [VArg]
         args =        [ VAParameter (vId i) r v isStr
@@ -473,7 +474,8 @@ aVerilog errh flags pps aspack ffmap =
                                                      systemVerilogOutput flags)
                                       ATReal -> (Nothing, VEReal 0.0, False)
                                       ATAbstract c [] | c == i ->
-                                          let defVal = M.findWithDefault 1 i defaultSizeMap
+                                          let fallbackVal = max 1 (sizeLowerBound sizeDomainForDefaults (SizeVar i))
+                                              defVal = M.findWithDefault fallbackVal i defaultSizeMap
                                           in  (Just (VEConst 63, VEConst 0),
                                                sizeToVExpr (SizeConst defVal), False)
                                       _ -> (Nothing, VEConst 0, False) ] ++

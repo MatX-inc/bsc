@@ -36,8 +36,8 @@ import TopUtils(withElapsed)
 
 import AExpr2Util(getSingleMethodOutputPort, getMethodOutputPortAt,
                   satSymMaxTerms,
-                  satSymWidthAndCap, satLitFitsCap, satPrimIsStructural,
-                  isConcreteAType)
+                  satSymWidthAndCap, satLitFitsCap, satNegLitLowerBound,
+                  satPrimIsStructural, isConcreteAType)
 
 import Debug.Trace(traceM)
 import IOUtil(progArgs)
@@ -582,9 +582,19 @@ convAExpr2SExpr _ (ASInt _ (ATBit width_sz) (IntLit _ _ ilValue)) = do
         | satLitFitsCap cap ilValue -> do
             ye <- liftIO $ S.mkBVConstantFromInteger ctx width ilValue
             return (ye, SBits width)
-        | otherwise ->
+        | otherwise -> do
             let key = ASInt defaultAId (ATBit (normSizeExpr width_sz)) (ilDec ilValue)
-            in  addUnknownExpr Nothing key width
+            emap <- gets expSExprMap
+            let isNew = M.notMember key emap
+            res@(ye, _) <- addUnknownExpr Nothing key width
+            when isNew $
+                case satNegLitLowerBound cap ilValue of
+                  Just lb | lb > 0 -> do
+                    ylb <- liftIO $ S.mkBVConstantFromInteger ctx width lb
+                    yge <- liftIO $ S.mkBVLe ctx ylb ye
+                    liftIO $ S.assert ctx yge
+                  _ -> return ()
+            return res
 
 convAExpr2SExpr mty e@(ASDef (ATBit width_sz) aid) = do
     width <- solverWidth width_sz

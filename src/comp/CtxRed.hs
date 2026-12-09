@@ -1,4 +1,4 @@
-module CtxRed(cCtxReduceDef, cCtxReduceIO, CtxRed(..)) where
+module CtxRed(cCtxReduceDef, cCtxReduceIO, cCtxReduceWrapperIO, CtxRed(..)) where
 
 import Data.List(partition, (\\))
 import qualified Data.Set as S
@@ -17,6 +17,7 @@ import TIMonad
 import TCMisc
 import SymTab
 import MakeSymTab(convCQTypeWithAssumps)
+import GenWrapUtils(isGenId, hasGenTyCon)
 import VModInfo(VArgInfo(..))
 import Util(concatMapM)
 
@@ -36,10 +37,19 @@ doTraceCtxReduce = "-trace-ctxreduce" `elem` progArgs
 --    bsc.hs and threaded through iConvPackage into elaboration)
 cCtxReduceIO :: ErrorHandle -> Flags -> SymTab -> CPackage ->
                IO (CPackage, S.Set Id, CATFCache)
-cCtxReduceIO errh flags s (CPackage mi exps imps impsigs fixs ds includes) = do
+cCtxReduceIO = cCtxReduceIO' False
+
+cCtxReduceWrapperIO :: ErrorHandle -> Flags -> SymTab -> CPackage ->
+                       IO (CPackage, S.Set Id, CATFCache)
+cCtxReduceWrapperIO = cCtxReduceIO' True
+
+cCtxReduceIO' :: Bool -> ErrorHandle -> Flags -> SymTab -> CPackage ->
+                 IO (CPackage, S.Set Id, CATFCache)
+cCtxReduceIO' isWrap errh flags s (CPackage mi exps imps impsigs fixs ds includes) = do
     -- The False argument to 'runTI' indicates that incoherent instances should not be matched at this time
     -- We want to preserve those contexts to be handled in typecheck (XXX why?)
-    let ti_res = runTI flags False s (mapM ctxRed ds)
+    let action = if isWrap then withWrapperCompile (mapM ctxRed ds) else mapM ctxRed ds
+        ti_res = runTI flags False s action
     when (not (null (tiWarnings ti_res))) $ bsWarning errh (tiWarnings ti_res)
     case tiResult ti_res of
       Left emsgs -> bsError errh emsgs
@@ -83,18 +93,20 @@ instance CtxRed CDefn where
 -}
     -- XXX do data&class?
 
-    ctxRed (Cstruct vis ss idk vs fs ds) = do
-        addBoundTVs (getVarKinds idk vs)
-        fs' <- mapM ctxRed fs
-        popBoundTVs
-        return (Cstruct vis ss idk vs fs' ds)
+    ctxRed (Cstruct vis ss idk vs fs ds) =
+        withAllowSymNonEmptyBits (isGenId (iKName idk)) $ do
+          addBoundTVs (getVarKinds idk vs)
+          fs' <- mapM ctxRed fs
+          popBoundTVs
+          return (Cstruct vis ss idk vs fs' ds)
 
-    ctxRed (Cinstance cqt ds) = do
-        (s, cqt') <- ctxRedInstHead cqt
-        ds' <- ctxRed (apSub s ds)
-        popBoundTVs  -- necessary after call to ctxRedCQType
-                     -- but only after we've recursed into the defs
-        return (Cinstance cqt' ds')
+    ctxRed (Cinstance cqt@(CQType _ t) ds) =
+        withAllowSymNonEmptyBits (hasGenTyCon t) $ do
+          (s, cqt') <- ctxRedInstHead cqt
+          ds' <- ctxRed (apSub s ds)
+          popBoundTVs  -- necessary after call to ctxRedCQType
+                       -- but only after we've recursed into the defs
+          return (Cinstance cqt' ds')
 
     ctxRed f@(Cforeign {}) = do
         (_, cqt') <- ctxRedCQType (cforg_type f)
@@ -144,12 +156,13 @@ instance CtxRed CDefl where
         return (CLMatch p' e')
 
 instance CtxRed CDef where
-    ctxRed (CDef i cqt cs) = do
-        (s, cqt') <- ctxRedCQType cqt
-        cs' <- ctxRed (apSub s cs)
-        popBoundTVs  -- necessary after call to ctxRedCQType
-                     -- but only after we've recursed into the defs
-        return (CDef i cqt' cs')
+    ctxRed (CDef i cqt@(CQType _ t) cs) =
+        withAllowSymNonEmptyBits (isGenId i || (hasIdProp i IdPDict && hasGenTyCon t)) $ do
+          (s, cqt') <- ctxRedCQType cqt
+          cs' <- ctxRed (apSub s cs)
+          popBoundTVs  -- necessary after call to ctxRedCQType
+                       -- but only after we've recursed into the defs
+          return (CDef i cqt' cs')
     ctxRed _ = internalError "TypeCheck instance CtxRed CDef"
 
 instance CtxRed CClause where

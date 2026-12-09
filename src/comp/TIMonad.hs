@@ -5,6 +5,7 @@ module TIMonad(
         CATFCache, mergeCATFCaches,
         TIResult(..), runTI, err, errs, twarn, handle,
         getAllowIncoherent, maskAllowIncoherent,
+        getAllowSymNonEmptyBits, withAllowSymNonEmptyBits, withWrapperCompile,
         getFlags, setFlags, getSymTab,
         getSubst, clearSubst, extSubst, updSubst,
         newTVar, newTVarId, isNewTVar, newDict, newVar,
@@ -83,6 +84,10 @@ data TStatePersistent = TStatePersistent {
    -- whether TI monad allows general incoherent instance matches
    -- or only for marked typeclasses
    tsAllowIncoherent :: Bool,
+   -- whether NonEmptyBits may select the Bit n instance for bound KNum
+   -- variables (enabled strictly inside GenWrap-generated synthesized wrappers)
+   tsAllowSymNonEmptyBits :: !Bool,
+   tsWrapperCompile :: !Bool,
    tsWarns :: [WMsg], -- accumulated warning messages
    tsUsedPackages :: S.Set Id, -- packages from which symbols were used
    tsATFCache :: CATFCache
@@ -166,6 +171,8 @@ initPersistentState flags ai s = TStatePersistent {
     tsNextTyVar = 1000,
     tsWarns = [],
     tsAllowIncoherent = ai,
+    tsAllowSymNonEmptyBits = False,
+    tsWrapperCompile = False,
     tsRecoveredErrors = [],
     tsUsedPackages = S.empty,
     tsATFCache = M.empty
@@ -313,6 +320,30 @@ maskAllowIncoherent m = do
   s_p' <- lift get
   lift $ put $ s_p' { tsAllowIncoherent = old_ai }
   return result
+
+getAllowSymNonEmptyBits :: TI Bool
+getAllowSymNonEmptyBits =
+  lift (gets (\s -> tsWrapperCompile s || tsAllowSymNonEmptyBits s))
+
+withAllowSymNonEmptyBits :: Bool -> TI a -> TI a
+withAllowSymNonEmptyBits allow m = do
+  old <- lift (gets tsAllowSymNonEmptyBits)
+  lift (modify (\s -> s { tsAllowSymNonEmptyBits = allow }))
+  handle (do r <- m
+             lift (modify (\s -> s { tsAllowSymNonEmptyBits = old }))
+             return r)
+         (\e -> do lift (modify (\s -> s { tsAllowSymNonEmptyBits = old }))
+                   throwError e)
+
+withWrapperCompile :: TI a -> TI a
+withWrapperCompile m = do
+  old <- lift (gets tsWrapperCompile)
+  lift (modify (\s -> s { tsWrapperCompile = True }))
+  handle (do r <- m
+             lift (modify (\s -> s { tsWrapperCompile = old }))
+             return r)
+         (\e -> do lift (modify (\s -> s { tsWrapperCompile = old }))
+                   throwError e)
 
 getFlags :: TI Flags
 getFlags = lift (gets tsFlags)

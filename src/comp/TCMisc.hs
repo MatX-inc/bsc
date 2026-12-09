@@ -888,7 +888,9 @@ reducePred _eps dvs (VPred w pp@(PredWithPositions pr@(IsIn c ts) pos anc)) = do
                 x <- byInst v' i'
                 case x of
                    NoMatch -> do
+                     allowSym <- getAllowSymNonEmptyBits
                      let nonZeroBoundWidth =
+                             allowSym &&
                              qualEq (typeclassId (name c)) idNonEmptyBits &&
                              case ts' of
                                (n : _) -> not (null (tv n)) && all (`elem` bound_tyvars) (tv n)
@@ -1190,14 +1192,15 @@ newInst ii@(Inst _ vs _ _) poss = do
 lookfor :: [TyVar] -> VPred -> [EPred] -> Maybe (Bind, (Subst, [(Type, Type)]))
 lookfor bound_tyvars _ [] = Nothing
 lookfor bound_tyvars v@(VPred i pp) eps@(EPred e pr':ps) =
-    let pr = removePredPositions pp
+    let pr@(IsIn c _) = removePredPositions pp
         meq x y = if x == y then Just nullSubst else Nothing
+        e' = if isPreClass c then mkNumInstBody (predToType pr) else e
     in  -- traces ("lookfor " ++ ppReadable (pr, pr', ps)) $
         -- A given is not an instance clause, so Conflict here just means
         -- this given does not discharge the predicate; keep looking.
         case matchTop bound_tyvars meq pr pr' of
         Match (inst_subst, fd_subst_and_eqs) | isNullSubst inst_subst ->
-            Just ((i, predToType pr, e), fd_subst_and_eqs)
+            Just ((i, predToType pr, e'), fd_subst_and_eqs)
         Match (inst_subst, fd_subst) ->
             internalError ("lookfor bad: " ++
                            ppReadable (bound_tyvars, v, eps, inst_subst, fd_subst))
@@ -1215,8 +1218,9 @@ bySuperE ep@(EPred e p@(IsIn c ts)) = ep : eps ++ comm
                         let p' = apSub s p
                         in  EPred (CApply (cTApply (CSelectT (typeclassId $ name c) i) ts) [e]) p') (super c)
         eps     = concatMap bySuperE esupers
-        comm    = if (isComm c) then {- (traces ("expr: " ++ ppReadable e) $-}
-                     [(EPred e (IsIn c (commute ts)))]
+        comm    = if (isComm c) then
+                     let p_comm = IsIn c (commute ts)
+                     in  [EPred (mkNumInstBody (predToType p_comm)) p_comm]
                   else []
 
 -- Match a predicate against an instance head: each fundep row goes

@@ -1,5 +1,5 @@
-module TypeCheck(cTypeCheck,
-                 cCtxReduceDef, cCtxReduceIO,
+module TypeCheck(cTypeCheck, cTypeCheckWrapper,
+                 cCtxReduceDef, cCtxReduceIO, cCtxReduceWrapperIO,
                  topExpr,
                  qualifyClassDefaults,
                  CATFCache, mergeCATFCaches
@@ -34,8 +34,16 @@ import Util(separate, apFst, quote)
 
 cTypeCheck :: ErrorHandle -> Flags -> SymTab -> CPackage ->
              IO (CPackage, Bool, S.Set Id, CATFCache)
-cTypeCheck errh flags symtab (CPackage name exports imports impsigs fixs defns includes) = do
-    (typecheckedDefns, typeWarns, usedPkgs, haveErrors, atfCache) <- tiDefns errh symtab flags defns
+cTypeCheck = cTypeCheck' False
+
+cTypeCheckWrapper :: ErrorHandle -> Flags -> SymTab -> CPackage ->
+                     IO (CPackage, Bool, S.Set Id, CATFCache)
+cTypeCheckWrapper = cTypeCheck' True
+
+cTypeCheck' :: Bool -> ErrorHandle -> Flags -> SymTab -> CPackage ->
+               IO (CPackage, Bool, S.Set Id, CATFCache)
+cTypeCheck' isWrap errh flags symtab (CPackage name exports imports impsigs fixs defns includes) = do
+    (typecheckedDefns, typeWarns, usedPkgs, haveErrors, atfCache) <- tiDefns isWrap errh symtab flags defns
 
     -- Issue type warnings
     when (not (null typeWarns)) $ bsWarning errh typeWarns
@@ -47,12 +55,13 @@ cTypeCheck errh flags symtab (CPackage name exports imports impsigs fixs defns i
 
 
 -- type check top-level definitions in parallel (since they are independent)
-tiDefns :: ErrorHandle -> SymTab -> Flags -> [CDefn] ->
+tiDefns :: Bool -> ErrorHandle -> SymTab -> Flags -> [CDefn] ->
            IO ([CDefn], [WMsg], S.Set Id, Bool, CATFCache)
-tiDefns errh s flags ds = do
+tiDefns isWrap errh s flags ds = do
   let ai = allowIncoherentMatches flags
   let checkDef d = (defErr, warns, usedPkgs, atfCache)
-        where ti_res = runTI flags ai s $ tiOneDef d
+        where action = if isWrap then withWrapperCompile (tiOneDef d) else tiOneDef d
+              ti_res = runTI flags ai s action
               (warns, usedPkgs, atfCache) = (tiWarnings ti_res, tiUsedPackages ti_res, tiATFCache ti_res)
               defErr = case tiResult ti_res of
                           (Left emsgs)  -> Left emsgs

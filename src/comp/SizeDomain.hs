@@ -1,5 +1,24 @@
 {-# LANGUAGE CPP #-}
 {-# LANGUAGE PatternGuards #-}
+-- Symbolic size/integer expressions, sound interval arithmetic, proviso
+-- domains, and numeric requirement contracts for size-parameterized synthesis.
+--
+-- Two distinct domain constructions share the SizeDomain representation:
+--   1. Proviso domains (`mkSizeDomain`), built strictly from the module's
+--      declared numeric provisos and auxiliary-variable bindings. Elaboration
+--      decisions (`decideCmp`) MUST consult only a proviso domain, never
+--      accumulated body requirements (`sd_reqs`), so decisions cannot depend
+--      on evaluation order or assume constraints they have not proved.
+--   2. Requirement-derived domains (`mkSizeDomainFromReqs`), built after
+--      elaboration from all recorded requirements (`apkg_size_reqs`) for
+--      post-elaboration SAT bounds (`sizeLowerBound`) and Verilog parameter
+--      defaults (`solveSizeDomain`).
+--
+-- Soundness contract: `evalItv` over-approximates every admissible integer
+-- assignment; `decideCmp` returns `Just b` only when `b` holds for every
+-- assignment satisfying `sd_facts`; `solveSizeDomain` returns `SatWitness`
+-- only after concretely verifying all facts and requirements, and
+-- `UnsatProven` only when unsatisfiability is mathematically proved.
 module SizeDomain (
     -- Symbolic integer/size expressions (carried by ISyntax.ICSize)
     SymAtom(..),
@@ -12,53 +31,38 @@ module SizeDomain (
     ssNeg,
     ssScale,
     ssMul,
-    ssCDiv,
     ssQuot,
     ssRem,
     ssDiv,
     ssMod,
     ssLog2,
     ssExp2,
-    ssMax,
-    ssMin,
     iTypeToSymSize,
     aSizeToSymSize,
     symSizeToASize,
     symSizeVars,
-    substSymSize,
-    evalSymSize,
     -- Interval domain
     Itv(..),
-    itvTop,
-    itvNonNeg,
-    itvConst,
-    itvEmpty,
     -- Proviso & requirement domain
-    SizeFact(..),
-    SizeDomain(..),
+    SizeDomain(sd_params, sd_paramSet),
     CmpOp(..),
     emptySizeDomain,
     mkSizeDomain,
     mkSizeDomainFromReqs,
-    isSizeParamId,
     evalItv,
     decideCmp,
-    normSizeReq,
     iTypeOpReqs,
     aSizeOpReqs,
     recordReq,
     getSizeReqs,
-    checkSatisfiable,
-    minimalAdmissible,
+    SatResult(..),
+    solveSizeDomain,
     sizeLowerBound,
-    sizeLowerBoundFromReqs,
     -- Instantiation-time checking & propagation
     ReqViolation(..),
     formatSizeEvalError,
     formatReqViolationDetail,
-    checkSizeReqsConcrete,
     checkSizeReqsConcreteByName,
-    propagateSizeReqs,
     propagateSizeReqsByName,
     -- Symbolic integer lowering width planning (shared by IExpand and AConv)
     planNonModOpWidth,
@@ -78,13 +82,13 @@ import qualified Data.Set as S
 
 import ASize
 import Eval (NFData(..), rnf2, rnf5)
-import Id (Id, getIdBaseString, getIdQualString)
+import Id (Id, cmpIdDet, getIdBaseString)
 import IdPrint ()
 import IType (IType(..))
 import LinForm (LinForm(..), constLF, atomLF, addLF, subLF, negateLF, scaleLF,
-                isConstLF, asConstLF, termsLF, constPartLF, mapAtomsLF, normMaxMin)
+                isConstLF, asConstLF, termsLF, constPartLF, normMaxMin)
 import PPrint
-import Position (Position)
+import Position (Position, getPositionFile, isUsefulPosition)
 import PreIds (idTAdd, idTSub, idTMul, idTDiv, idTLog, idTExp, idTMax, idTMin,
                idAdd, idMul, idDiv, idLog, idMax, idMin, idNumEq)
 import Util (itos, divC, log2)
@@ -109,12 +113,6 @@ data SymAtom
     | SAMax  !SymSize !SymSize
     | SAMin  !SymSize !SymSize
     deriving (Eq, Show)
-
-cmpIdDet :: Id -> Id -> Ordering
-cmpIdDet i1 i2
-    | i1 == i2  = EQ
-    | otherwise = compare (getIdBaseString i1, getIdQualString i1)
-                          (getIdBaseString i2, getIdQualString i2)
 
 atomTag :: SymAtom -> Int
 atomTag (SAVar _)    = 0
@@ -290,14 +288,18 @@ ssExp2 a =
       _                             -> ssAtom (SAExp2 a)
 
 flattenSSMax :: SymSize -> [SymSize]
-flattenSSMax s@(SymSize (LinForm m 0))
-    | [(SAMax a b, 1)] <- M.toList m = flattenSSMax a ++ flattenSSMax b
-flattenSSMax s = [s]
+flattenSSMax s0 = go s0 []
+  where
+    go (SymSize (LinForm m 0)) acc
+        | [(SAMax a b, 1)] <- M.toList m = go a (go b acc)
+    go s acc = s : acc
 
 flattenSSMin :: SymSize -> [SymSize]
-flattenSSMin s@(SymSize (LinForm m 0))
-    | [(SAMin a b, 1)] <- M.toList m = flattenSSMin a ++ flattenSSMin b
-flattenSSMin s = [s]
+flattenSSMin s0 = go s0 []
+  where
+    go (SymSize (LinForm m 0)) acc
+        | [(SAMin a b, 1)] <- M.toList m = go a (go b acc)
+    go s acc = s : acc
 
 ssMax :: SymSize -> SymSize -> SymSize
 ssMax = normMaxMin True flattenSSMax unSymSize compare (\a b -> ssAtom (SAMax a b))
@@ -436,21 +438,6 @@ symSizeVars (SymSize lf) = S.unions (map (atomVars . fst) (termsLF lf))
     atomVars (SAMax a b)  = S.union (symSizeVars a) (symSizeVars b)
     atomVars (SAMin a b)  = S.union (symSizeVars a) (symSizeVars b)
 
-substSymSize :: M.Map Id SymSize -> SymSize -> SymSize
-substSymSize env (SymSize lf) = SymSize (mapAtomsLF substAtom lf)
-  where
-    substAtom (SAVar v)    = unSymSize (M.findWithDefault (ssVar v) v env)
-    substAtom (SAMul a b)  = unSymSize (ssMul  (substSymSize env a) (substSymSize env b))
-    substAtom (SACDiv a b) = unSymSize (ssCDiv (substSymSize env a) (substSymSize env b))
-    substAtom (SAQuot a b) = unSymSize (ssQuot (substSymSize env a) (substSymSize env b))
-    substAtom (SARem a b)  = unSymSize (ssRem  (substSymSize env a) (substSymSize env b))
-    substAtom (SADiv a b)  = unSymSize (ssDiv  (substSymSize env a) (substSymSize env b))
-    substAtom (SAMod a b)  = unSymSize (ssMod  (substSymSize env a) (substSymSize env b))
-    substAtom (SALog2 a)   = unSymSize (ssLog2 (substSymSize env a))
-    substAtom (SAExp2 a)   = unSymSize (ssExp2 (substSymSize env a))
-    substAtom (SAMax a b)  = unSymSize (ssMax  (substSymSize env a) (substSymSize env b))
-    substAtom (SAMin a b)  = unSymSize (ssMin  (substSymSize env a) (substSymSize env b))
-
 evalSymSize :: M.Map Id Integer -> SymSize -> Either SizeEvalError Integer
 evalSymSize env (SymSize lf) = do
     vals <- mapM evalTerm (termsLF lf)
@@ -527,6 +514,16 @@ itvEmpty :: Itv -> Bool
 itvEmpty (Itv (Just l) (Just h)) = l > h
 itvEmpty _                       = False
 
+itvEmptyVal :: Itv
+itvEmptyVal = Itv (Just 1) (Just 0)
+
+-- Upper bound for any representable 64-bit size parameter (parameter [63:0]).
+-- Any variable forced to >= maxSymSizeBound has no representable hardware value
+-- and immediately marks the domain empty, preventing unbounded growth in
+-- nonlinear contradiction loops such as Mul#(a, a, b), Add#(b, 1, a).
+maxSymSizeBound :: Integer
+maxSymSizeBound = (1 :: Integer) `shiftL` (64 :: Int)
+
 maxLo :: Maybe Integer -> Maybe Integer -> Maybe Integer
 maxLo Nothing  b        = b
 maxLo a        Nothing  = a
@@ -546,18 +543,25 @@ maxHi (Just a) (Just b) = Just (max a b)
 maxHi _        _        = Nothing
 
 itvIntersect :: Itv -> Itv -> Itv
+itvIntersect a b
+    | itvEmpty a || itvEmpty b = itvEmptyVal
 itvIntersect (Itv l1 h1) (Itv l2 h2) = Itv (maxLo l1 l2) (minHi h1 h2)
 
 itvAdd :: Itv -> Itv -> Itv
+itvAdd a b
+    | itvEmpty a || itvEmpty b = itvEmptyVal
 itvAdd (Itv l1 h1) (Itv l2 h2) = Itv ((+) <$> l1 <*> l2) ((+) <$> h1 <*> h2)
 
 itvScale :: Integer -> Itv -> Itv
+itvScale _ a | itvEmpty a = itvEmptyVal
 itvScale 0 _ = itvConst 0
 itvScale k (Itv l h)
     | k > 0     = Itv ((* k) <$> l) ((* k) <$> h)
     | otherwise = Itv ((* k) <$> h) ((* k) <$> l)
 
 itvMul :: Itv -> Itv -> Itv
+itvMul a b
+    | itvEmpty a || itvEmpty b = itvEmptyVal
 itvMul (Itv (Just 0) (Just 0)) _ = itvConst 0
 itvMul _ (Itv (Just 0) (Just 0)) = itvConst 0
 itvMul (Itv (Just l1) (Just h1)) (Itv (Just l2) (Just h2)) =
@@ -569,11 +573,14 @@ itvMul _ _ = itvTop
 
 -- Sound interval for TDiv (ceiling division ceil(a / b), valid when b >= 1).
 itvCDiv :: Itv -> Itv -> Itv
+itvCDiv a b
+    | itvEmpty a || itvEmpty b = itvEmptyVal
 itvCDiv (Itv (Just aLo) aHi) (Itv (Just bLo) bHi)
     | aLo >= 0 && bLo >= 1 =
         let lo = case bHi of
-                   Just bh -> Just (divC aLo bh)
-                   Nothing -> Just (if aLo >= 1 then 1 else 0)
+                   Just bh | bh >= 1 -> Just (divC aLo bh)
+                   Just _            -> Nothing
+                   Nothing           -> Just (if aLo >= 1 then 1 else 0)
             hi = (`divC` bLo) <$> aHi
         in  Itv lo hi
 itvCDiv (Itv (Just aLo) aHi) (Itv _ bHi)
@@ -584,17 +591,22 @@ itvCDiv _ _ = itvTop
 
 -- Sound interval for truncating quot(a, b) (and floor div(a, b) on a >= 0, b >= 1).
 itvQuot :: Itv -> Itv -> Itv
+itvQuot a b
+    | itvEmpty a || itvEmpty b = itvEmptyVal
 itvQuot (Itv (Just aLo) aHi) (Itv (Just bLo) bHi)
     | aLo >= 0 && bLo >= 1 =
         let lo = case bHi of
-                   Just bh -> Just (aLo `quot` bh)
-                   Nothing -> Just 0
+                   Just bh | bh >= 1 -> Just (aLo `quot` bh)
+                   Just _            -> Nothing
+                   Nothing           -> Just 0
             hi = (`quot` bLo) <$> aHi
         in  Itv lo hi
 itvQuot _ _ = itvTop
 
 -- Sound interval for rem(a, b) on a >= 0, b >= 1.
 itvRem :: Itv -> Itv -> Itv
+itvRem a b
+    | itvEmpty a || itvEmpty b = itvEmptyVal
 itvRem (Itv (Just aLo) aHi) (Itv (Just bLo) bHi)
     | aLo >= 0 && bLo >= 1 =
         Itv (Just 0) (minHi aHi (subtract 1 <$> bHi))
@@ -602,6 +614,8 @@ itvRem _ _ = itvTop
 
 -- Sound interval for mod(a, b) on b >= 1.
 itvMod :: Itv -> Itv -> Itv
+itvMod a b
+    | itvEmpty a || itvEmpty b = itvEmptyVal
 itvMod _ (Itv (Just bLo) bHi)
     | bLo >= 1 = Itv (Just 0) (subtract 1 <$> bHi)
 itvMod _ _ = itvTop
@@ -609,6 +623,7 @@ itvMod _ _ = itvTop
 -- Sound interval for ceiling log2(a) (valid only on a >= 1).
 -- Out-of-domain intervals (a <= 0) return itvTop rather than collapsing to [0,0].
 itvLog2 :: Itv -> Itv
+itvLog2 a | itvEmpty a = itvEmptyVal
 itvLog2 (Itv _ (Just h)) | h <= 0 = itvTop
 itvLog2 (Itv l h) =
     let lo = case l of
@@ -626,6 +641,7 @@ maxItvExp = 64
 -- Sound interval for 2^a (valid only on a >= 0).
 -- Out-of-domain intervals (a < 0) return itvTop rather than collapsing to [1,1].
 itvExp2 :: Itv -> Itv
+itvExp2 a | itvEmpty a = itvEmptyVal
 itvExp2 (Itv _ (Just h)) | h < 0 = itvTop
 itvExp2 (Itv l h) =
     let lo = case l of
@@ -637,9 +653,13 @@ itvExp2 (Itv l h) =
     in  Itv lo hi
 
 itvMax :: Itv -> Itv -> Itv
+itvMax a b
+    | itvEmpty a || itvEmpty b = itvEmptyVal
 itvMax (Itv l1 h1) (Itv l2 h2) = Itv (maxLo l1 l2) (maxHi h1 h2)
 
 itvMin :: Itv -> Itv -> Itv
+itvMin a b
+    | itvEmpty a || itvEmpty b = itvEmptyVal
 itvMin (Itv l1 h1) (Itv l2 h2) = Itv (minLo l1 l2) (minHi h1 h2)
 
 -- ==============================
@@ -673,9 +693,6 @@ data CmpOp = CmpEQ | CmpLE | CmpLT
 
 emptySizeDomain :: SizeDomain
 emptySizeDomain = SizeDomain [] S.empty M.empty [] []
-
-isSizeParamId :: SizeDomain -> Id -> Bool
-isSizeParamId sd v = S.member v (sd_paramSet sd)
 
 -- Construct a SizeDomain from a module's KNum size parameters, solved auxiliary
 -- variable bindings (each aux var has kind KNum, hence rhs >= 0), and all
@@ -784,24 +801,37 @@ evalAtomItv sd (SAExp2 a)   = itvExp2 (evalItv sd a)
 evalAtomItv sd (SAMax a b)  = itvMax  (evalItv sd a) (evalItv sd b)
 evalAtomItv sd (SAMin a b)  = itvMin  (evalItv sd a) (evalItv sd b)
 
--- Propagate sd_facts into sd_bounds to a fixed point (bounded iterations).
+-- Propagate sd_facts into sd_bounds to a fixed point (bounded iterations),
+-- stopping immediately once any variable interval becomes empty.
 propagateFacts :: SizeDomain -> SizeDomain
 propagateFacts sd0 = go (16 :: Int) sd0
   where
+    hasEmpty = any itvEmpty . M.elems
+    stepFact bmap f
+      | hasEmpty bmap = bmap
+      | otherwise     = propagateOneFact sd0 bmap f
     go 0 sd = sd
-    go n sd =
-        let b0 = sd_bounds sd
-            b1 = L.foldl' (propagateOneFact sd) b0 (sd_facts sd)
-        in  if b1 == b0
-            then sd
-            else go (n - 1) (sd { sd_bounds = b1 })
+    go n sd
+      | hasEmpty (sd_bounds sd) = sd
+      | otherwise =
+          let b0 = sd_bounds sd
+              b1 = L.foldl' stepFact b0 (sd_facts sd)
+          in  if b1 == b0 || hasEmpty b1
+              then sd { sd_bounds = b1 }
+              else go (n - 1) (sd { sd_bounds = b1 })
 
 tightenVar :: SizeDomain -> Id -> Itv -> M.Map Id Itv -> M.Map Id Itv
 tightenVar sd v newItv bmap
     | not (S.member v (sd_paramSet sd)) = bmap
     | otherwise =
         let oldItv = M.findWithDefault itvNonNeg v bmap
-        in  M.insert v (itvIntersect oldItv newItv) bmap
+            inter@(Itv lo hi) = itvIntersect oldItv newItv
+            bounded = case lo of
+                        Just l | l >= maxSymSizeBound -> itvEmptyVal
+                        _ -> case hi of
+                               Just h | h < -maxSymSizeBound -> itvEmptyVal
+                               _ -> inter
+        in  M.insert v bounded bmap
 
 propagateOneFact :: SizeDomain -> M.Map Id Itv -> SizeFact -> M.Map Id Itv
 propagateOneFact sd bmap (SFGe lhs rhs) =
@@ -810,8 +840,8 @@ propagateOneFact sd bmap (SFGe lhs rhs) =
 propagateOneFact sd bmap (SFEq lhs rhs) =
     let b1 = propagateLinearGe sd (ssSub lhs rhs) bmap
         b2 = propagateLinearGe sd (ssSub rhs lhs) b1
-        b3 = propagateNonlinearEq sd lhs rhs b2
-    in  propagateNonlinearEq sd rhs lhs b3
+        b3 = propagateNonlinearGe sd lhs rhs b2
+    in  propagateNonlinearGe sd rhs lhs b3
 
 -- Given linear constraint `diff >= 0`, tighten each linear variable `v` in diff:
 --   k*v + rest >= 0  with  rest <= rHi
@@ -823,105 +853,168 @@ propagateLinearGe sd diff bmap0 =
   where
     step bmap (SAVar v, k) | S.member v (sd_paramSet sd) =
         let rest = ssSub diff (ssScale k (ssVar v))
-            Itv _ rHi = evalItv (sd { sd_bounds = bmap }) rest
-        in  case rHi of
-              Nothing -> bmap
-              Just h
-                | k > 0     -> tightenVar sd v (Itv (Just (divC (-h) k)) Nothing) bmap
-                | k < 0     -> tightenVar sd v (Itv Nothing (Just (h `div` (-k)))) bmap
-                | otherwise -> bmap
+            restItv@(Itv _ rHi) = evalItv (sd { sd_bounds = bmap }) rest
+        in  if itvEmpty restItv
+            then bmap
+            else case rHi of
+                   Nothing -> bmap
+                   Just h
+                     | k > 0     -> tightenVar sd v (Itv (Just (divC (-h) k)) Nothing) bmap
+                     | k < 0     -> tightenVar sd v (Itv Nothing (Just (h `div` (-k)))) bmap
+                     | otherwise -> bmap
     step bmap _ = bmap
 
 -- Invert common monotonic non-linear inequalities lhs >= rhs:
 --   LHS:
 --     TLog#(a) >= c (c >= 1)         =>  a >= 2^(c-1) + 1
+--     TExp#(a) >= c (c >= 1)         =>  a >= 0, a >= ceil(log2(c))
 --     TDiv#(a, b) >= c (c >= 1, b>0) =>  a >= b*(c-1) + 1  and  b >= 1
+--     a * b >= c (c >= 1, a,b >= 0)  =>  a >= 1, b >= 1, a >= ceil(c/bHi), b >= ceil(c/aHi)
 --     TMin#(a, b) >= rhs             =>  a >= rhs  and  b >= rhs
+--     TMax#(a, b) >= c (bHi < c)     =>  a >= c  (and symmetrically)
 --   RHS:
 --     lhs >= TMax#(a, b)             =>  lhs >= a  and  lhs >= b
---     lhs >= TLog#(a) (lhs <= c)     =>  a <= 2^c
---     lhs >= TExp#(a) (lhs <= c)     =>  a <= floor(log2(c))
+--     lhs >= TMin#(a, b) (bLo > lHi) =>  a <= lHi  (and symmetrically)
+--     lhs >= TLog#(a) (lhs <= c)     =>  a >= 1, a <= 2^c
+--     lhs >= TExp#(a) (lhs <= c)     =>  a >= 0, a <= floor(log2(c)) (or empty if c <= 0)
+--     lhs >= TDiv#(a, b) (lhs <= c)  =>  b >= 1, a <= bHi * c
+--     lhs >= a * b (lhs <= c)        =>  a <= floor(c / bLo), b <= floor(c / aLo)
 propagateNonlinearGe :: SizeDomain -> SymSize -> SymSize -> M.Map Id Itv -> M.Map Id Itv
 propagateNonlinearGe sd lhs rhs bmap =
     let sd' = sd { sd_bounds = bmap }
-        Itv rLo _ = evalItv sd' rhs
-        bmapL =
-          case termsLF (unSymSize lhs) of
-            [(SALog2 a, 1)] | constPartLF (unSymSize lhs) == 0 ->
-                let b1 = propagateLinearGe sd' (ssSub a (ssConst 1)) bmap
-                in  case rLo of
-                      Just c | c >= 1 ->
-                          let minA = 2 ^ min (c - 1) maxItvExp + 1
-                          in  propagateLinearGe (sd { sd_bounds = b1 }) (ssSub a (ssConst minA)) b1
-                      _ -> b1
-            [(SACDiv a b, 1)] | constPartLF (unSymSize lhs) == 0 ->
-                let b1 = propagateLinearGe sd' (ssSub b (ssConst 1)) bmap
-                    Itv bLo _ = evalItv (sd { sd_bounds = b1 }) b
-                in  case (rLo, bLo) of
-                      (Just c, Just bl) | c >= 1 && bl >= 1 ->
-                          let minA = bl * (c - 1) + 1
-                          in  propagateLinearGe (sd { sd_bounds = b1 }) (ssSub a (ssConst minA)) b1
-                      _ -> b1
-            [(SAMin a b, 1)] | constPartLF (unSymSize lhs) == 0 ->
-                let b1 = propagateOneFact sd' bmap (SFGe a rhs)
-                in  propagateOneFact (sd { sd_bounds = b1 }) b1 (SFGe b rhs)
-            _ -> bmap
+        rhsItv@(Itv rLo _) = evalItv sd' rhs
+        bmapL
+          | itvEmpty rhsItv = bmap
+          | otherwise =
+              case termsLF (unSymSize lhs) of
+                [(SALog2 a, 1)] | constPartLF (unSymSize lhs) == 0 ->
+                    let b1 = propagateLinearGe sd' (ssSub a (ssConst 1)) bmap
+                    in  case rLo of
+                          Just c | c >= 1 ->
+                              let minA = 2 ^ min (c - 1) maxItvExp + 1
+                              in  propagateLinearGe (sd { sd_bounds = b1 }) (ssSub a (ssConst minA)) b1
+                          _ -> b1
+                [(SAExp2 a, 1)] | constPartLF (unSymSize lhs) == 0 ->
+                    let b1 = propagateLinearGe sd' a bmap
+                    in  case rLo of
+                          Just c | c >= 1 ->
+                              propagateLinearGe (sd { sd_bounds = b1 }) (ssSub a (ssConst (log2 c))) b1
+                          _ -> b1
+                [(SACDiv a b, 1)] | constPartLF (unSymSize lhs) == 0 ->
+                    let b1 = propagateLinearGe sd' (ssSub b (ssConst 1)) bmap
+                        Itv bLo _ = evalItv (sd { sd_bounds = b1 }) b
+                    in  case (rLo, bLo) of
+                          (Just c, Just bl) | c >= 1 && bl >= 1 ->
+                              let minA = bl * (c - 1) + 1
+                              in  propagateLinearGe (sd { sd_bounds = b1 }) (ssSub a (ssConst minA)) b1
+                          _ -> b1
+                [(SAMul a b, 1)] | constPartLF (unSymSize lhs) == 0 ->
+                    let Itv aLo aHi = evalItv sd' a
+                        Itv bLo bHi = evalItv sd' b
+                    in  case rLo of
+                          Just c | c >= 1 && maybe False (>= 0) aLo && maybe False (>= 0) bLo ->
+                              let b1 = propagateLinearGe sd' (ssSub a (ssConst 1)) bmap
+                                  b2 = propagateLinearGe (sd { sd_bounds = b1 }) (ssSub b (ssConst 1)) b1
+                                  b3 = case bHi of
+                                         Just bh | bh >= 1 ->
+                                             propagateLinearGe (sd { sd_bounds = b2 })
+                                                               (ssSub a (ssConst (divC c bh))) b2
+                                         _ -> b2
+                              in  case aHi of
+                                    Just ah | ah >= 1 ->
+                                        propagateLinearGe (sd { sd_bounds = b3 })
+                                                          (ssSub b (ssConst (divC c ah))) b3
+                                    _ -> b3
+                          _ -> bmap
+                [(SAMin a b, 1)] | constPartLF (unSymSize lhs) == 0 ->
+                    let b1 = propagateOneFact sd' bmap (SFGe a rhs)
+                    in  propagateOneFact (sd { sd_bounds = b1 }) b1 (SFGe b rhs)
+                [(SAMax a b, 1)] | constPartLF (unSymSize lhs) == 0 ->
+                    let Itv _ aHi = evalItv sd' a
+                        Itv _ bHi = evalItv sd' b
+                    in  case rLo of
+                          Just c ->
+                              let b1 = case bHi of
+                                         Just bh | bh < c ->
+                                             propagateLinearGe sd' (ssSub a (ssConst c)) bmap
+                                         _ -> bmap
+                              in  case aHi of
+                                    Just ah | ah < c ->
+                                        propagateLinearGe (sd { sd_bounds = b1 })
+                                                          (ssSub b (ssConst c)) b1
+                                    _ -> b1
+                          _ -> bmap
+                _ -> bmap
         sd'' = sd { sd_bounds = bmapL }
-        Itv _ lHi = evalItv sd'' lhs
-    in  case termsLF (unSymSize rhs) of
-          [(SAMax a b, 1)] | constPartLF (unSymSize rhs) == 0 ->
-              let b1 = propagateOneFact sd'' bmapL (SFGe lhs a)
-              in  propagateOneFact (sd { sd_bounds = b1 }) b1 (SFGe lhs b)
-          [(SALog2 a, 1)] | constPartLF (unSymSize rhs) == 0 ->
-              case lHi of
-                Just c | c >= 0 && c <= maxItvExp ->
-                    propagateLinearGe sd'' (ssSub (ssConst (2 ^ c)) a) bmapL
-                _ -> bmapL
-          [(SAExp2 a, 1)] | constPartLF (unSymSize rhs) == 0 ->
-              case lHi of
-                Just c | c >= 1 ->
-                    let k = log2 c
-                        fl = if 2 ^ k == c then k else k - 1
-                    in  propagateLinearGe sd'' (ssSub (ssConst fl) a) bmapL
-                _ -> bmapL
-          _ -> bmapL
-
--- Invert non-linear equalities of the form `atom == rhs`:
---   TLog#(a) == rhs  =>  a >= 1, a >= 2^(rLo-1)+1 if rLo >= 1, a <= 2^rHi
---   TExp#(a) == rhs  =>  a >= 0, a >= log2(rLo) if rLo >= 1
---   TDiv#(a, b) == rhs => b >= 1, a >= b*(rLo-1)+1 if rLo >= 1, a <= b*rHi
-propagateNonlinearEq :: SizeDomain -> SymSize -> SymSize -> M.Map Id Itv -> M.Map Id Itv
-propagateNonlinearEq sd lhs rhs bmap =
-    let sd' = sd { sd_bounds = bmap }
-        Itv rLo rHi = evalItv sd' rhs
-    in  case termsLF (unSymSize lhs) of
-          [(SALog2 a, 1)] | constPartLF (unSymSize lhs) == 0 ->
-              let minA = case rLo of
-                           Just c | c >= 1 -> 2 ^ min (c - 1) maxItvExp + 1
-                           _               -> 1
-                  b1 = propagateLinearGe sd' (ssSub a (ssConst minA)) bmap
-              in  case rHi of
-                    Just c | c >= 0 && c <= maxItvExp ->
-                        propagateLinearGe (sd { sd_bounds = b1 }) (ssSub (ssConst (2 ^ c)) a) b1
-                    _ -> b1
-          [(SAExp2 a, 1)] | constPartLF (unSymSize lhs) == 0 ->
-              let b1 = propagateLinearGe sd' a bmap
-              in  case rLo of
-                    Just c | c >= 1 ->
-                        propagateLinearGe (sd { sd_bounds = b1 }) (ssSub a (ssConst (log2 c))) b1
-                    _ -> b1
-          [(SACDiv a b, 1)] | constPartLF (unSymSize lhs) == 0 ->
-              let b1 = propagateLinearGe sd' (ssSub b (ssConst 1)) bmap
-                  Itv bLo bHi = evalItv (sd { sd_bounds = b1 }) b
-                  b2 = case (rLo, bLo) of
-                         (Just c, Just bl) | c >= 1 && bl >= 1 ->
-                             propagateLinearGe (sd { sd_bounds = b1 }) (ssSub a (ssConst (bl * (c - 1) + 1))) b1
+        lhsItv@(Itv _ lHi) = evalItv sd'' lhs
+    in  if itvEmpty lhsItv
+        then bmapL
+        else case termsLF (unSymSize rhs) of
+               [(SAMax a b, 1)] | constPartLF (unSymSize rhs) == 0 ->
+                   let b1 = propagateOneFact sd'' bmapL (SFGe lhs a)
+                   in  propagateOneFact (sd { sd_bounds = b1 }) b1 (SFGe lhs b)
+               [(SAMin a b, 1)] | constPartLF (unSymSize rhs) == 0 ->
+                   let Itv aLo _ = evalItv sd'' a
+                       Itv bLo _ = evalItv sd'' b
+                   in  case lHi of
+                         Just c ->
+                             let b1 = case bLo of
+                                        Just bl | bl > c ->
+                                            propagateLinearGe sd'' (ssSub (ssConst c) a) bmapL
+                                        _ -> bmapL
+                             in  case aLo of
+                                   Just al | al > c ->
+                                       propagateLinearGe (sd { sd_bounds = b1 })
+                                                         (ssSub (ssConst c) b) b1
+                                   _ -> b1
+                         _ -> bmapL
+               [(SALog2 a, 1)] | constPartLF (unSymSize rhs) == 0 ->
+                   let b1 = propagateLinearGe sd'' (ssSub a (ssConst 1)) bmapL
+                   in  case lHi of
+                         Just c | c >= 0 && c <= maxItvExp ->
+                             propagateLinearGe (sd { sd_bounds = b1 })
+                                               (ssSub (ssConst (2 ^ c)) a) b1
+                         Just c | c < 0 ->
+                             propagateLinearGe (sd { sd_bounds = b1 })
+                                               (ssSub (ssConst 0) a) b1
                          _ -> b1
-              in  case (rHi, bHi) of
-                    (Just c, Just bh) | c >= 0 && bh >= 1 ->
-                        propagateLinearGe (sd { sd_bounds = b2 }) (ssSub (ssConst (bh * c)) a) b2
-                    _ -> b2
-          _ -> bmap
+               [(SAExp2 a, 1)] | constPartLF (unSymSize rhs) == 0 ->
+                   let b1 = propagateLinearGe sd'' a bmapL
+                   in  case lHi of
+                         Just c | c >= 1 ->
+                             let k = log2 c
+                                 fl = if 2 ^ k == c then k else k - 1
+                             in  propagateLinearGe (sd { sd_bounds = b1 })
+                                                   (ssSub (ssConst fl) a) b1
+                         Just c | c <= 0 ->
+                             -- 2^a >= 1 > c is impossible; force a <= -1 against a >= 0.
+                             propagateLinearGe (sd { sd_bounds = b1 })
+                                               (ssSub (ssConst (-1)) a) b1
+                         _ -> b1
+               [(SACDiv a b, 1)] | constPartLF (unSymSize rhs) == 0 ->
+                   let b1 = propagateLinearGe sd'' (ssSub b (ssConst 1)) bmapL
+                       Itv _ bHi = evalItv (sd { sd_bounds = b1 }) b
+                   in  case (lHi, bHi) of
+                         (Just c, Just bh) | c >= 0 && bh >= 1 ->
+                             propagateLinearGe (sd { sd_bounds = b1 })
+                                               (ssSub (ssConst (bh * c)) a) b1
+                         _ -> b1
+               [(SAMul a b, 1)] | constPartLF (unSymSize rhs) == 0 ->
+                   let Itv aLo _ = evalItv sd'' a
+                       Itv bLo _ = evalItv sd'' b
+                   in  case lHi of
+                         Just c | c >= 0 ->
+                             let b1 = case bLo of
+                                        Just bl | bl >= 1 && maybe False (>= 0) aLo ->
+                                            propagateLinearGe sd'' (ssSub (ssConst (c `div` bl)) a) bmapL
+                                        _ -> bmapL
+                             in  case aLo of
+                                   Just al | al >= 1 && maybe False (>= 0) bLo ->
+                                       propagateLinearGe (sd { sd_bounds = b1 })
+                                                         (ssSub (ssConst (c `div` al)) b) b1
+                                   _ -> b1
+                         _ -> bmapL
+               _ -> bmapL
 
 -- ==============================
 -- Sound comparison decision (uses ONLY sd_facts / sd_bounds, NEVER sd_reqs)
@@ -1089,9 +1182,12 @@ iTypeOpReqs pos = go
                     , Just sa <- [symSizeToASize Nothing ss] ]
             in  r ++ go a
         | op == idTExp =
-            let r = [ SizeReq sa (SizeConst 0) pos (SRTypeOp "TExp")
+            let r = [ req
                     | Just ss <- [iTypeToSymSize a]
-                    , Just sa <- [symSizeToASize Nothing ss] ]
+                    , Just sa <- [symSizeToASize Nothing ss]
+                    , req <- SizeReq sa (SizeConst 0) pos (SRTypeOp "TExp")
+                           : [ SizeReq (SizeConst 62) sa pos (SRTypeOp "TExp")
+                             | not (isConcreteSize sa) ] ]
             in  r ++ go a
     go (ITAp (ITAp (ITCon op _ _) a) b)
         | op == idTSub =
@@ -1124,7 +1220,11 @@ aSizeOpReqs pos = go
     go (SizeMul a b) = go a ++ go b
     go (SizeDiv a b) = SizeReq b (SizeConst 1) pos (SRTypeOp "TDiv") : go a ++ go b
     go (SizeLog2 a)  = SizeReq a (SizeConst 1) pos (SRTypeOp "TLog") : go a
-    go (SizeExp2 a)  = SizeReq a (SizeConst 0) pos (SRTypeOp "TExp") : go a
+    go (SizeExp2 a)  =
+        SizeReq a (SizeConst 0) pos (SRTypeOp "TExp")
+        : [ SizeReq (SizeConst 62) a pos (SRTypeOp "TExp")
+          | not (isConcreteSize a) ]
+        ++ go a
     go (SizeMax a b) = go a ++ go b
     go (SizeMin a b) = go a ++ go b
 
@@ -1163,19 +1263,28 @@ recordReq req0 sd =
 getSizeReqs :: SizeDomain -> [SizeReq]
 getSizeReqs sd =
     let raw = reverse (sd_reqs sd)
+        -- Prefer user-source positions over Prelude / unknown positions when two
+        -- requirements express the exact same numeric bound.
+        isUserPos p = isUsefulPosition p && getPositionFile p /= "Prelude.bs"
+        preferNew r oldR = isUserPos (sr_pos r) && not (isUserPos (sr_pos oldR))
         -- Split into constant lower bounds (lhs >= c), constant upper bounds
         -- (c >= rhs), and general relational bounds (lhs >= rhs).
         step (loMap, hiMap, genMap) r =
             case (sr_lhs r, sr_rhs r) of
               (lhs, SizeConst c) | not (isConcreteSize lhs) ->
-                  let upd old = if c > fst old then (c, r) else old
+                  let upd (oc, oldR)
+                        | c > oc || (c == oc && preferNew r oldR) = (c, r)
+                        | otherwise                               = (oc, oldR)
                   in  (M.insertWith (\_ o -> upd o) lhs (c, r) loMap, hiMap, genMap)
               (SizeConst c, rhs) | not (isConcreteSize rhs) ->
-                  let upd old = if c < fst old then (c, r) else old
+                  let upd (oc, oldR)
+                        | c < oc || (c == oc && preferNew r oldR) = (c, r)
+                        | otherwise                               = (oc, oldR)
                   in  (loMap, M.insertWith (\_ o -> upd o) rhs (c, r) hiMap, genMap)
               (lhs, rhs) ->
                   let key = normSizeExpr (lhs - rhs)
-                  in  (loMap, hiMap, M.insertWith (\_ old -> old) key r genMap)
+                      upd oldR = if preferNew r oldR then r else oldR
+                  in  (loMap, hiMap, M.insertWith (\_ old -> upd old) key r genMap)
         (loMap, hiMap, genMap) = L.foldl' step (M.empty, M.empty, M.empty) raw
         loReqs  = map snd (M.elems loMap)
         hiReqs  = map snd (M.elems hiMap)
@@ -1239,10 +1348,74 @@ reqComplexity r =
 -- ==============================
 -- Satisfiability checking and minimal admissible parameter defaults
 
+-- Three-valued result for SizeDomain satisfiability:
+--   SatWitness env    : verified concrete assignment satisfying all facts and reqs
+--   UnsatProven bads  : provably unsatisfiable system (empty interval, negative
+--                       difference cycle, contradicted req, or exhausted finite box)
+--   SatUnknown        : no contradiction proved, no concrete witness found within budget
+data SatResult
+    = SatWitness !(M.Map Id Integer)
+    | UnsatProven ![SizeReq]
+    | SatUnknown
+    deriving (Eq, Show)
+
+-- Detect contradictions among coupled linear difference constraints using
+-- Bellman-Ford negative-cycle detection over nodes {0 = ZERO, 1..n = sd_params}.
+-- An edge (u, v, w) encodes x_v - x_u <= w.
+hasLinearDiffCycle :: SizeDomain -> Bool
+hasLinearDiffCycle sd =
+    let params = sd_params sd
+        n = length params
+        idxMap = M.fromList (zip params [(1 :: Int)..])
+        boundEdges =
+            concat
+              [ [ (iv, 0, -lo) | Just lo <- [mLo] ] ++
+                [ (0, iv, hi)  | Just hi <- [mHi] ]
+              | p <- params
+              , Just iv <- [M.lookup p idxMap]
+              , let Itv mLo mHi = M.findWithDefault itvNonNeg p (sd_bounds sd)
+              ]
+        geEdges diff =
+            let lf = unSymSize diff
+                ts = termsLF lf
+                varTerms = [ (v, k) | (SAVar v, k) <- ts, S.member v (sd_paramSet sd) ]
+            in  case varTerms of
+                  [(v, k)] | k /= 0 ->
+                      let rest = ssSub diff (ssScale k (ssVar v))
+                      in  case (M.lookup v idxMap, evalItv sd rest) of
+                            (Just iv, Itv _ (Just h))
+                              | k > 0     -> [(iv, 0, -(divC (-h) k))]
+                              | otherwise -> [(0, iv, h `div` (-k))]
+                            _ -> []
+                  [(v1, k1), (v2, k2)] | k1 == -k2 && k1 /= 0 ->
+                      let rest = ssSub diff (ssAdd (ssScale k1 (ssVar v1)) (ssScale k2 (ssVar v2)))
+                      in  case (M.lookup v1 idxMap, M.lookup v2 idxMap, evalItv sd rest) of
+                            (Just iv1, Just iv2, Itv _ (Just h))
+                              | k1 > 0    -> [(iv1, iv2, h `div` k1)]
+                              | otherwise -> [(iv2, iv1, h `div` (-k1))]
+                            _ -> []
+                  _ -> []
+        factEdges (SFGe l r) = geEdges (ssSub l r)
+        factEdges (SFEq l r) = geEdges (ssSub l r) ++ geEdges (ssSub r l)
+        edges = boundEdges ++ concatMap factEdges (sd_facts sd)
+        initDist = M.fromList [ (i, (0 :: Integer)) | i <- [0..n] ]
+        relaxOnce d = L.foldl' relaxEdge d edges
+        relaxEdge d (u, v, w) =
+            let du = M.findWithDefault 0 u d
+                dv = M.findWithDefault 0 v d
+                cand = du + w
+            in  if cand < dv then M.insert v cand d else d
+        stepN 0 d = d
+        stepN k d =
+            let d' = relaxOnce d
+            in  if d' == d then d else stepN (k - 1) d'
+        finalDist = stepN n initDist
+        canStillRelax (u, v, w) =
+            M.findWithDefault 0 u finalDist + w < M.findWithDefault 0 v finalDist
+    in  not (null edges) && any canStillRelax edges
+
 -- Combine sd_facts and sd_reqs and check for provable contradictions via
--- fixed-point interval propagation. Returns Left conflicting-reqs if any
--- variable's interval becomes empty or any requirement is contradicted;
--- otherwise returns Right with the combined tightened domain.
+-- fixed-point interval propagation and Bellman-Ford difference-cycle detection.
 checkCombinedDomain :: SizeDomain -> Either [SizeReq] SizeDomain
 checkCombinedDomain sd =
     let reqs = getSizeReqs sd
@@ -1250,66 +1423,128 @@ checkCombinedDomain sd =
                    | r <- reqs ]
         sdAll = propagateFacts (sd { sd_facts = sd_facts sd ++ reqFacts })
         badVar = any itvEmpty (M.elems (sd_bounds sdAll))
+        badCycle = not badVar && hasLinearDiffCycle sdAll
         badReq = [ r | r <- reqs
                  , decideCmp sdAll CmpLE (aSizeToSymSize (sr_rhs r)) (aSizeToSymSize (sr_lhs r)) == Just False ]
-    in  if badVar || not (null badReq)
+    in  if badVar || badCycle || not (null badReq)
         then Left (if null badReq then reqs else badReq)
         else Right sdAll
 
-checkSatisfiable :: SizeDomain -> Either [SizeReq] (M.Map Id Integer)
-checkSatisfiable = minimalAdmissible
+-- Solve a SizeDomain for a verified minimal admissible assignment of its size
+-- parameters (used for satisfiability checking and Verilog parameter defaults).
+-- Every SatWitness returned is verified against all sd_facts and sd_reqs.
+solveSizeDomain :: SizeDomain -> SatResult
+solveSizeDomain sd =
+    case checkCombinedDomain sd of
+      Left bads -> UnsatProven bads
+      Right sdAll ->
+          let params = sd_params sdAll
+              bounds = sd_bounds sdAll
+              loOf p = case M.lookup p bounds of
+                         Just (Itv (Just l) _) -> max 0 l
+                         _                     -> 0
+              hiOf p = case M.lookup p bounds of
+                         Just (Itv _ h) -> h
+                         _              -> Nothing
+              -- Prefer 1 over 0 when unconstrained so standalone Verilog defaults
+              -- avoid 0-bit declarations whenever 1 is admissible.
+              initVal p =
+                  let lo = loOf p
+                  in  if lo == 0 && maybe True (>= 1) (hiOf p)
+                      then 1
+                      else lo
+              env0 = M.fromList [ (p, initVal p) | p <- params ]
+              envZero = M.fromList [ (p, loOf p) | p <- params ]
+              facts = sd_facts sdAll
+              reqs  = getSizeReqs sd
+              checkFact env (SFGe l r) =
+                  case (evalSymSize env l, evalSymSize env r) of
+                    (Right vl, Right vr) -> vl >= vr
+                    _                    -> False
+              checkFact env (SFEq l r) =
+                  case (evalSymSize env l, evalSymSize env r) of
+                    (Right vl, Right vr) -> vl == vr
+                    _                    -> False
+              inBoundsAll env =
+                  all (\p -> let v = M.findWithDefault (-1) p env
+                             in  v >= 0 && v < maxSymSizeBound) params
+              checkAll env =
+                  inBoundsAll env &&
+                  all (checkFact env) facts &&
+                  null (checkSizeReqsConcrete env reqs)
+          in  if checkAll env0
+              then SatWitness env0
+              else if checkAll envZero
+              then SatWitness envZero
+              else case repairEnv sdAll bounds facts reqs checkAll env0 of
+                     Just env' -> SatWitness env'
+                     Nothing ->
+                       case repairEnv sdAll bounds facts reqs checkAll envZero of
+                         Just env' -> SatWitness env'
+                         Nothing -> boundedSearch params bounds reqs checkAll
 
--- Compute minimal admissible concrete values for all size parameters that
--- satisfy both sd_facts and sd_reqs (used for Verilog default parameter values).
--- Returns Left reqs only when a contradiction is provably detected.
-minimalAdmissible :: SizeDomain -> Either [SizeReq] (M.Map Id Integer)
-minimalAdmissible sd = do
-    sdAll <- checkCombinedDomain sd
-    let params = sd_params sdAll
-        bounds = sd_bounds sdAll
-        loOf p = case M.lookup p bounds of
-                   Just (Itv (Just l) _) -> max 0 l
-                   _                     -> 0
-        hiOf p = case M.lookup p bounds of
-                   Just (Itv _ h) -> h
-                   _              -> Nothing
-        -- Initial candidate: each parameter at its tight lower bound (at least 1
-        -- when 1 is within [lo, hi] and no constraint requires 0, so standalone
-        -- Verilog parameters default cleanly to >= 1 when unconstrained).
-        initVal p =
-            let lo = loOf p
-            in  if lo == 0 && maybe True (>= 1) (hiOf p)
-                then 1
-                else lo
-        env0 = M.fromList [ (p, initVal p) | p <- params ]
-        facts = sd_facts sdAll
-        reqs  = getSizeReqs sd
-        checkFact env (SFGe l r) =
-            case (evalSymSize env l, evalSymSize env r) of
-              (Right vl, Right vr) -> vl >= vr
-              _                    -> False
-        checkFact env (SFEq l r) =
-            case (evalSymSize env l, evalSymSize env r) of
-              (Right vl, Right vr) -> vl == vr
-              _                    -> False
-        checkAll env =
-            all (checkFact env) facts &&
-            null (checkSizeReqsConcrete env reqs)
-    if checkAll env0
-      then Right env0
-      else case repairEnv sdAll bounds facts reqs checkAll env0 of
-             Just env' -> Right env'
-             Nothing ->
-               -- Fall back to exact lower bounds (in case 0 was required by e.g. w == 0)
-               let envZero = M.fromList [ (p, loOf p) | p <- params ]
-               in  if checkAll envZero
-                     then Right envZero
-                     else -- Keep env0 rather than falsely rejecting a nonlinear satisfiable system
-                          Right env0
+-- Deterministic bounded search over parameter intervals in declared sd_params order.
+-- If every parameter has a finite interval and the Cartesian product fits within
+-- the exhaustive budget, exhausting it proves unsatisfiability (UnsatProven).
+boundedSearch :: [Id]
+              -> M.Map Id Itv
+              -> [SizeReq]
+              -> (M.Map Id Integer -> Bool)
+              -> SatResult
+boundedSearch params bounds reqs checkAll =
+    let maxExhaustiveBox :: Integer
+        maxExhaustiveBox = 4096
+        maxProbeSteps :: Int
+        maxProbeSteps = 2048
+        domainOf p =
+            case M.lookup p bounds of
+              Just (Itv mLo mHi) ->
+                  let lo = max 0 (maybe 0 id mLo)
+                  in  case mHi of
+                        Just hi | hi >= lo -> (lo, Just hi)
+                        _                  -> (lo, Nothing)
+              Nothing -> (0, Nothing)
+        doms = map (\p -> (p, domainOf p)) params
+        allFinite = all (maybe False (const True) . snd . snd) doms
+        boxSize =
+            if allFinite
+            then L.foldl' (\acc (_, (lo, mHi)) ->
+                             case mHi of
+                               Just hi -> min (maxExhaustiveBox + 1) (acc * max 0 (hi - lo + 1))
+                               Nothing -> maxExhaustiveBox + 1)
+                          1 doms
+            else maxExhaustiveBox + 1
+        valsFor (lo, Just hi) =
+            let base = [lo .. hi]
+            in  if lo == 0 && hi >= 1 then 1 : 0 : [2 .. hi] else base
+        valsFor (lo, Nothing) =
+            let hi = lo + 16
+            in  if lo == 0 then 1 : 0 : [2 .. hi] else [lo .. hi]
+        -- Enumerate assignments in deterministic sd_params order with a hard step budget.
+        search :: Int -> M.Map Id Integer -> [(Id, (Integer, Maybe Integer))]
+               -> (Maybe (M.Map Id Integer), Int)
+        search budget acc [] =
+            if checkAll acc then (Just acc, budget - 1) else (Nothing, budget - 1)
+        search budget acc ((p, dom):rest) =
+            goVals budget (valsFor dom)
+          where
+            goVals b _ | b <= 0 = (Nothing, 0)
+            goVals b [] = (Nothing, b)
+            goVals b (v:vs) =
+                case search b (M.insert p v acc) rest of
+                  (Just sol, b') -> (Just sol, b')
+                  (Nothing,  b') -> goVals b' vs
+    in  if allFinite && boxSize <= maxExhaustiveBox
+        then case search (fromInteger boxSize + 1) M.empty doms of
+               (Just sol, _) -> SatWitness sol
+               (Nothing,  _) -> UnsatProven reqs
+        else case search maxProbeSteps M.empty doms of
+               (Just sol, _) -> SatWitness sol
+               (Nothing,  _) -> SatUnknown
 
--- Greedy bounded repair for coupled constraints (such as a - b >= 1 or a + b == 8):
+-- Greedy bounded repair for coupled linear and non-linear constraints:
 -- repeatedly picks the first violated fact/req and nudges a variable appearing in
--- it within its [lo, hi] interval.
+-- it within its [lo, hi] interval, always in deterministic sd_params order.
 repairEnv :: SizeDomain
           -> M.Map Id Itv
           -> [SizeFact]
@@ -1319,23 +1554,41 @@ repairEnv :: SizeDomain
           -> Maybe (M.Map Id Integer)
 repairEnv sd bounds facts reqs checkAll env0 = go (64 :: Int) env0
   where
+    params = sd_params sd
+
     inBounds p v =
+        v >= 0 && v < maxSymSizeBound &&
         case M.lookup p bounds of
           Just (Itv ml mh) -> maybe True (v >=) ml && maybe True (v <=) mh
-          Nothing          -> v >= 0
+          Nothing          -> True
 
     allFacts = facts ++ [ SFGe (aSizeToSymSize (sr_lhs r)) (aSizeToSymSize (sr_rhs r)) | r <- reqs ]
+
+    factDeficit env (SFGe l r) =
+        case evalSymSize env (ssSub l r) of
+          Right d -> Right (if d < 0 then -d else 0)
+          Left _  -> Left ()
+    factDeficit env (SFEq l r) =
+        case evalSymSize env (ssSub l r) of
+          Right d -> Right (abs d)
+          Left _  -> Left ()
+
+    improvesFact env env' f =
+        case (factDeficit env f, factDeficit env' f) of
+          (Left (), Right _)  -> True
+          (Right d0, Right d1) -> d1 < d0
+          _                   -> False
 
     go 0 env = if checkAll env then Just env else Nothing
     go n env
       | checkAll env = Just env
       | otherwise =
           case firstViolated env allFacts of
-            Nothing -> Just env
+            Nothing -> if checkAll env then Just env else Nothing
             Just f ->
               case nudge env f of
-                Just env' | env' /= env -> go (n - 1) env'
-                _                       -> Nothing
+                Just env' | env' /= env && improvesFact env env' f -> go (n - 1) env'
+                _                                                  -> Nothing
 
     firstViolated _   []     = Nothing
     firstViolated env (f:fs) =
@@ -1351,21 +1604,34 @@ repairEnv sd bounds facts reqs checkAll env0 = go (64 :: Int) env0
     nudge env (SFGe l r) =
         let diff = ssSub l r
         in  case evalSymSize env diff of
-              Right d | d < 0 -> nudgeLin env diff (-d)
+              Right d | d < 0 ->
+                  case nudgeLin env diff (-d) of
+                    Just env' -> Just env'
+                    Nothing   -> nudgeNonlin (4 :: Int) env diff (-d)
               Left (SizeEvalLogNonPos _ _) -> bumpAnyVar env (symSizeVars l)
               Left (SizeEvalDivByZero _)   -> bumpAnyVar env (symSizeVars l)
               _ -> Nothing
     nudge env (SFEq l r) =
         let diff = ssSub l r
         in  case evalSymSize env diff of
-              Right d | d < 0 -> nudgeLin env diff (-d)
-                      | d > 0 -> nudgeLin env (ssNeg diff) d
+              Right d | d < 0 ->
+                  case nudgeLin env diff (-d) of
+                    Just env' -> Just env'
+                    Nothing   -> nudgeNonlin (4 :: Int) env diff (-d)
+                      | d > 0 ->
+                  case nudgeLin env (ssNeg diff) d of
+                    Just env' -> Just env'
+                    Nothing   -> nudgeNonlin (4 :: Int) env (ssNeg diff) d
+              Left (SizeEvalLogNonPos _ _) -> bumpAnyVar env (S.union (symSizeVars l) (symSizeVars r))
+              Left (SizeEvalDivByZero _)   -> bumpAnyVar env (S.union (symSizeVars l) (symSizeVars r))
               _ -> Nothing
 
-    -- Increase `diff` by at least `need > 0` by adjusting one linear variable.
+    -- Increase `diff` by at least `need > 0` by adjusting one linear variable
+    -- in deterministic sd_params order.
     nudgeLin env diff need =
-        let cands = [ (v, k) | (SAVar v, k) <- termsLF (unSymSize diff)
-                             , S.member v (sd_paramSet sd) ]
+        let coeffMap = M.fromList [ (v, k) | (SAVar v, k) <- termsLF (unSymSize diff)
+                                           , S.member v (sd_paramSet sd) ]
+            cands = [ (v, k) | v <- params, Just k <- [M.lookup v coeffMap] ]
             tryCand [] = Nothing
             tryCand ((v, k):rest) =
                 let cur = M.findWithDefault 0 v env
@@ -1376,9 +1642,112 @@ repairEnv sd bounds facts reqs checkAll env0 = go (64 :: Int) env0
                     else tryCand rest
         in  tryCand cands
 
+    -- Increase `expr` by at least `need > 0` by nudging through nonlinear atoms.
+    nudgeNonlin 0 _ _ _ = Nothing
+    nudgeNonlin depth env expr need =
+        firstJust [ nudgeAtom (depth - 1) env atom (k > 0) (divC need (abs k))
+                  | (atom, k) <- termsLF (unSymSize expr), k /= 0 ]
+
+    nudgeExpr d env expr wantInc amt
+      | amt <= 0  = Nothing
+      | wantInc   =
+          case nudgeLin env expr amt of
+            Just env' -> Just env'
+            Nothing   -> nudgeNonlin d env expr amt
+      | otherwise =
+          case nudgeLin env (ssNeg expr) amt of
+            Just env' -> Just env'
+            Nothing   -> nudgeNonlin d env (ssNeg expr) amt
+
+    nudgeAtom _ env (SAVar v) wantInc amt =
+        let cur = M.findWithDefault 0 v env
+            nxt = if wantInc then cur + amt else cur - amt
+        in  if S.member v (sd_paramSet sd) && inBounds v nxt
+            then Just (M.insert v nxt env)
+            else Nothing
+    nudgeAtom d env (SAMul a b) True amt =
+        case (evalSymSize env a, evalSymSize env b) of
+          (Right va, Right vb) | va >= 0 && vb >= 0 ->
+              let stepA = if vb > 0 then divC amt vb else 1
+                  stepB = if va > 0 then divC amt va else 1
+              in  firstJust [ if vb == 0 then nudgeExpr d env b True 1 else nudgeExpr d env a True stepA
+                            , if va == 0 then nudgeExpr d env a True 1 else nudgeExpr d env b True stepB ]
+          _ -> Nothing
+    nudgeAtom d env (SAMul a b) False amt =
+        case (evalSymSize env a, evalSymSize env b) of
+          (Right va, Right vb) | va >= 0 && vb >= 0 ->
+              let stepA = if vb > 0 then divC amt vb else 1
+                  stepB = if va > 0 then divC amt va else 1
+              in  firstJust [ nudgeExpr d env a False stepA
+                            , nudgeExpr d env b False stepB ]
+          _ -> Nothing
+    nudgeAtom d env (SAMax a b) True amt =
+        case (evalSymSize env a, evalSymSize env b) of
+          (Right va, Right vb) ->
+              let target = max va vb + amt
+              in  firstJust [ nudgeExpr d env a True (target - va)
+                            , nudgeExpr d env b True (target - vb) ]
+          _ -> Nothing
+    nudgeAtom d env (SAMax a b) False amt =
+        case (evalSymSize env a, evalSymSize env b) of
+          (Right va, Right vb) ->
+              let target = max va vb - amt
+              in  firstJust [ if va > target then nudgeExpr d env a False (va - target) else Nothing
+                            , if vb > target then nudgeExpr d env b False (vb - target) else Nothing ]
+          _ -> Nothing
+    nudgeAtom d env (SAMin a b) True amt =
+        case (evalSymSize env a, evalSymSize env b) of
+          (Right va, Right vb) ->
+              let target = min va vb + amt
+              in  firstJust [ if va < target then nudgeExpr d env a True (target - va) else Nothing
+                            , if vb < target then nudgeExpr d env b True (target - vb) else Nothing ]
+          _ -> Nothing
+    nudgeAtom d env (SAMin a b) False amt =
+        case (evalSymSize env a, evalSymSize env b) of
+          (Right va, Right vb) ->
+              let target = min va vb - amt
+              in  firstJust [ nudgeExpr d env a False (va - target)
+                            , nudgeExpr d env b False (vb - target) ]
+          _ -> Nothing
+    nudgeAtom d env (SAExp2 a) True amt =
+        case evalSymSize env a of
+          Right va | va >= 0 && va <= 62 ->
+              let targetExp = log2 ((2 ^ va) + amt)
+              in  nudgeExpr d env a True (max 1 (targetExp - va))
+          _ -> Nothing
+    nudgeAtom d env (SAExp2 a) False _ =
+        nudgeExpr d env a False 1
+    nudgeAtom d env (SALog2 a) True amt =
+        case evalSymSize env a of
+          Right va | va >= 1 ->
+              let curLog = log2 va
+                  targetLog = min maxItvExp (curLog + amt)
+                  targetA = (2 ^ (targetLog - 1)) + 1
+              in  nudgeExpr d env a True (max 1 (targetA - va))
+          _ -> Nothing
+    nudgeAtom d env (SALog2 a) False _ =
+        nudgeExpr d env a False 1
+    nudgeAtom d env (SACDiv a b) True amt =
+        case (evalSymSize env a, evalSymSize env b) of
+          (Right _, Right vb) | vb >= 1 ->
+              firstJust [ nudgeExpr d env a True (amt * vb)
+                        , if vb > 1 then nudgeExpr d env b False 1 else Nothing ]
+          _ -> Nothing
+    nudgeAtom d env (SACDiv a b) False amt =
+        case (evalSymSize env a, evalSymSize env b) of
+          (Right _, Right vb) | vb >= 1 ->
+              firstJust [ nudgeExpr d env a False (amt * vb)
+                        , nudgeExpr d env b True 1 ]
+          _ -> Nothing
+    nudgeAtom _ _ _ _ _ = Nothing
+
+    firstJust []           = Nothing
+    firstJust (Just x : _) = Just x
+    firstJust (Nothing:xs) = firstJust xs
+
     bumpAnyVar env vs =
-        case [ (v, cur + 1) | v <- S.toList vs
-                            , S.member v (sd_paramSet sd)
+        case [ (v, cur + 1) | v <- params
+                            , S.member v vs
                             , let cur = M.findWithDefault 0 v env
                             , inBounds v (cur + 1) ] of
           ((v, nxt):_) -> Just (M.insert v nxt env)
@@ -1392,9 +1761,6 @@ sizeLowerBound sd s =
     case evalItv sd (aSizeToSymSize s) of
       Itv (Just lo) _ -> max 0 lo
       _               -> 0
-
-sizeLowerBoundFromReqs :: [Id] -> [SizeReq] -> ASize -> Integer
-sizeLowerBoundFromReqs params reqs = sizeLowerBound (mkSizeDomainFromReqs params reqs)
 
 -- ==============================
 -- Instantiation-time requirement checking and propagation

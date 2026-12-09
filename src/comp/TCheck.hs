@@ -43,14 +43,14 @@ import CFreeVars(getFVDl, getFVE, fvSetToFreeVars)
 import CType(noTyVarNo, getTyVarId, getArrows, isTConArrow, leftTyCon,
              isTypeBit, isTypeString, isTypeUnit, isTypePrimAction, isTVar, isUpdateable,
              isTypeActionValue, isTypeActionValue_, getActionValueArg,
-             splitTAp, tyConArgs, cTVarKind)
+             splitTAp, tyConArgs, cTVarKind, typeclassId)
 import VModInfo(VSchedInfo, VFieldInfo(..), VArgInfo(..), VPort)
 import SchedInfo(SchedInfo(..), MethodConflictInfo(..))
 import SymTab
 import Pragma(PProp(..))
 import CSubst
 import ForeignFunctions(toAVId)
-import GenWrapUtils(isGenId)
+import GenWrapUtils(isGenId, hasGenTyCon)
 import CFreeVars(getFQTyVarsT)
 -------
 
@@ -2240,16 +2240,27 @@ tiQual as (CQFilter e) = do
 type Expl = (Id, CQType, [CClause], [CQual])
 
 tiExpl :: [Assump] -> Expl -> TI ([VPred], CDefl)
-tiExpl as expl@(i, cqt, alts, me) =
-    tiRecoveringFromError
-      (tiExpl_1 as expl)
-      (return ([],
-               (CLValueSign (CDefT
-                             i
-                             (S.toList(getFQTyVarsT cqt))
-                             cqt
-                             alts)
-                me)))
+tiExpl as expl@(i, cqt@(CQType _ t), alts, me) = do
+    enclosingAllow <- getAllowSymNonEmptyBits
+    let allowHere = isGenId i || (hasIdProp i IdPDict && hasGenTyCon t)
+        isNonEmptyPred (VPred _ (PredWithPositions (IsIn c _) _ _)) =
+            qualEq (typeclassId (Pred.name c)) idNonEmptyBits
+    withAllowSymNonEmptyBits allowHere $
+      tiRecoveringFromError
+        (do res@(ps, _) <- tiExpl_1 as expl
+            when (enclosingAllow && not allowHere) $ do
+              let leaked = filter isNonEmptyPred ps
+              when (not (null leaked)) $ do
+                addExplPreds []
+                handleContextReduction (Just i) (getPosition i) leaked
+            return res)
+        (return ([],
+                 (CLValueSign (CDefT
+                               i
+                               (S.toList(getFQTyVarsT cqt))
+                               cqt
+                               alts)
+                  me)))
 
 
 tiExpl_1 :: [Assump] -> Expl -> TI ([VPred], CDefl)

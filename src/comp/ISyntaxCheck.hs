@@ -4,6 +4,7 @@ module ISyntaxCheck(iGetKind,
                     tCheckIModule) where
 
 import Data.List (mapAccumL)
+import qualified Data.List as L
 import qualified Data.Map as M
 import qualified Data.Set as S
 import qualified EquivalenceClass as EC
@@ -178,9 +179,38 @@ eqTypeNum flags symt r@(E _ _ ecRaw _) t1 t2
        toCTLin (TAp (TAp (TCon (TyCon op _ _)) a) b)
          | op == idTAdd = addLF (toCTLin a) (toCTLin b)
          | op == idTSub = subLF (toCTLin a) (toCTLin b)
-         | op == idTMul, TCon (TyNum k _) <- a = scaleLF k (toCTLin b)
-         | op == idTMul, TCon (TyNum k _) <- b = scaleLF k (toCTLin a)
+         | op == idTMul =
+             -- Flatten associative/commutative TMul chains into a scalar factor
+             -- times a canonically sorted product of non-constant factors, so
+             -- TMul#(n, TMul#(k, w)) and TMul#(TMul#(n, k), w) compare equal.
+             let (kProd, factors) = collectMul a (collectMul b (1, []))
+             in  case factors of
+                   []  -> constLF kProd
+                   [f] -> scaleLF kProd (toCTLin f)
+                   fs  ->
+                       let sorted = L.sortBy cmpCTypeDet fs
+                           mulCon = TCon (TyCon idTMul (Just (Kfun KNum (Kfun KNum KNum))) TIabstract)
+                           prodAtom = L.foldl1' (\x y -> TAp (TAp mulCon x) y) sorted
+                       in  scaleLF kProd (atomLF prodAtom)
        toCTLin t = atomLF t
+
+       collectMul (TCon (TyNum k _)) (kp, fs) = (kp * k, fs)
+       collectMul (TAp (TAp (TCon (TyCon op _ _)) a) b) acc
+         | op == idTMul = collectMul a (collectMul b acc)
+       collectMul t (kp, fs) = (kp, t : fs)
+
+       cmpCTypeDet (TVar (TyVar i1 _ _)) (TVar (TyVar i2 _ _)) = cmpIdDet i1 i2
+       cmpCTypeDet (TVar _) _ = LT
+       cmpCTypeDet _ (TVar _) = GT
+       cmpCTypeDet (TCon (TyNum n1 _)) (TCon (TyNum n2 _)) = compare n1 n2
+       cmpCTypeDet (TCon (TyCon i1 _ _)) (TCon (TyCon i2 _ _)) = cmpIdDet i1 i2
+       cmpCTypeDet (TCon _) (TAp _ _) = LT
+       cmpCTypeDet (TAp _ _) (TCon _) = GT
+       cmpCTypeDet (TAp f1 a1) (TAp f2 a2) =
+           case cmpCTypeDet f1 f2 of
+             EQ -> cmpCTypeDet a1 a2
+             o  -> o
+       cmpCTypeDet t1 t2 = compare t1 t2
 eqTypeNum _ _ _ _ _ = False
 
 -------

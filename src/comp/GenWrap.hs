@@ -509,7 +509,7 @@ makeIfcTRec pps t =
               flat_t <- flatTypeId pps' t
               raw <- rawTypeId t
               let rootId = addInternalProp raw
-                  num_vs = nub [ i | TyVar i _ KNum <- tv t ]
+                  num_vs = dedupIds [ i | TyVar i _ KNum <- tv t ]
                   knd    = foldr (\_ k -> Kfun KNum k) KStar num_vs
               --
               return IfcTRec { rec_id        = flat_t,
@@ -603,12 +603,12 @@ fixupPolyModType ty@(CQType orig_ctx _) =
    case convCQType symt ty of
      Left msg -> return ty -- let other processing handle the error
      Right (ps :=> t) ->
-       let splitIsMod (cpred, pp) (isMods, rem_ctx) =
+       let splitIsMod (cpred, pp) (isMods', rem_ctx') =
              case removePredPositions pp of
                IsIn cls [TVar tv1, TVar tv2]
                  | typeclassId (Pred.name cls) == idIsModule ->
-                   ((tv1, tv2) : isMods, rem_ctx)
-               _ -> (isMods, cpred : rem_ctx)
+                   ((tv1, tv2) : isMods', rem_ctx')
+               _ -> (isMods', cpred : rem_ctx')
            (isMods, rem_ctx) = foldr splitIsMod ([], []) (zip orig_ctx ps)
        in case isMods of
             ((tv1, tv2) : _) ->
@@ -1367,12 +1367,7 @@ mkNewModDef genIfcMap (def@(CDef i (CQType orig_preds t) dcls), cqt, vtis, vps) 
    ftps <- mapM collectIfcInfo (reverse cfields)
    -- get back the arg port to type mapping, for recording
    flgs <- getFlags
-   let size_param_ids =
-           let dedup _    [] = []
-               dedup seen (x:xs)
-                 | S.member x seen = dedup seen xs
-                 | otherwise       = x : dedup (S.insert x seen) xs
-           in  dedup S.empty [ v | TyVar v _ KNum <- tv t ]
+   let size_param_ids = dedupIds [ v | TyVar v _ KNum <- tv t ]
    arg_pts <- convEM $ checkModulePortNames flgs (getPosition i) vps size_param_ids vtis ftps
    let arg_infos = thd $ unzip3 vtis
        (vs, ts) = unzip $ concatMap extractVTPairs arg_infos
@@ -1487,6 +1482,15 @@ mkNewModDef _ (def,_,_,_) =
     internalError ("GenWrap::mkNewModDef unexpected definition " ++ show def )
 
 
+-- Order-preserving deduplication of Ids in O(n log n).
+dedupIds :: [Id] -> [Id]
+dedupIds = go S.empty
+  where
+    go _    []     = []
+    go seen (x:xs)
+      | S.member x seen = go seen xs
+      | otherwise       = x : go (S.insert x seen) xs
+
 -- ==============================
 -- The wrapper continuation
 
@@ -1509,7 +1513,7 @@ mkDef iprags pps (CDef i def_cqt@(CQType _ qt) _) cqt = do
       (ts_k, tr_k) = case getArrows qt_kinded of
                        (ats, TAp _ r) -> (ats, r)
                        _ -> (ts, tr)
-      all_size_vars = nub [ v | TyVar v _ KNum <- tv (ts_k, tr_k) ]
+      all_size_vars = dedupIds [ v | TyVar v _ KNum <- tv (ts_k, tr_k) ]
       size_var_map = [ (getIdBaseString v, v) | v <- all_size_vars ]
       size_vars =
           let size_params = [ v | SizeParam (VName s) <- wArgs wire_info
@@ -1517,7 +1521,7 @@ mkDef iprags pps (CDef i def_cqt@(CQType _ qt) _) cqt = do
           in  if length size_params == length all_size_vars
               then size_params
               else all_size_vars
-      ifc_size_vars = nub [ v | TyVar v _ KNum <- tv tr_k ]
+      ifc_size_vars = dedupIds [ v | TyVar v _ KNum <- tv tr_k ]
       st1 = st0 { symtable = symt }
   -- do not use ifc prags here
   (st2, ti_) <- runGWMonadGetNoFail (flatTypeId pps tr) st1

@@ -40,7 +40,7 @@ import qualified Data.Generics as Generic
 
 import Eval (NFData(..), rnf2, rnf4)
 import ErrorUtil (internalError)
-import Id (Id, getIdBaseString, getIdQualString)
+import Id (Id, cmpIdDet)
 import IdPrint ()
 import LinForm (LinForm(..), constLF, atomLF, addLF, subLF, scaleLF,
                 isConstLF, termsLF, constPartLF, normMaxMin)
@@ -76,13 +76,6 @@ data ASize
     | SizeMax   !ASize !ASize
     | SizeMin   !ASize !ASize
     deriving (Eq, Show, Generic.Data)
-
--- Deterministic Id comparison by name parts, with O(1) equality fast path.
-cmpIdDet :: Id -> Id -> Ordering
-cmpIdDet i1 i2
-    | i1 == i2  = EQ
-    | otherwise = compare (getIdBaseString i1, getIdQualString i1)
-                          (getIdBaseString i2, getIdQualString i2)
 
 sizeTag :: ASize -> Int
 sizeTag (SizeConst _) = 0
@@ -136,9 +129,10 @@ instance Num ASize where
     a * b                = normSizeExpr (SizeMul a b)
     negate (SizeConst n) = SizeConst (negate n)
     negate a             = normSizeExpr (SizeSub (SizeConst 0) a)
-    abs a                = a
+    abs (SizeConst n)    = SizeConst (abs n)
+    abs s                = internalError ("ASize.abs: symbolic ASize: " ++ ppReadable s)
     signum (SizeConst n) = SizeConst (signum n)
-    signum _             = SizeConst 1
+    signum s             = internalError ("ASize.signum: symbolic ASize: " ++ ppReadable s)
     fromInteger n        = SizeConst n
 
 instance PPrint ASize where
@@ -208,12 +202,16 @@ toSizeLin s =
       s'          -> atomLF s'
 
 flattenMax :: ASize -> [ASize]
-flattenMax (SizeMax a b) = flattenMax a ++ flattenMax b
-flattenMax x             = [x]
+flattenMax s = go s []
+  where
+    go (SizeMax a b) acc = go a (go b acc)
+    go x             acc = x : acc
 
 flattenMin :: ASize -> [ASize]
-flattenMin (SizeMin a b) = flattenMin a ++ flattenMin b
-flattenMin x             = [x]
+flattenMin s = go s []
+  where
+    go (SizeMin a b) acc = go a (go b acc)
+    go x             acc = x : acc
 
 normSizeAtom :: ASize -> ASize
 normSizeAtom s@(SizeConst _) = s

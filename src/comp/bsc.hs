@@ -83,7 +83,7 @@ import Deriving(derive)
 import SymTab
 import MakeSymTab(mkSymTab, mkSymTabWithWarnings, cConvInst,
                   getPackagesUsedInTypes)
-import TypeCheck(cCtxReduceIO, cTypeCheck, mergeCATFCaches)
+import TypeCheck(cCtxReduceIO, cCtxReduceWrapperIO, cTypeCheck, cTypeCheckWrapper, mergeCATFCaches)
 import PoisonUtils(mkPoisonedCDefn)
 import GenSign(genUserSign, genEverythingSign)
 import Simplify(simplify)
@@ -2346,7 +2346,7 @@ compileCDefToIDef errh flags dumpnames symt ipkg def =
     t <- getNow
 
     start flags DFwrapper_ctxreduce
-    (cpkg_ctx0, _, _) <- cCtxReduceIO errh flags symt cpkg0
+    (cpkg_ctx0, _, _) <- cCtxReduceWrapperIO errh flags symt cpkg0
     -- The wrapper's top-level CQType was already context-reduced once in
     -- GenWrap.getDef (matching the SymTab entry). Restore it so the second
     -- cCtxReduceIO pass (needed for the wrapper body) does not reverse the
@@ -2359,7 +2359,7 @@ compileCDefToIDef errh flags dumpnames symt ipkg def =
     t <- dump errh flags t DFwrapper_ctxreduce dumpnames cpkg_ctx
 
     start flags DFwrapper_typecheck
-    (cpkg_chk, tcErrors, _usedPkgs, _wrapperATFCache) <- cTypeCheck errh flags symt cpkg_ctx
+    (cpkg_chk, tcErrors, _usedPkgs, _wrapperATFCache) <- cTypeCheckWrapper errh flags symt cpkg_ctx
     t <- dump errh flags t DFwrapper_typecheck dumpnames cpkg_chk
 
     start flags DFwrapper_simplified

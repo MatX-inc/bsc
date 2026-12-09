@@ -37,6 +37,7 @@ import Id
 import Prim
 import DefProp(DefProp, defPropsHasNoCSE)
 import ISyntax
+import IType(iTypePos)
 import ISyntaxUtil
 import IPrims(doPrimOp)
 import IInline(iSortDs, iInline)
@@ -807,15 +808,15 @@ iTrAp ctx cneg@(ICon _ (ICPrim _ p)) [ty] [exp] | p == PrimNeg || p == PrimInv =
     u@(ICon i (ICUndet t k Nothing)) -> (u, True)
     _ -> iTrApTail ctx cneg [ty] [exp]
 
--- e << 0, e >> 0, e >>> 0  -->  e
+-- e << 0, e >> 0, e >>> 0  -->  e (symbolic widths only, preserving concrete output)
 iTrAp ctx (ICon _ (ICPrim _ p)) [t, _] [e, shft]
-  | p `elem` [PrimSL, PrimSRL, PrimSRA] && isZero shft = (e, True)
+  | not (isNumConT t) && p `elem` [PrimSL, PrimSRL, PrimSRA] && isZero shft = (e, True)
 
 -- e >> n  -->  0 ++ select (k-n) n k e
 iTrAp ctx (ICon srl (ICPrim _ PrimSRL)) [t, _] [e, ICon _ (ICInt { iVal = IntLit { ilValue = n } })]
   | not (hasModParam e) && n > 0
   , Just tt <- iTypeSubNonNeg t (ITNum n)
-  , tt /= ITNum 0 =
+  , iTypePos tt =
         let z = iMkLitSize n 0
             tn = mkNumConT n
             e' = iTrApExp ctx (icSelect (getIdPosition srl)) [tt, tn, t] [e]
@@ -827,7 +828,7 @@ iTrAp _ (ICon _ (ICPrim _ PrimSRL)) [t@(ITNum k), _] [e, ICon _ (ICInt { iVal = 
 iTrAp ctx (ICon sl (ICPrim _ PrimSL)) [t, _] [e, ICon _ (ICInt { iVal = IntLit { ilValue = n } })]
   | not (hasModParam e) && n > 0
   , Just tt <- iTypeSubNonNeg t (ITNum n)
-  , tt /= ITNum 0 =
+  , iTypePos tt =
         let z = iMkLitSize n 0
             tn = mkNumConT n
             e' = iTrApExp ctx (icSelect (getIdPosition sl)) [tt, mkNumConT 0, t] [e]
@@ -1005,8 +1006,9 @@ iTrAp ctx p@(ICon _ (ICPrim _ PrimConcat)) ts@[s1, s2, s3] as@[e1, e2] =
         -> iTrAp2 ctx ps [s3, m, n] [e]
         | s2 == k'
         , Just tnm <- iTypeSubNonNeg n m
+        , iTypePos tnm
         , Just td <- iTypeSubNonNeg s3 tnm
-        , td /= ITNum 0 && td /= s1
+        , iTypePos td && td /= s1
         -> iTrAp2 ctx p [td, tnm, s3]
                         [icUndet (aitBit td) u, iTrApExp ctx ps [tnm, m, n] [e]]
 
@@ -1054,10 +1056,11 @@ iTrAp ctx ps@(ICon _ (ICPrim _ PrimSelect)) ts@[k, m, n] [e] =
         | n == n'
         -> iTrAp2 ctx ps [k, iTAddT m p, q] [e]
 
-    -- select k 0 n (e1 ++ e2)  -->  select (k-l2) 0 l1 e1 ++ e2        IF k >= l2
+    -- select k 0 n (e1 ++ e2)  -->  select (k-l2) 0 l1 e1 ++ e2        IF k > l2
     IAps pc@(ICon _ (ICPrim _ PrimConcat)) [l1, l2, n'] [e1, e2]
         | n == n' && m == ITNum 0
         , Just j <- iTypeSubNonNeg k l2
+        , iTypePos j
         -> let sel = iTrApExp ctx ps [j, m, l1] [e1]
            in  iTrAp2 ctx pc [j, l2, k] [sel, e2]
 
@@ -1074,6 +1077,7 @@ iTrAp ctx ps@(ICon _ (ICPrim _ PrimSelect)) ts@[k, m, n] [e] =
         | n == n'
         , Just l1' <- iTypeSubNonNeg (iTAddT k m) l2
         , Just l2' <- iTypeSubNonNeg l2 m
+        , iTypePos l1' && iTypePos l2'
         -> let e1' = iTrApExp ctx ps [l1', mkNumConT 0, l1] [e1]
                e2' = iTrApExp ctx ps [l2', m, l2] [e2]
            in  iTrAp2 ctx pc [l1', l2', k] [e1', e2']

@@ -37,10 +37,11 @@ import VModInfo(lookupOutputClockWires, lookupOutputResetWire,
 import SignalNaming
 import InstNodes(mkInstTree)
 import SizeDomain(SizeDomain, SymSize(..), SymAtom(..), CmpOp(..), Itv(..),
-                  evalItv, decideCmp, aSizeToSymSize, symSizeToASize,
+                  SatResult(..), evalItv, decideCmp, aSizeToSymSize, symSizeToASize,
                   sizeLowerBound, ssAdd, ssConst,
                   planNonModOpWidth, planShiftCountWidth,
-                  recordReq, getSizeReqs, checkSatisfiable, aSizeOpReqs)
+                  recordReq, getSizeReqs, solveSizeDomain,
+                  iTypeOpReqs, aSizeOpReqs)
 import SizeParamSupport(SizePolyReason(..), sizePolyUnsupported)
 
 -- import Wires
@@ -344,22 +345,27 @@ aDo imod@(IModule mi fmod be wi ps iks its clks rsts itvs pts idefs rs ifc ffcal
         final_reqs <-
             if null paramIds
             then return []
-            else let sweep_reqs = collectAPackageSizeReqs apkg_inps apkg_ifcs apkg_insts local_defs apkg_rules'
-                     allRawReqs = imod_reqs ++ reverse aconv_reqs ++ sweep_reqs
+            else let itype_op_reqs = collectIModuleTypeOpReqs its itvs idefs rs ifc
+                     sweep_reqs = collectAPackageSizeReqs apkg_inps apkg_ifcs apkg_insts local_defs apkg_rules'
+                     allRawReqs = imod_reqs ++ itype_op_reqs ++ reverse aconv_reqs ++ sweep_reqs
                      addReq r sd =
                          case recordReq r sd of
                            Right sd' -> Right sd'
                            Left bad  -> Left [bad]
                      res = do sd <- foldM (flip addReq) imod_sd allRawReqs
-                              _ <- checkSatisfiable sd
-                              return (getSizeReqs sd)
+                              case solveSizeDomain sd of
+                                UnsatProven bads -> Left bads
+                                SatWitness _     -> Right (getSizeReqs sd)
+                                SatUnknown       -> Right (getSizeReqs sd)
                  in  case res of
                        Right reqs -> return reqs
                        Left bads  ->
                            let fmtReq r = showSizeReqCond r ++ " (" ++ ppSizeReason (sr_reason r) ++ ")"
+                               msgs = if null bads
+                                      then ["contradictory module size constraints"]
+                                      else map fmtReq bads
                            in  throwError (getPosition mi,
-                                           ESizeRequirementImpossible (getIdBaseString modName)
-                                                                      (map fmtReq bads))
+                                           ESizeRequirementImpossible (getIdBaseString modName) msgs)
 
         return  (APackage { apkg_name = modName,
                             apkg_is_wrapped = fmod,
@@ -1478,6 +1484,59 @@ symSizeToAExpr sd cid pos = go
             resizeExpr True opW dstSz res
 
 data SymDivKind = DivQuot | DivRem | DivFloor | DivMod
+
+-- Collect numeric type-operator domain requirements (TSub a >= b, TDiv b >= 1,
+-- TLog a >= 1, 0 <= TExp a <= 62) from IModule ITypes BEFORE aTypeConv lowers
+-- them to ASize (which may algebraically cancel expressions like (w - 5) + 5).
+collectIModuleTypeOpReqs :: [IAbstractInput] -> [(Id, IStateVar a)] -> [IDef a]
+                         -> IRules a -> [IEFace a] -> [SizeReq]
+collectIModuleTypeOpReqs inps itvs defs (IRules _ rules) ifcs =
+    concatMap inpOpReqs inps ++
+    concatMap instOpReqs itvs ++
+    concatMap defOpReqs defs ++
+    concatMap ruleOpReqs rules ++
+    concatMap ifcOpReqs ifcs
+  where
+    inpOpReqs (IAI_Port (i, t)) = iTypeOpReqs (getPosition i) t
+    inpOpReqs (IAI_Inout i n)   = iTypeOpReqs (getPosition i) n
+    inpOpReqs _                 = []
+
+    instOpReqs (sid, isv) =
+        let pos = getPosition sid
+        in  iTypeOpReqs pos (isv_type isv) ++
+            concatMap (exprOpReqs pos) (isv_iargs isv) ++
+            concatMap (concatMap (iTypeOpReqs pos)) (isv_meth_types isv)
+
+    defOpReqs (IDef i t e _) =
+        let pos = getPosition i
+        in  iTypeOpReqs pos t ++ exprOpReqs pos e
+
+    ruleOpReqs r =
+        let pos = getPosition (irule_name r)
+        in  exprOpReqs pos (irule_pred r) ++ exprOpReqs pos (irule_body r)
+
+    ifcOpReqs (IEFace i args mVal mBody _ _) =
+        let pos = getPosition i
+            argReqs = [ req | grp <- args, (ai, at) <- grp
+                            , req <- iTypeOpReqs (getPosition ai) at ]
+            valReqs = case mVal of
+                        Just (e, t) -> iTypeOpReqs pos t ++ exprOpReqs pos e
+                        Nothing     -> []
+            bodyReqs = case mBody of
+                         Just (IRules _ rs) -> concatMap ruleOpReqs rs
+                         Nothing            -> []
+        in  argReqs ++ valReqs ++ bodyReqs
+
+    exprOpReqs fallbackPos e =
+        let pos = let p = getIExprPosition e in if p /= noPosition then p else fallbackPos
+        in  case e of
+              ILam _ t body -> iTypeOpReqs pos t ++ exprOpReqs pos body
+              ILAM _ _ body -> exprOpReqs pos body
+              IAps f ts es  -> exprOpReqs pos f
+                            ++ concatMap (iTypeOpReqs pos) ts
+                            ++ concatMap (exprOpReqs pos) es
+              ICon _ ic     -> iTypeOpReqs pos (iConType ic)
+              _             -> []
 
 -- Collect numeric requirements from every symbolic width that sizes a Verilog
 -- port, wire, array, inout, submodule size argument, or subexpression in the

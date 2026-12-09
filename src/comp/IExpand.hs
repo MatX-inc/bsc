@@ -85,12 +85,15 @@ import IStateLoc
 import ASize(ASize(..), SizeReq(..), SizeReason(..), LitKind(..),
              litKindName, litKindRange, minBits, showSizeReqCond, ppSizeReason,
              sizeLog2, sizeMax)
+import GenWrapUtils(dropGenSuffixId)
 import LinForm(termsLF, constPartLF)
-import SizeDomain(SymSize(..), SizeDomain(..), CmpOp(..), Itv(..),
-                  ReqViolation(..), emptySizeDomain, mkSizeDomain, iTypeToSymSize,
-                  symSizeToASize, iTypeOpReqs, ssConst, ssAsConst, ssAdd, ssSub,
-                  ssNeg, ssScale, ssMul, ssQuot, ssRem, ssDiv, ssMod, ssLog2, ssExp2,
-                  evalItv, decideCmp, checkSizeReqsConcreteByName, propagateSizeReqsByName,
+import SizeDomain(SymAtom(..), SymSize(..), SizeDomain(..), CmpOp(..), Itv(..),
+                  SatResult(..), ReqViolation(..), emptySizeDomain, mkSizeDomain,
+                  iTypeToSymSize, symSizeToASize, symSizeVars, iTypeOpReqs,
+                  ssConst, ssVar, ssAsConst, ssAdd, ssSub, ssNeg, ssScale, ssMul,
+                  ssQuot, ssRem, ssDiv, ssMod, ssLog2, ssExp2,
+                  evalItv, decideCmp, solveSizeDomain,
+                  checkSizeReqsConcreteByName, propagateSizeReqsByName,
                   formatReqViolationDetail, symSizeIntermReqs)
 import SizeParamSupport(SizePolyReason(..), sizePolyUnsupported)
 
@@ -1005,20 +1008,154 @@ prepareParameterizedModule modId modType modExpr0 = do
             dropAllForAll b = b
             mod_ty = dropArrows (length dict_lams) (dropAllForAll modType)
             ty_var_ids = map fst ty_vars
-            size_params = filter (`elem` ty_var_ids) (orderedFTVars mod_ty)
-            aux_vars = [ v | v <- ty_var_ids, v `notElem` size_params ]
+            ty_var_set = S.fromList ty_var_ids
+            size_params = filter (`S.member` ty_var_set) (orderedFTVars mod_ty)
+            size_param_set = S.fromList size_params
+            aux_vars = [ v | v <- ty_var_ids, S.notMember v size_param_set ]
             raw_provisos = [ (cls_id, cls_args) | (_, _, cls_id, cls_args) <- dict_lams ]
-        (sols, subst_provisos) <- solveNumericProvisos modId (S.fromList size_params) aux_vars raw_provisos
-        let applyTySols ty = foldl' (\acc (v, s) -> tSubst v s acc) ty sols
-            body_ty_subst = foldl' (\acc (v, s) -> etSubst v s acc) body_core sols
+        (sols, subst_provisos) <- solveNumericProvisos modId size_param_set aux_vars raw_provisos
+        let sd0 = mkSizeDomain (getPosition modId) size_params (map snd sols) subst_provisos
+        case solveSizeDomain sd0 of
+          UnsatProven bads ->
+              let modName = getIdBaseString (dropGenSuffixId modId)
+                  fmtReq r = showSizeReqCond r ++ " (" ++ ppSizeReason (sr_reason r) ++ ")"
+                  msgs = if null bads
+                         then ["contradictory module provisos"]
+                         else map fmtReq bads
+              in  errG (getPosition modId, ESizeRequirementImpossible modName msgs)
+          _ -> return ()
+        let ifc_sols = solveIfcProvisos size_params subst_provisos
+            all_sols = sols ++ ifc_sols
+            applyTySols ty = foldl' (\acc (v, s) -> tSubst v s acc) ty all_sols
+            body_ty_subst = foldl' (\acc (v, s) -> etSubst v s acc) body_core all_sols
             mkEmptyDict d_id d_ty =
                 let d_ty' = applyTySols d_ty
                 in  ICon d_id (ICTuple { iConType = d_ty', fieldIds = [] })
             body_final = foldl' (\acc (d_id, d_ty, _, _) -> eSubst d_id (mkEmptyDict d_id d_ty) acc)
                                 body_ty_subst dict_lams
             iks = [ (p, IKNum) | p <- size_params ]
-            sd0 = mkSizeDomain (getPosition modId) size_params (map snd sols) subst_provisos
         return (iks, sd0, body_final)
+
+-- Convert a SymSize divided by exact integer d >= 1 back to an IType.
+symSizeToITypeDiv :: Integer -> SymSize -> Maybe IType
+symSizeToITypeDiv d (SymSize lf) =
+    let c0 = constPartLF lf
+        ts0 = termsLF lf
+        itTExp = ITCon idTExp (IKNum `IKFun` IKNum) TIabstract
+    in  if c0 `mod` d /= 0 || any (\(_, k) -> k `mod` d /= 0) ts0
+        then Nothing
+        else do
+          let c = c0 `div` d
+              ts = [ (a, k `div` d) | (a, k) <- ts0 ]
+              convAtom (SAVar u)    = Just (ITVar u)
+              convAtom (SAMul a b)  = (\x y -> ITAp (ITAp iTMul x) y) <$> symSizeToITypeDiv 1 a <*> symSizeToITypeDiv 1 b
+              convAtom (SACDiv a b) = (\x y -> ITAp (ITAp iTDiv x) y) <$> symSizeToITypeDiv 1 a <*> symSizeToITypeDiv 1 b
+              convAtom (SALog2 a)   = ITAp iTLog <$> symSizeToITypeDiv 1 a
+              convAtom (SAExp2 a)   = ITAp itTExp <$> symSizeToITypeDiv 1 a
+              convAtom (SAMax a b)  = (\x y -> ITAp (ITAp iTMax x) y) <$> symSizeToITypeDiv 1 a <*> symSizeToITypeDiv 1 b
+              convAtom (SAMin a b)  = (\x y -> ITAp (ITAp iTMin x) y) <$> symSizeToITypeDiv 1 a <*> symSizeToITypeDiv 1 b
+              convAtom _            = Nothing
+              mkTerm (a, k) = do
+                  ta <- convAtom a
+                  return (if k == 1 then ta else ITAp (ITAp iTMul (ITNum k)) ta)
+          posAtoms <- mapM mkTerm [ (a, k) | (a, k) <- ts, k > 0 ]
+          negAtoms <- mapM mkTerm [ (a, -k) | (a, k) <- ts, k < 0 ]
+          let posAll = posAtoms ++ [ ITNum c | c > 0 ]
+              negAll = negAtoms ++ [ ITNum (-c) | c < 0 ]
+              sumIT []     = ITNum 0
+              sumIT (x:xs) = foldl' (\acc y -> ITAp (ITAp iTAdd acc) y) x xs
+          if null negAll
+            then Just (sumIT posAll)
+            else if null posAll
+                 then Nothing
+                 else Just (ITAp (ITAp iTSub (sumIT posAll)) (sumIT negAll))
+
+-- Solve linear equation `lhs == rhs` for variable `v` through TAdd, TSub,
+-- and constant TMul. Succeeds when `v` appears linearly and not inside any
+-- nonlinear atom; when |k| > 1 and not an exact constant multiple, falls back
+-- to TDiv (the original proviso remains in SizeDomain to enforce divisibility).
+solveLinearVar :: Id -> IType -> IType -> Maybe IType
+solveLinearVar v lhs rhs = do
+    sl <- iTypeToSymSize lhs
+    sr <- iTypeToSymSize rhs
+    let diff = ssSub sl sr
+        vCoeffs = [ k | (SAVar u, k) <- termsLF (unSymSize diff), u == v ]
+    case vCoeffs of
+      [k] | k /= 0 ->
+          let rest = ssSub diff (ssScale k (ssVar v))
+              num = if k > 0 then ssNeg rest else rest
+              d = abs k
+          in  if S.member v (symSizeVars rest)
+              then Nothing
+              else if d == 1
+                   then symSizeToITypeDiv 1 num
+                   else case symSizeToITypeDiv d num of
+                          Just q  -> Just q
+                          Nothing -> do
+                              numTy <- symSizeToITypeDiv 1 num
+                              Just (ITAp (ITAp iTDiv numTy) (ITNum d))
+      _ -> Nothing
+
+-- Compute an acyclic canonicalization substitution over interface size_params
+-- for provisos constraining interface variables (e.g. Add#(a, b, c),
+-- Add#(n, n, m), NumEq#(a, b), Add#(a, b, 8), Mul/Div/Log/Max/Min). All
+-- size_params remain Verilog parameters and all provisos remain in SizeDomain,
+-- while body types and interface port widths share a single canonical spelling.
+solveIfcProvisos :: [Id] -> [(Id, [IType])] -> [(Id, IType)]
+solveIfcProvisos sizeParams provisos0 = go (S.fromList sizeParams) provisos0 []
+  where
+    paramOrder = reverse sizeParams
+
+    go active provs sols =
+        case pickNext active provs of
+          Nothing -> reverse sols
+          Just (v, rhs) ->
+              let provs' = [ (cls_id, map (tSubst v rhs) args)
+                           | (cls_id, args) <- provs ]
+              in  go (S.delete v active) provs' ((v, rhs) : sols)
+
+    pickNext active provs =
+        let directCands =
+                [ (v, rhs)
+                | v <- paramOrder
+                , S.member v active
+                , (cls_id, args) <- provs
+                , rhs <- solveDirect v cls_id args
+                , S.notMember v (fTVars rhs)
+                , fTVars rhs `S.isSubsetOf` active
+                ]
+            invCands =
+                [ (v, rhs)
+                | v <- paramOrder
+                , S.member v active
+                , (cls_id, args) <- provs
+                , rhs <- solveInvert v cls_id args
+                , S.notMember v (fTVars rhs)
+                , fTVars rhs `S.isSubsetOf` active
+                ]
+        in  case directCands ++ invCands of
+              (c : _) -> Just c
+              []      -> Nothing
+
+    solveDirect v cls_id [a, b, c]
+        | cls_id == idAdd = [ ITAp (ITAp iTAdd a) b | c == ITVar v ]
+        | cls_id == idMul = [ ITAp (ITAp iTMul a) b | c == ITVar v ]
+        | cls_id == idDiv = [ ITAp (ITAp iTDiv a) b | c == ITVar v ]
+        | cls_id == idMax = [ ITAp (ITAp iTMax a) b | c == ITVar v ]
+        | cls_id == idMin = [ ITAp (ITAp iTMin a) b | c == ITVar v ]
+    solveDirect v cls_id [a, b]
+        | cls_id == idLog   = [ ITAp iTLog a | b == ITVar v ]
+        | cls_id == idNumEq = [ a | b == ITVar v ] ++ [ b | a == ITVar v ]
+    solveDirect _ _ _ = []
+
+    solveInvert v cls_id [a, b, c]
+        | cls_id == idAdd = maybeToList (solveLinearVar v (ITAp (ITAp iTAdd a) b) c)
+        | cls_id == idMul =
+            [ ITAp (ITAp iTDiv c) b | a == ITVar v ] ++
+            [ ITAp (ITAp iTDiv c) a | b == ITVar v ]
+    solveInvert v cls_id [a, b]
+        | cls_id == idNumEq = maybeToList (solveLinearVar v a b)
+    solveInvert _ _ _ = []
 
 solveNumericProvisos :: Id -> S.Set Id -> [Id] -> [(Id, [IType])]
                      -> G ([(Id, IType)], [(Id, [IType])])
@@ -1044,10 +1181,20 @@ solveNumericProvisos modId known0 unsolved0 provisos = go known0 unsolved0 []
                   go (S.insert v known) (filter (/= v) unsolved) ((v, rhs) : sols)
               [] ->
                   let modPos = getPosition modId
-                      modName = init (getIdBaseString modId)
+                      modName = getIdBaseString (dropGenSuffixId modId)
+                      unsolvedSet = S.fromList unsolved
                       vStrs = intercalate ", " (map (quote . pfpString) unsolved)
+                      relevant = [ p | p@(_, args) <- provisos'
+                                     , not (S.null (S.intersection unsolvedSet (S.unions (map fTVars args)))) ]
+                      fmtProv (cid, args) =
+                          getIdBaseString cid ++ "#(" ++ intercalate ", " (map (pfpString . iToCT) args) ++ ")"
+                      provNote = if null relevant
+                                 then ""
+                                 else " Could not solve from proviso(s): " ++
+                                      intercalate ", " (map fmtProv relevant) ++ "."
                       str = "The numeric type variable(s) " ++ vStrs ++
-                            " in the module's provisos cannot be uniquely determined from the module's interface or port types."
+                            " in the module's provisos cannot be uniquely determined from the module's interface or port types." ++
+                            provNote
                   in  errG (modPos, EBadIfcType (Just modName) str)
 
     solveOne :: Id -> Id -> [IType] -> [IType]
@@ -1055,7 +1202,8 @@ solveNumericProvisos modId known0 unsolved0 provisos = go known0 unsolved0 []
         | cls_id == idAdd =
             [ ITAp (ITAp iTAdd a) b | c == ITVar v ] ++
             [ ITAp (ITAp iTSub c) b | a == ITVar v ] ++
-            [ ITAp (ITAp iTSub c) a | b == ITVar v ]
+            [ ITAp (ITAp iTSub c) a | b == ITVar v ] ++
+            maybeToList (solveLinearVar v (ITAp (ITAp iTAdd a) b) c)
         | cls_id == idMul =
             [ ITAp (ITAp iTMul a) b | c == ITVar v ] ++
             [ ITAp (ITAp iTDiv c) b | a == ITVar v ] ++
@@ -1074,7 +1222,8 @@ solveNumericProvisos modId known0 unsolved0 provisos = go known0 unsolved0 []
             [ ITAp iTLog a | b == ITVar v ]
         | cls_id == idNumEq =
             [ b | a == ITVar v ] ++
-            [ a | b == ITVar v ]
+            [ a | b == ITVar v ] ++
+            maybeToList (solveLinearVar v a b)
     solveOne _ _ _ = []
 
 -- ----------
@@ -1218,6 +1367,10 @@ iExpandModuleInoutArgs i clkRst (a:as) e = do
   return (a:as', e')
 iExpandModuleInoutArgs i clkRst [] e = return ([], e)
 
+isZeroBitIType :: IType -> Bool
+isZeroBitIType (ITAp (ITCon b _ _) (ITNum 0)) = b == idBit
+isZeroBitIType _ = False
+
 -- module arguments which are not clock, reset, or ifc arg
 iExpandModulePortArgs :: Id -> (HClock, HReset) -> [ArgState] -> HExpr ->
                          G ([ArgState], HExpr)
@@ -1225,6 +1378,7 @@ iExpandModulePortArgs i clkRst ((Right (li,t)):as) e = do
     -- turn the argument into an ICModPort (module port), or into an
     -- ICModParam if the user specified that it be a module parameter
     pps <- getPragmas
+    sd <- getSizeDomain
 
     let isParam = isParamModArg pps li
         arg_id  = if isParam
@@ -1235,6 +1389,10 @@ iExpandModulePortArgs i clkRst ((Right (li,t)):as) e = do
                    then ICModParam t
                    else ICModPort t
         e'= eSubst li (ICon arg_id iconinfo) e
+
+    when (not isParam && not (null (sd_params sd)) && isZeroBitIType t) $
+         recordSizeReqG (SizeReq (SizeConst 0) (SizeConst 1) (getPosition li)
+                                 (SRNonZeroWidth ("port `" ++ getIdBaseString li ++ "' width")))
 
     when (isParamOnlyType t && not isParam) $
          deferErrors [(getPosition li, EParamOnlyType (getIdBaseString li) (pfpString t))]
@@ -1511,7 +1669,14 @@ iExpandMethodLam modId n args implicitCond clkRst (i, bi, ins, outs, eb) li ty p
     let arg_ports :: [(Id, IType)]
         arg_ports = zipWith (\name pt -> (mkId (getPosition i) (mkFString name), pt))
                             (head ins) arg_port_types
-        arg_expr  = buildArgExpr ty arg_ports
+    sd <- getSizeDomain
+    when (not (null (sd_params sd))) $
+        mapM_ (\(_, pt) ->
+                 when (isZeroBitIType pt) $
+                   recordSizeReqG (SizeReq (SizeConst 0) (SizeConst 1) (getPosition i)
+                                           (SRNonZeroWidth ("method `" ++ getIdBaseString i ++ "' argument width"))))
+              arg_ports
+    let arg_expr  = buildArgExpr ty arg_ports
         eb' = eSubst li arg_expr eb
     (its, (d, ws1, wf1), (wd, ws2, wf2)) <-
         iExpandMethod modId (n+1) (map fst arg_ports ++ args)
@@ -1618,6 +1783,14 @@ iExpandMethod' implicitCond curClk (i, bi, outs, e0) p0 = do
 
         norm <- getTypeNormalizerC
         let final_t = iGetTypeNorm norm final_e
+        sd <- getSizeDomain
+        when (not (null (sd_params sd))) $ do
+            let res_types = itTupleElems (if isActionType final_t then getAV_Type final_t else final_t)
+            mapM_ (\pt ->
+                     when (isZeroBitIType pt) $
+                       recordSizeReqG (SizeReq (SizeConst 0) (SizeConst 1) (getPosition i)
+                                               (SRNonZeroWidth ("method `" ++ getIdBaseString i ++ "' result width"))))
+                  res_types
         -- split wire sets for more accurate tracking
         return ([],
                 ((IDef i final_t final_e []), final_ws,

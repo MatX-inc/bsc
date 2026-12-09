@@ -8,6 +8,7 @@ module AExpr2Util(
   satSymMaxTerms,
   satSymWidthAndCap,
   satLitFitsCap,
+  satNegLitLowerBound,
   satPrimIsStructural,
   sameSymClass,
   isConcreteAType
@@ -126,6 +127,21 @@ satSymWidthAndCap sd wmap sz0 =
 -- on the actual width and must be abstracted.
 satLitFitsCap :: Integer -> Integer -> Bool
 satLitFitsCap cap val = val >= 0 && val < (1 `shiftL` fromInteger cap)
+
+-- For an abstracted negative two's-complement literal `val = -k` (`k > 0`) on a
+-- symbolic width `w >= cap` (`cap >= 1`), when `k <= 2^cap` its unsigned value
+-- `2^w - k` is guaranteed >= `2^cap - k` at every legal width `w >= cap`
+-- (either `2^cap - k` when `w == cap`, or `>= 2^cap` when `w > cap`, which
+-- maps into `[2^cap, 2^solverW - 1]`). Returns that sound unsigned lower bound.
+satNegLitLowerBound :: Integer -> Integer -> Maybe Integer
+satNegLitLowerBound cap val
+    | val < 0 && cap >= 1 =
+        let k = -val
+            twoCap = (1 :: Integer) `shiftL` fromInteger cap
+        in  if k <= twoCap
+            then Just (twoCap - k)
+            else Nothing
+    | otherwise = Nothing
 
 -- True iff a primitive touching at least one symbolic width preserves its
 -- semantics under order-preserving width compression (equality, unsigned order,

@@ -1200,17 +1200,16 @@ instance Bitwise (Bit n)
     invert x = primInv x
     (<<) x y = primSL x (indexableToBits y)
     (>>) x y = primSRL x (indexableToBits y)
-    msb x    = let lbs :: List (Bit 1)
-                   lbs = listPrimSomeBitsToList  0 (valueOf n) x
-               in case (listDrop ((valueOf n) - 1) lbs) of
-                             Nil            -> 0
-                             (Cons m Nil)   -> m
-                             _              -> error "msb implementation problem"
-    lsb x    = let lbs :: List (Bit 1)
-                   lbs = listPrimSomeBitsToList  0 (valueOf n) x
-               in case (lbs) of
-                             Nil -> 0
-                             (Cons b _) -> b
+    msb x    = if (isStaticInteger (valueOf n)) && ((valueOf n) == 0)
+               then 0
+               else let idx :: Bit 32
+                        idx = fromInteger ((valueOf n) - 1)
+                    in  primExtractInternal x idx idx
+    lsb x    = if (isStaticInteger (valueOf n)) && ((valueOf n) == 0)
+               then 0
+               else let idx :: Bit 32
+                        idx = 0
+                    in  primExtractInternal x idx idx
 
 instance BitReduction Bit n where
     reduceAnd x = if x == invert 0 then 1 else 0
@@ -3118,13 +3117,15 @@ primExtract pos bs i1 i2 =
       range = i1' - i2' + 1
       range_msg = "Bit range [" +++ integerToString i1' +++ ":" +++
                   integerToString i2' +++ "]"
+      staticN = isStaticInteger (valueOf n)
+      staticK = isStaticInteger (valueOf k)
   in if (isStaticIndex i1) &&
-        (i1' < 0 || i1' >= valueOf n)
+        (i1' < 0 || (staticN && i1' >= valueOf n))
      then
         -- XXX consider using PrimGenerateError
         primError pos $ listMessage i1' "bit extraction - high index"
      else if (isStaticIndex i2) &&
-             (i2' < 0 || i2' >= valueOf n)
+             (i2' < 0 || (staticN && i2' >= valueOf n))
      then
         -- XXX consider using PrimGenerateError
         primError pos $ listMessage i2' "bit extraction - low index"
@@ -3139,7 +3140,7 @@ primExtract pos bs i1 i2 =
               -- XXX consider using PrimGenerateError
               primError pos negative_msg
      else if (isStaticIndex i1) && (isStaticIndex i2) &&
-             (range > valueOf k)
+             staticK && (range > valueOf k)
      then
         let msg = range_msg +++ " selects " +++ integerToString range +++
                   " bits but only " +++ integerToString (valueOf k) +++
@@ -4847,13 +4848,13 @@ instance (Bits a n, NonEmptyBits n ab, WrapPorts b bb) =>
   unpackPorts p = case splitTuple p of
     (ab, bb) -> (Port (unpack (fromNonEmptyBits ab)), unpackPorts bb)
   savePortTypes _ modName (Cons h t) = do
-    if not (primIsZeroWidth (valueOf n))
+    if not (isEmptyBits (_ :: Bit n) (_ :: ab))
       then primSavePortType modName h $ typeOf (_ :: a)
       else return ()
     savePortTypes (_ :: b) modName t
   savePortTypes _ _ Nil = error "savePortTypes: empty port names list"
   filterZeroWidthPorts _ (Cons h t) =
-    if not (primIsZeroWidth (valueOf n))
+    if not (isEmptyBits (_ :: Bit n) (_ :: ab))
     then Cons h (filterZeroWidthPorts (_ :: b) t)
     else filterZeroWidthPorts (_ :: b) t
   filterZeroWidthPorts _ Nil = error "filterZeroWidthPorts: empty port names list"
@@ -4864,7 +4865,7 @@ instance (Bits a n, NonEmptyBits n pb) => WrapPorts (Port a) pb where
   savePortTypes _ modName (Cons h Nil) = primSavePortType modName h $ typeOf (_ :: a)
   savePortTypes _ _ _ = error "savePortTypes: expected one port name"
   filterZeroWidthPorts _ (Cons h Nil) =
-    if not (primIsZeroWidth (valueOf n)) then Cons h Nil else Nil
+    if not (isEmptyBits (_ :: Bit n) (_ :: pb)) then Cons h Nil else Nil
   filterZeroWidthPorts _ _ = error "filterZeroWidthPorts: expected one port name"
 
 instance WrapPorts () () where
@@ -4879,14 +4880,17 @@ instance WrapPorts () () where
 class NonEmptyBits n pb | n -> pb where
   toNonEmptyBits :: Bit n -> pb
   fromNonEmptyBits :: pb -> Bit n
+  isEmptyBits :: Bit n -> pb -> Bool
 
 instance NonEmptyBits 0 () where
   toNonEmptyBits _ = ()
   fromNonEmptyBits _ = 0
+  isEmptyBits _ _ = True
 
 instance NonEmptyBits n (Bit n) where
   toNonEmptyBits = id
   fromNonEmptyBits = id
+  isEmptyBits _ _ = False
 
 -- Force a tuple of bit values to be fully expanded by the evaluator.
 primDeepSeqTupleBits :: (PrimSeqTupleBits a) => a -> a
