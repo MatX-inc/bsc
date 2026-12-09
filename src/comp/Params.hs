@@ -3,7 +3,7 @@ module Params(
               iParams,
               -- functions for checking if a param's expr is legal
               -- (is a constant expression, as defined by Verilog)
-              isConstIExpr, isConstAExpr
+              isConstIExpr, isConstAExpr, isConstOp
              ) where
 
 import qualified Data.Map as M

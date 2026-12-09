@@ -11,8 +11,10 @@ import PPrint
 import IntLit
 import SCC(tsort)
 import Util(separate)
+import Data.Bits(shiftR)
 import Data.List(nub, genericIndex, genericDrop)
 import Data.Maybe(mapMaybe, fromMaybe)
+import IntegerUtil(ext)
 import Id(Id)
 import Control.Monad(liftM)
 import PreIds(idInout_)
@@ -105,6 +107,34 @@ isExactPartSelect _ _ _ = False
 isSameWidthConstArith :: AType -> [AExpr] -> Bool
 isSameWidthConstArith t es =
     all isConstOrParamExpr es && all ((== aSize t) . aSize) es
+
+-- True when `v` is in the canonical unsigned range [0, 2^w - 1] for width `w >= 0`.
+isCanonicalBitLit :: Integer -> Integer -> Bool
+isCanonicalBitLit w v
+  | w < 0     = False
+  | v < 0     = False
+  | v == 0    = True
+  | w == 0    = False
+  | w > toInteger (maxBound :: Int) = True
+  | otherwise = shiftR v (fromInteger w) == 0
+
+-- Mask an integer literal value to its canonical unsigned w-bit
+-- representation in [0, 2^w - 1] (0 for w <= 0).
+maskToWidth :: Integer -> Integer -> Integer
+maskToWidth w v
+  | w <= 0                = 0
+  | isCanonicalBitLit w v = v
+  | otherwise             = v `mod` (2 ^ w)
+
+-- Interpret an integer value as a two's-complement signed w-bit value.
+toSignedAtWidth :: Integer -> Integer -> Integer
+toSignedAtWidth w v
+  | w <= 0    = 0
+  | otherwise = ext w (maskToWidth w v)
+
+-- Canonical sized bit literal with value masked to [0, 2^w - 1].
+mkSizedLit :: AId -> Integer -> Integer -> AExpr
+mkSizedLit aid w v = ASInt aid (ATBit (SizeConst w)) (ilSizedDec w (maskToWidth w v))
 
 -- Smart constructor for an all-ones bit literal at concrete or symbolic width.
 -- Concrete widths use 2^n - 1 (non-negative, satisfying ACheck); symbolic

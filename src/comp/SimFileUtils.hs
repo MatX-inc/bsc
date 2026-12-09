@@ -18,7 +18,7 @@ import System.Posix.Types(EpochTime)
 import System.IO(openFile, hGetContents, hClose, IOMode(..))
 import Control.Monad(filterM)
 import Control.Exception(bracketOnError)
-import Data.List(delete,find,isPrefixOf)
+import Data.List(delete,find,intercalate,isPrefixOf)
 import qualified Data.Map as M
 
 -- import Debug.Trace(traceM)
@@ -36,8 +36,8 @@ getModTime f =
 -- equals the submodule form (see DEVELOP.md).  "top" marks top form (the
 -- form the -e link's schedule and model_ expect), so a block-form artifact
 -- can never be taken as a link's top, nor vice versa.
-codeGenOptionDescr :: Flags -> Bool -> String
-codeGenOptionDescr flags is_top =
+codeGenOptionDescr :: Flags -> Bool -> Maybe (String, [(String, Integer)]) -> String
+codeGenOptionDescr flags is_top mspec =
     unwords $ [ "Generation options:" ] ++
               (if (keepFires flags) then ["keep-fires"] else []) ++
               (if is_top then ["top"] else []) ++
@@ -53,7 +53,16 @@ codeGenOptionDescr flags is_top =
               -- SimBlocksToC read unSpecTo), so an object generated under
               -- a different -unspecified-to must not be reused: its bytes
               -- would silently dishonor the link's requested lowering
-              [ "unspec-" ++ unSpecTo flags ]
+              [ "unspec-" ++ unSpecTo flags ] ++
+              -- Include template provenance for specialized modules so a
+              -- stale object from an unrelated module or different template
+              -- parameters with the same name is never silently reused.
+              case mspec of
+                Nothing -> []
+                Just (tmpl, binds) ->
+                    [ "spec-" ++ tmpl ++ "(" ++
+                      intercalate "," [ p ++ "=" ++ show v | (p, v) <- binds ] ++
+                      ")" ]
 
 readCodeGenOptionDescr :: FilePath -> IO (Maybe String)
 readCodeGenOptionDescr f =
@@ -87,7 +96,7 @@ isStale flags prefix ba_map top_pkg pkg =
                                           _                           -> True
                                    cg_opt <- readCodeGenOptionDescr h_file
                                    let is_top = (sp_name pkg) == top_pkg
-                                       cg_tgt = Just ("/* " ++ (codeGenOptionDescr flags is_top) ++ " */")
+                                       cg_tgt = Just ("/* " ++ (codeGenOptionDescr flags is_top (sp_spec_of pkg)) ++ " */")
                                        stale_options = cg_opt /= cg_tgt
                                    return $ stale_time || stale_options
 

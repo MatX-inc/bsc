@@ -82,14 +82,15 @@ import ITransform(iTransExpr)
 import IOUtil(progArgs)
 import ISyntaxXRef(mapIExprPosition)
 import IStateLoc
-import ASize(ASize(..), SizeReq(..), SizeReason(..), LitKind(..), SizeEvalError(..),
+import ASize(ASize(..), SizeReq(..), SizeReason(..), LitKind(..),
              litKindName, litKindRange, minBits, showSizeReqCond, ppSizeReason)
 import LinForm(termsLF, constPartLF)
 import SizeDomain(SymAtom(..), SymSize(..), SizeDomain(..), CmpOp(..), Itv(..),
                   ReqViolation(..), emptySizeDomain, mkSizeDomain, iTypeToSymSize,
                   symSizeToASize, iTypeOpReqs, ssConst, ssAsConst, ssAdd, ssSub,
                   ssNeg, ssMul, ssQuot, ssRem, ssDiv, ssMod, ssLog2, ssExp2,
-                  evalItv, decideCmp, checkSizeReqsConcreteByName, propagateSizeReqsByName)
+                  evalItv, decideCmp, checkSizeReqsConcreteByName, propagateSizeReqsByName,
+                  formatReqViolationDetail)
 import SizeParamSupport(SizePolyReason(..), sizePolyUnsupported)
 
 -----------------------------------------------------------------------------
@@ -6494,11 +6495,42 @@ handleUnsignedBitsToInt fname fe ty e = evalStaticOp e itInteger handleInt
         | l >= 0 = return $ pExpr $ ICon i (ci { iConType = itInteger })
     handleInt e' = nfError fname $ mkAp fe [T ty, E e']
 
--- Lower a symbolic SymSize into a Bit#(ty) hardware expression referencing
--- the module's Verilog size parameters.
+-- Lower a symbolic SymSize into a Bit#(targetTy) hardware expression
+-- referencing the module's Verilog size parameters. Intermediate arithmetic
+-- is evaluated at `workTy` (at least 32 bits, matching Verilog's 32-bit
+-- parameter evaluation) and resized once to `targetTy`, avoiding narrow
+-- intermediate overflow (e.g. (a + b - 1) / b at Bit#(TDiv#(a, b))).
 symSizeToBitExpr :: SizeDomain -> Position -> IType -> SymSize -> Maybe HExpr
-symSizeToBitExpr sd pos = go
+symSizeToBitExpr sd pos targetTy ss = do
+    eWork <- go workTy ss
+    return (resizeTo eWork)
   where
+    workBits :: Integer
+    workBits = case targetTy of
+                 ITNum k | k > 32 -> k
+                 _                -> 32
+    workTy :: IType
+    workTy = ITNum workBits
+
+    isNonNeg :: Bool
+    isNonNeg = case evalItv sd ss of
+                 Itv (Just lo) _ -> lo >= 0
+                 _               -> False
+
+    resizeTo :: HExpr -> HExpr
+    resizeTo e =
+        case targetTy of
+          ITNum k
+            | k == workBits -> e
+            | k < workBits  -> IAps (icSelect pos) [ITNum k, ITNum 0, workTy] [e]
+            | otherwise     -> e
+          _ ->
+            let extTy = iTAddT targetTy workTy
+                wide  = if isNonNeg
+                        then IAps icPrimConcat [targetTy, workTy, extTy]
+                                  [iMkLitAt pos (aitBit targetTy) 0, e]
+                        else IAps icPrimSignExt [targetTy, workTy, extTy] [e]
+            in  IAps (icSelect pos) [targetTy, ITNum 0, extTy] [wide]
     mkLit ty n =
         let val = case ty of
                     ITNum k -> mask k n
@@ -6633,31 +6665,10 @@ checkAndLowerSizeParams inst_id modName info vargs es
         sd <- getSizeDomain
         zipWithM (lowerArg sd) vargs es
   where
-    mkViolErr instPos childName (ReqViolation req detail) =
+    mkViolErr instPos childName rv@(ReqViolation req _) =
         let condStr = showSizeReqCond req
             reasonStr = ppSizeReason (sr_reason req)
-            detailStr = case detail of
-                          Right (vl, vr) ->
-                              case (sr_lhs req, sr_rhs req) of
-                                (SizeConst _, rhs) ->
-                                    "Evaluated " ++ ppString rhs ++ " = " ++ itos vr ++
-                                    ", which exceeds " ++ itos vl ++ "."
-                                (lhs, SizeConst _) ->
-                                    "Evaluated " ++ ppString lhs ++ " = " ++ itos vl ++
-                                    ", which is less than " ++ itos vr ++ "."
-                                (lhs, rhs) ->
-                                    "Evaluated " ++ ppString lhs ++ " = " ++ itos vl ++
-                                    ", which is less than " ++ ppString rhs ++ " = " ++ itos vr ++ "."
-                          Left (SizeEvalUnbound v) ->
-                              "Size parameter " ++ quote (pfpString v) ++ " was not bound."
-                          Left (SizeEvalDivByZero s) ->
-                              "Division by zero while evaluating " ++ ppString s ++ "."
-                          Left (SizeEvalLogNonPos s v) ->
-                              "Non-positive operand (" ++ itos v ++ ") to TLog in " ++ ppString s ++ "."
-                          Left (SizeEvalNegExp s v) ->
-                              "Negative exponent (" ++ itos v ++ ") to TExp in " ++ ppString s ++ "."
-                          Left (SizeEvalHugeExp s v) ->
-                              "Exponent (" ++ itos v ++ ") too large in " ++ ppString s ++ "."
+            detailStr = formatReqViolationDetail rv
         in  (instPos, ESizeRequirementViolated childName condStr reasonStr detailStr (sr_pos req))
 
     lowerArg sd (SizeParam _) e =

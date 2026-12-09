@@ -4,16 +4,21 @@ module SimExpand ( simExpand, simExpandSched, simCheckPackage ) where
 import Data.Maybe (isNothing, isJust, catMaybes, mapMaybe, maybeToList,
                    fromMaybe, listToMaybe)
 import Data.List (partition, union, nub, sort, sortBy, delete, intercalate)
-import Data.Bits ((.&.), (.|.), xor, complement, shiftL, shiftR)
-import Control.Monad (when, guard, msum, foldM {-, mapM_ -})
+import qualified Data.List as L
+import Data.Bits (shiftL)
+import Data.Either (partitionEithers)
+import Data.Sequence (Seq, ViewL(..), (|>))
+import qualified Data.Sequence as Seq
+import Control.Monad (when, unless, guard, msum, foldM {-, mapM_ -})
 import Debug.Trace
 import qualified Data.Map as M
 import qualified Data.Set as S
 
 import IOUtil(progArgs)
+import TopUtils(putStrLnF)
 import Error (internalError, EMsg, ErrMsg(..), ErrorHandle, bsError,
               convExceptTToIO)
-import Position (noPosition, getPosition)
+import Position (Position, noPosition, getPosition)
 import PPrint
 import Flags
 import FStringCompat(mkFString)
@@ -23,7 +28,7 @@ import Prim (PrimOp(..))
 
 import PreStrings (sSigned, sUnsigned)
 import PreIds (idDefaultClock, idDefaultReset, idInteger)
-import Id (mkId,
+import Id (Id, mkId,
            setSignedId, getIdString, unQualId, isRdyId,
            getIdBaseString, getIdQualString, setIdQualString, emptyId,
            mkIdTempReturn)
@@ -31,14 +36,21 @@ import VModInfo
 import Wires(WireProps(..), ClockDomain)
 import Pragma(PProp(..), isAlwaysEn, isEnWhenRdy, RulePragma(..),
               getDefaultClockArg, getDefaultResetArg)
+import APrims(evalPrim, getOpSizes)
 import ASyntax
-import ASyntaxUtil(aSubst, aType, findAExprs, exprFold)
+import ASyntaxUtil(aSubst, aType, findAExprs, exprFold,
+                   isCanonicalBitLit, maskToWidth, mkSizedLit)
 import AScheduleInfo
-import AUses(MethodId(..))
+import AUses(MethodId(..), UniqueUse(..), UseCond(..), RuleUses(..))
+import IType(IType(..))
+import ProofObligation(ProofObligation(..))
 import Params(isConstAExpr)
 import SimPackage
-import SimPrimitiveModules(getPrimDomainInfo, checkBluesimPrimitives)
+import SimPrimitiveModules(getPrimDomainInfo, checkBluesimPrimitives, isPrimitiveModule)
 import SimCCBlock(SimCCBlock(..), primBlocks)
+import SizeDomain(ReqViolation(..), checkSizeReqsConcreteByName,
+                  formatSizeEvalError, formatReqViolationDetail)
+import SizeParamSupport(SizePolyReason(..), sizePolyUnsupported)
 import SchedInfo (methodConflictInfo, sSB)
 import ABin (ABin(..), ABinModInfo(..))
 import ABinUtil(HierMap, InstModMap, ABinMap,
@@ -89,6 +101,12 @@ simExpand errh flags topname fabis = do
           (hasEnabledMethod topModInfo)) $
         bsError errh [(noPosition, EBSimEnablePragma)]
 
+    -- reject top-level modules with uninstantiated size parameters in Bluesim/SystemC
+    let top_size_params = apkg_size_params (abmi_apkg topModInfo)
+    when (not (blockCodegen flags) && not (null top_size_params)) $
+        bsError errh [sizePolyUnsupported (getPosition (apkg_name (abmi_apkg topModInfo)))
+                                          SPRBluesimTop top_size_params]
+
     -- reject top-level modules with arguments or params in Bluesim or SystemC
     let (top_args, top_params) = getArgsAndParams topModInfo
     when (not (blockCodegen flags)) $
@@ -101,22 +119,29 @@ simExpand errh flags topname fabis = do
     -- In -sim -c mode (blockCodegen), if the root module itself has
     -- uninstantiated numeric size parameters, skip standalone C++ codegen
     -- for the template .ba; its concrete specializations will be generated
-    -- when the enclosing design is linked.
-    if (blockCodegen flags && not (null (apkg_size_params (abmi_apkg topModInfo))))
-    then return $ SimSystem { ssys_packages    = M.empty
-                            , ssys_schedules   = []
-                            , ssys_top         = topmodId
-                            , ssys_instmap     = M.empty
-                            , ssys_ffuncmap    = ffuncmap
-                            , ssys_filemap     = filemap
-                            , ssys_default_clk = Nothing
-                            , ssys_default_rst = Nothing
-                            }
+    -- when an enclosing design is linked or code-generated.
+    if (blockCodegen flags && not (null top_size_params))
+    then do
+      unless (quiet flags) $
+        putStrLnF ("Skipping standalone Bluesim codegen for size-parameterized module `" ++
+                   getIdBaseString topmodId ++ "' (size parameters: " ++
+                   intercalate ", " (map getIdBaseString top_size_params) ++
+                   "); concrete specializations are generated when an enclosing design is linked or generated.")
+      return $ SimSystem { ssys_packages    = M.empty
+                         , ssys_schedules   = []
+                         , ssys_top         = topmodId
+                         , ssys_instmap     = M.empty
+                         , ssys_ffuncmap    = ffuncmap
+                         , ssys_filemap     = filemap
+                         , ssys_default_clk = Nothing
+                         , ssys_default_rst = Nothing
+                         }
     else do
-      (modinfos_used_by_name', hiermap', instmap', filemap')
+      (modinfos_used_by_name', hiermap', instmap', filemap', spec_origins)
           <- instantiateTemplates errh topname hiermap instmap filemap modinfos_used_by_name
 
-      simpkgs <- mapM (simExpandABin errh flags) (map snd modinfos_used_by_name')
+      simpkgs <- mapM (\(nm, av) -> simExpandABin errh flags (M.lookup nm spec_origins) av)
+                      modinfos_used_by_name'
       let pkg_map = M.fromList (map (\p -> (sp_name p,p)) simpkgs)
 
       -- record default clock and reset for top module
@@ -171,8 +196,8 @@ simExpand errh flags topname fabis = do
 
 -- ===============
 
-simExpandABin :: ErrorHandle -> Flags -> (ABinModInfo,String) -> IO SimPackage
-simExpandABin errh flags (abi,ver) = do
+simExpandABin :: ErrorHandle -> Flags -> Maybe (String, [(String, Integer)]) -> (ABinModInfo,String) -> IO SimPackage
+simExpandABin errh flags mspec (abi,ver) = do
     let
         -- we will update the apkg, so name this as the initial value
         apkg0 = abmi_apkg abi
@@ -297,7 +322,8 @@ simExpandABin errh flags (abi,ver) = do
                      sp_schedule = abmi_aschedinfo abi,
                      sp_pathinfo = abmi_pathinfo abi,
                      sp_gate_map = gates,
-                     sp_schedule_pragmas = apkg_schedule_pragmas apkg
+                     sp_schedule_pragmas = apkg_schedule_pragmas apkg,
+                     sp_spec_of = mspec
                  }
 
     return simpkg
@@ -2416,8 +2442,7 @@ getArgsAndParams modInfo =
         inputs = getAPackageInputs apkg
         params = filter (isParam . snd) inputs
         ports  = filter (isPort . snd) inputs
-        size_params = map getIdBaseString (apkg_size_params apkg)
-        params' = size_params ++ [ getIdBaseString i | (AAI_Port (i,_),_) <- params ]
+        params' = [ getIdBaseString i | (AAI_Port (i,_),_) <- params ]
         ports'  = [ getIdBaseString i | (AAI_Port (i,_),_) <- ports ]
     in (ports',params')
 
@@ -2458,6 +2483,21 @@ getArgsAndParams modInfo =
 -- constant-folds `APrim` expressions so that all downstream Bluesim passes
 -- operate on concrete bit widths without duplicating front-end compilation.
 
+data InstState = InstState {
+    is_mods    :: M.Map String (ABinModInfo, String),
+    is_hier    :: HierMap,
+    is_files   :: ABinMap,
+    is_origins :: M.Map String (String, [(String, Integer)]),
+    is_errs    :: [EMsg]  -- accumulated in reverse discovery order
+}
+
+data SpecDefect
+    = SDSymbolicSize ASize
+    | SDNegativeWidth Integer
+    | SDNonCanonicalLit Position Integer Integer           -- pos, value, width
+    | SDBadExtractBounds Position Integer Integer Integer  -- pos, hi, lo, src_width
+    | SDNonPosLog Position
+
 instantiateTemplates ::
     ErrorHandle ->
     String ->
@@ -2465,10 +2505,15 @@ instantiateTemplates ::
     InstModMap ->
     ABinMap ->
     [(String, (ABinModInfo, String))] ->
-    IO ([(String, (ABinModInfo, String))], HierMap, InstModMap, ABinMap)
+    IO ( [(String, (ABinModInfo, String))]
+       , HierMap
+       , InstModMap
+       , ABinMap
+       , M.Map String (String, [(String, Integer)])
+       )
 instantiateTemplates errh topname hiermap instmap filemap modinfos_used_by_name
   | all (null . apkg_size_params . abmi_apkg . fst . snd) modinfos_used_by_name =
-      return (modinfos_used_by_name, hiermap, instmap, filemap)
+      return (modinfos_used_by_name, hiermap, instmap, filemap, M.empty)
   | otherwise = do
       let orig_map = M.fromList modinfos_used_by_name
           top_entry =
@@ -2477,435 +2522,697 @@ instantiateTemplates errh topname hiermap instmap filemap modinfos_used_by_name
                 Nothing -> internalError ("instantiateTemplates: topname not found: " ++ topname)
           -- Keep primitive/foreign entries (which are not in orig_map) in the initial HierMap
           init_hier  = M.filterWithKey (\k _ -> not (k `M.member` orig_map)) hiermap
-          init_mods  = M.singleton topname top_entry
+          init_state = InstState {
+              is_mods    = M.singleton topname top_entry,
+              is_hier    = init_hier,
+              is_files   = filemap,
+              is_origins = M.empty,
+              is_errs    = []
+          }
 
-          go [] acc_mods acc_hier acc_files = (acc_mods, acc_hier, acc_files)
-          go (cur_name : rest_work) acc_mods acc_hier acc_files
-            | cur_name `M.member` acc_hier =
-                go rest_work acc_mods acc_hier acc_files
-            | otherwise =
-                let (cur_abi, cur_ver) =
-                        case M.lookup cur_name acc_mods of
-                          Just e  -> e
-                          Nothing -> internalError ("instantiateTemplates: missing mod " ++ cur_name)
-                    cur_apkg = abmi_apkg cur_abi
-                    defs = apkg_local_defs cur_apkg
-                    dmap = M.fromList [ (i, aSubst dmap e) | ADef i _ e _ <- defs ]
-                    resolveConst e = foldConstAExpr id (aSubst dmap e)
+          addErrs es st = st { is_errs = reverse es ++ is_errs st }
 
-                    stepInst (avi, (mods_acc, files_acc, work_acc)) =
-                        let child_name = getVNameString (vName (avi_vmi avi))
-                        in case M.lookup child_name orig_map of
-                             Nothing ->
-                                 (avi, (mods_acc, files_acc, work_acc))
-                             Just (child_abi, child_ver) ->
-                                 let ps = apkg_size_params (abmi_apkg child_abi)
-                                 in if null ps
-                                    then let (mods_acc', work_acc') =
-                                                 if child_name `M.member` mods_acc
-                                                 then (mods_acc, work_acc)
-                                                 else (M.insert child_name (child_abi, child_ver) mods_acc,
-                                                       work_acc ++ [child_name])
-                                         in (avi, (mods_acc', files_acc, work_acc'))
-                                    else let k = length ps
-                                             (size_arg_exprs, rest_iargs) = splitAt k (avi_iargs avi)
-                                             extractInt e =
-                                                 case resolveConst e of
-                                                   ASInt _ _ lit -> ilValue lit
-                                                   other -> internalError ("instantiateTemplates: non-constant size argument for " ++
-                                                                           child_name ++ ": " ++ ppReadable other)
-                                             vals = map extractInt size_arg_exprs
-                                             spec_name = child_name ++ "_s_" ++ intercalate "_" (map show vals)
-                                             vmi  = avi_vmi avi
-                                             vmi' = vmi { vName = VName spec_name
-                                                        , vArgs = drop k (vArgs vmi)
-                                                        }
-                                             avi' = avi { avi_vmi   = vmi'
-                                                        , avi_iargs = rest_iargs
-                                                        }
-                                             (mods_acc', files_acc', work_acc') =
-                                                 if spec_name `M.member` mods_acc
-                                                 then (mods_acc, files_acc, work_acc)
-                                                 else let spec_abi = specializeABinModInfo spec_name ps vals child_abi
-                                                          mods1 = M.insert spec_name (spec_abi, child_ver) mods_acc
-                                                          files1 = case M.lookup child_name files_acc of
-                                                                     Just f  -> M.insert spec_name f files_acc
-                                                                     Nothing -> files_acc
-                                                      in (mods1, files1, work_acc ++ [spec_name])
-                                         in (avi', (mods_acc', files_acc', work_acc'))
+          -- Worklist carries (cur_name, parent_env, orig_cur_abi), where
+          -- orig_cur_abi is the unspecialized template so child SizeParam
+          -- arguments are evaluated in exact Integer arithmetic before any
+          -- Bit#(32) wrapping.
+          go :: Seq (String, M.Map Id Integer, ABinModInfo) -> InstState -> InstState
+          go work st =
+              case Seq.viewl work of
+                EmptyL -> st
+                (cur_name, parent_env, orig_cur_abi) :< rest_work
+                  | cur_name `M.member` is_hier st -> go rest_work st
+                  | otherwise ->
+                      let (cur_abi, cur_ver) =
+                              case M.lookup cur_name (is_mods st) of
+                                Just e  -> e
+                                Nothing -> internalError ("instantiateTemplates: missing mod " ++ cur_name)
+                          orig_apkg = abmi_apkg orig_cur_abi
+                          cur_apkg  = abmi_apkg cur_abi
+                          orig_dmap = M.fromList [ (i, e) | ADef i _ e _ <- apkg_local_defs orig_apkg ]
 
-                    (insts', (acc_mods1, acc_files1, new_work1)) =
-                        foldr (\avi (avis, st) ->
-                                 let (avi', st') = stepInst (avi, st)
-                                 in  (avi' : avis, st'))
-                              ([], (acc_mods, acc_files, []))
-                              (apkg_state_instances cur_apkg)
+                          stepInst (st_acc, work_acc) (orig_avi, spec_avi) =
+                              let child_name = getVNameString (vName (avi_vmi orig_avi))
+                                  instPos    = getPosition (avi_vname orig_avi)
+                              in case M.lookup child_name orig_map of
+                                   Nothing ->
+                                       ((st_acc, work_acc), spec_avi)
+                                   Just (child_abi, child_ver) ->
+                                       let ps = apkg_size_params (abmi_apkg child_abi)
+                                       in if null ps
+                                          then if child_name `M.member` is_mods st_acc
+                                               then ((st_acc, work_acc), spec_avi)
+                                               else let st1 = st_acc { is_mods = M.insert child_name (child_abi, child_ver) (is_mods st_acc) }
+                                                        w1  = work_acc |> (child_name, M.empty, child_abi)
+                                                    in  ((st1, w1), spec_avi)
+                                          else specializeInst st_acc work_acc orig_dmap parent_env
+                                                              orig_avi spec_avi child_name instPos
+                                                              child_abi child_ver ps
 
-                    func_pairs =
-                        [ (inst_name, mod_name)
-                        | ADef _ _ (ANoInlineFunCall _ _ (ANoInlineFun mod_name _ _ (Just inst_name)) _) _
-                            <- defs ]
-                    stepFunc (_, fn_mod) (mods_acc, work_acc) =
-                        case M.lookup fn_mod orig_map of
-                          Just entry | not (fn_mod `M.member` mods_acc) ->
-                              (M.insert fn_mod entry mods_acc, work_acc ++ [fn_mod])
-                          _ -> (mods_acc, work_acc)
-                    (acc_mods2, new_work2) =
-                        foldr stepFunc (acc_mods1, new_work1) func_pairs
+                          orig_insts = apkg_state_instances orig_apkg
+                          spec_insts = apkg_state_instances cur_apkg
+                          ((st1, work1), insts') =
+                              if length orig_insts == length spec_insts
+                              then L.mapAccumL stepInst (st, rest_work) (zip orig_insts spec_insts)
+                              else internalError ("instantiateTemplates: instance count mismatch in " ++ cur_name)
 
-                    cur_apkg' = cur_apkg { apkg_state_instances = insts' }
-                    cur_abi'  = cur_abi  { abmi_apkg = cur_apkg' }
-                    acc_mods3 = M.insert cur_name (cur_abi', cur_ver) acc_mods2
+                          func_pairs =
+                              [ (inst_name, mod_name)
+                              | ADef _ _ (ANoInlineFunCall _ _ (ANoInlineFun mod_name _ _ (Just inst_name)) _) _
+                                  <- apkg_local_defs cur_apkg ]
+                          stepFunc (st_acc, work_acc) (_, fn_mod) =
+                              case M.lookup fn_mod orig_map of
+                                Just entry@(fn_abi, _) | not (fn_mod `M.member` is_mods st_acc) ->
+                                    ( st_acc { is_mods = M.insert fn_mod entry (is_mods st_acc) }
+                                    , work_acc |> (fn_mod, M.empty, fn_abi)
+                                    )
+                                _ -> (st_acc, work_acc)
+                          (st2, work2) = L.foldl' stepFunc (st1, work1) func_pairs
 
-                    submod_pairs =
-                        [ (getIdString (avi_vname avi), getVNameString (vName (avi_vmi avi)))
-                        | avi <- insts' ]
-                    acc_hier1 = M.insert cur_name (submod_pairs, func_pairs) acc_hier
-                in  go (rest_work ++ new_work2) acc_mods3 acc_hier1 acc_files1
+                          cur_apkg' = cur_apkg { apkg_state_instances = insts' }
+                          cur_abi'  = cur_abi  { abmi_apkg = cur_apkg' }
+                          submod_pairs =
+                              [ (getIdString (avi_vname avi), getVNameString (vName (avi_vmi avi)))
+                              | avi <- insts' ]
+                          st3 = st2 { is_mods = M.insert cur_name (cur_abi', cur_ver) (is_mods st2)
+                                    , is_hier = M.insert cur_name (submod_pairs, func_pairs) (is_hier st2)
+                                    }
+                      in  go work2 st3
 
-          (final_mods, final_hier, final_files) =
-              go [topname] init_mods init_hier filemap
+          specializeInst st_acc work_acc orig_dmap parent_env
+                         orig_avi spec_avi child_name instPos
+                         child_abi child_ver ps =
+              let orig_pairs = zip (vArgs (avi_vmi orig_avi)) (avi_iargs orig_avi)
+                  size_arg_map = M.fromList
+                      [ (pname, expr) | (SizeParam (VName pname), expr) <- orig_pairs ]
+                  spec_pairs = zip (vArgs (avi_vmi spec_avi)) (avi_iargs spec_avi)
+                  (kept_vargs, kept_iargs) =
+                      unzip [ pair | pair@(vai, _) <- spec_pairs, not (isSizeParam vai) ]
+
+                  evalOneParam p =
+                      let pname = getIdBaseString p
+                      in  case M.lookup pname size_arg_map of
+                            Nothing ->
+                                Left (instPos,
+                                      ESizeRequirementViolated child_name
+                                          (pname ++ " >= 0")
+                                          "missing size parameter argument (stale .ba file?)"
+                                          ("Instantiation does not provide size parameter `" ++ pname ++ "'.")
+                                          (getPosition p))
+                            Just arg_expr ->
+                                case aExprToSizeExprWith (\i -> M.lookup i orig_dmap) arg_expr of
+                                  Nothing ->
+                                      Left (instPos,
+                                            ESizeRequirementViolated child_name
+                                                (pname ++ " >= 0")
+                                                "size argument could not be evaluated statically"
+                                                ("Unsupported size expression for `" ++ pname ++ "': " ++ ppString arg_expr)
+                                                (getPosition p))
+                                  Just sz ->
+                                      case evalSizeConcrete parent_env sz of
+                                        Left evalErr ->
+                                            Left (instPos,
+                                                  ESizeRequirementViolated child_name
+                                                      (pname ++ " >= 0")
+                                                      "size argument evaluation failed"
+                                                      (formatSizeEvalError evalErr)
+                                                      (getPosition p))
+                                        Right v
+                                          | v < 0 ->
+                                              Left (instPos,
+                                                    ESizeRequirementViolated child_name
+                                                        (pname ++ " >= 0")
+                                                        "size parameter must be non-negative"
+                                                        ("Evaluated " ++ pname ++ " = " ++ show v ++ ", which is negative.")
+                                                        (getPosition p))
+                                          | otherwise -> Right v
+
+                  pnames_set = S.fromList (map getIdBaseString ps)
+                  extra_errs =
+                      [ (instPos,
+                         ESizeRequirementViolated child_name
+                             (pname ++ " (unexpected size parameter)")
+                             "extra size parameter argument (stale .ba file?)"
+                             ("Module `" ++ child_name ++ "' does not declare size parameter `" ++ pname ++ "'.")
+                             noPosition)
+                      | pname <- M.keys size_arg_map
+                      , not (S.member pname pnames_set) ]
+
+                  (param_errs, vals) = partitionEithers (map evalOneParam ps)
+                  all_param_errs = param_errs ++ extra_errs
+              in  if not (null all_param_errs)
+                  then ((addErrs all_param_errs st_acc, work_acc), spec_avi)
+                  else
+                    let binds = zip (map getIdBaseString ps) vals
+                        name_env = M.fromList binds
+                        req_viols = checkSizeReqsConcreteByName name_env
+                                        (apkg_size_reqs (abmi_apkg child_abi))
+                        req_errs =
+                            [ (instPos,
+                               ESizeRequirementViolated child_name
+                                   (showSizeReqCond (rv_req rv))
+                                   (ppSizeReason (sr_reason (rv_req rv)))
+                                   (formatReqViolationDetail rv)
+                                   (sr_pos (rv_req rv)))
+                            | rv <- req_viols ]
+                    in  if not (null req_errs)
+                        then ((addErrs req_errs st_acc, work_acc), spec_avi)
+                        else
+                          let spec_name = child_name ++ "_s_" ++ intercalate "_" (map show vals)
+                              origin = (child_name, binds)
+                              clash_err
+                                | M.member spec_name orig_map =
+                                    Just (instPos, ESizeSpecNameClash spec_name child_name
+                                                     ("existing module `" ++ spec_name ++ "'"))
+                                | isPrimitiveModule spec_name =
+                                    Just (instPos, ESizeSpecNameClash spec_name child_name
+                                                     ("Bluesim primitive module `" ++ spec_name ++ "'"))
+                                | Just (other_tmpl, other_binds) <- M.lookup spec_name (is_origins st_acc)
+                                , (other_tmpl, other_binds) /= origin =
+                                    Just (instPos, ESizeSpecNameClash spec_name child_name
+                                                     ("specialization of module `" ++ other_tmpl ++ "'"))
+                                | otherwise = Nothing
+                          in  case clash_err of
+                                Just err -> ((addErrs [err] st_acc, work_acc), spec_avi)
+                                Nothing ->
+                                  let vmi0 = avi_vmi spec_avi
+                                      vmi' = vmi0 { vName     = VName spec_name
+                                                  , vArgs     = kept_vargs
+                                                  , vSizeReqs = []
+                                                  }
+                                      avi' = spec_avi { avi_vmi   = vmi'
+                                                      , avi_iargs = kept_iargs
+                                                      }
+                                  in  if M.member spec_name (is_mods st_acc)
+                                      then ((st_acc, work_acc), avi')
+                                      else
+                                        let spec_abi = specializeABinModInfo spec_name ps vals child_abi
+                                            ps_set   = S.fromList (ps ++ map unQualId ps)
+                                            defects  = validateSpecialized ps_set (abmi_apkg spec_abi)
+                                            (bug_msgs, inst_errs) =
+                                                partitionEithers (map (classifyDefect instPos child_name spec_name) defects)
+                                        in  if not (null bug_msgs)
+                                            then internalError ("SimExpand.validateSpecialized (" ++ spec_name ++ "): " ++
+                                                                intercalate "; " bug_msgs)
+                                            else if not (null inst_errs)
+                                            then ((addErrs inst_errs st_acc, work_acc), spec_avi)
+                                            else
+                                              let child_env = M.fromList (concat [ [(p, v), (unQualId p, v)]
+                                                                                 | (p, v) <- zip ps vals ])
+                                                  files1 = case M.lookup child_name (is_files st_acc) of
+                                                             Just f  -> M.insert spec_name f (is_files st_acc)
+                                                             Nothing -> is_files st_acc
+                                                  st1 = st_acc { is_mods    = M.insert spec_name (spec_abi, child_ver) (is_mods st_acc)
+                                                               , is_files   = files1
+                                                               , is_origins = M.insert spec_name origin (is_origins st_acc)
+                                                               }
+                                                  w1  = work_acc |> (spec_name, child_env, child_abi)
+                                              in  ((st1, w1), avi')
+
+          final_st = go (Seq.singleton (topname, M.empty, fst top_entry)) init_state
+
+      when (not (null (is_errs final_st))) $
+          bsError errh (reverse (is_errs final_st))
 
       final_instmap <- either (bsError errh) return $
-                       hierMapToInstModMap final_hier topname
-      return (M.toList final_mods, final_hier, final_instmap, final_files)
+                       hierMapToInstModMap (is_hier final_st) topname
+      return ( M.toList (is_mods final_st)
+             , is_hier final_st
+             , final_instmap
+             , is_files final_st
+             , is_origins final_st
+             )
+
+classifyDefect :: Position -> String -> String -> SpecDefect -> Either String EMsg
+classifyDefect _ _ _ (SDSymbolicSize sz) =
+    Left ("surviving symbolic size: " ++ ppString sz)
+classifyDefect _ _ _ (SDNegativeWidth w) =
+    Left ("negative concrete width: " ++ show w)
+classifyDefect instPos childName _ (SDNonCanonicalLit defPos val w) =
+    Right (instPos,
+           ESizeRequirementViolated childName
+               ("literal fits in Bit#(" ++ show w ++ ")")
+               ("literal " ++ show val ++ " does not fit in width " ++ show w)
+               ("Evaluated literal " ++ show val ++ " is outside [0, 2^" ++ show w ++ " - 1].")
+               defPos)
+classifyDefect instPos childName _ (SDBadExtractBounds defPos hi lo srcW) =
+    Right (instPos,
+           ESizeRequirementViolated childName
+               ("0 <= " ++ show lo ++ " <= " ++ show hi ++ " < " ++ show srcW)
+               "bit-slice bounds must be valid"
+               ("Bit-slice [" ++ show hi ++ ":" ++ show lo ++ "] is out of range for width " ++ show srcW ++ ".")
+               defPos)
+classifyDefect instPos childName _ (SDNonPosLog defPos) =
+    Right (instPos,
+           ESizeRequirementViolated childName
+               ("TLog argument >= 1")
+               "TLog operand must be in domain"
+               "Evaluated $clog2 argument is 0."
+               defPos)
+
+-- Post-specialization validation backstop: ensures no symbolic sizes, negative
+-- widths, unsubstituted size params, out-of-range constant extracts, non-fitting
+-- literals, or $clog2(0) calls reach Bluesim C++ code generation.
+validateSpecialized :: S.Set AId -> APackage -> [SpecDefect]
+validateSpecialized sizeParamSet apkg =
+    checkPkgTypes ++ checkPkgExprs
+  where
+    checkSize (SizeConst n)
+      | n < 0     = [SDNegativeWidth n]
+      | otherwise = []
+    checkSize s   = [SDSymbolicSize s]
+
+    checkType ty = concatMap checkSize (aTypeSizes ty)
+
+    checkAbsInput (AAI_Port (_, ty)) = checkType ty
+    checkAbsInput (AAI_Inout _ sz)   = checkSize sz
+    checkAbsInput _                  = []
+
+    checkInstTypes avi =
+        checkType (avi_type avi) ++
+        concat [ concatMap (concatMap checkType) ins ++
+                 maybe [] checkType men ++
+                 concatMap checkType outs
+               | (ins, men, outs) <- avi_meth_types avi ]
+
+    checkIFaceTypes ifc@(AIDef {}) =
+        concatMap (concatMap (checkType . snd)) (aif_inputs ifc) ++
+        checkType (adef_type (aif_value ifc))
+    checkIFaceTypes ifc@(AIAction {}) =
+        concatMap (concatMap (checkType . snd)) (aif_inputs ifc)
+    checkIFaceTypes ifc@(AIActionValue {}) =
+        concatMap (concatMap (checkType . snd)) (aif_inputs ifc) ++
+        checkType (adef_type (aif_value ifc))
+    checkIFaceTypes _ = []
+
+    checkPkgTypes =
+        concatMap checkAbsInput (apkg_inputs apkg) ++
+        concatMap checkInstTypes (apkg_state_instances apkg) ++
+        concatMap (checkType . adef_type) (apkg_local_defs apkg) ++
+        concatMap checkIFaceTypes (apkg_interface apkg)
+
+    checkExpr e =
+        checkType (aType e) ++
+        case e of
+          ASParam _ oid
+            | S.member oid sizeParamSet -> [SDSymbolicSize (SizeVar oid)]
+            | otherwise                 -> []
+          ASInt oid (ATBit (SizeConst w)) lit
+            | not (isCanonicalBitLit w (ilValue lit)) ->
+                [SDNonCanonicalLit (getPosition oid) (ilValue lit) w]
+            | otherwise -> []
+          APrim oid (ATBit (SizeConst out_w)) PrimExtract [src, ASInt _ _ lhi, ASInt _ _ llo]
+            | ATBit (SizeConst src_w) <- aType src ->
+                let vhi = ilValue lhi
+                    vlo = ilValue llo
+                in  if vlo < 0 || vhi < vlo || vhi >= src_w || vhi - vlo + 1 /= out_w
+                    then [SDBadExtractBounds (getPosition oid) vhi vlo src_w]
+                    else []
+          AFunCall (ATBit (SizeConst _)) oid "$clog2" False [ASInt _ (ATBit (SizeConst w1)) l1]
+            | maskToWidth w1 (ilValue l1) == 0 -> [SDNonPosLog (getPosition oid)]
+          _ -> []
+
+    walkExpr = exprFold (\e acc -> checkExpr e ++ acc) []
+
+    -- Skip SizeParam entries in avi_iargs: those belong to grandchild templates
+    -- and will be evaluated and stripped when the worklist visits this module.
+    nonSizeInstExprs =
+        [ expr
+        | avi <- apkg_state_instances apkg
+        , (vai, expr) <- zip (vArgs (avi_vmi avi)) (avi_iargs avi)
+        , not (isSizeParam vai) ]
+
+    proofExprs =
+        concat [ case po of
+                   ProveEq e1 e2    -> [e1, e2]
+                   ProveNotEq e1 e2 -> [e1, e2]
+               | (po, _) <- apkg_proof_obligations apkg ]
+
+    clkExprs =
+        concat [ [aclock_osc c, aclock_gate c]
+               | (_, clks) <- apkg_clock_domains apkg, c <- clks ]
+
+    rstExprs = [ areset_wire r | (_, r) <- apkg_reset_list apkg ]
+
+    checkPkgExprs =
+        findAExprs walkExpr (apkg_interface apkg) ++
+        findAExprs walkExpr (apkg_rules apkg) ++
+        findAExprs walkExpr (apkg_local_defs apkg) ++
+        concatMap walkExpr nonSizeInstExprs ++
+        concatMap walkExpr proofExprs ++
+        concatMap walkExpr clkExprs ++
+        concatMap walkExpr rstExprs
 
 specializeABinModInfo :: String -> [AId] -> [Integer] -> ABinModInfo -> ABinModInfo
 specializeABinModInfo spec_name ps vals abi =
-    abi { abmi_apkg = specializeAPackage spec_name ps vals (abmi_apkg abi) }
+    let (apkg', specExpr, specAction) = specializeAPackageWith spec_name ps vals (abmi_apkg abi)
+        specUseCond (UseCond te fe eqm neqm) =
+            UseCond (S.map specExpr te)
+                    (S.map specExpr fe)
+                    (M.mapKeys specExpr eqm)
+                    (M.mapKeys specExpr neqm)
+        specUniqueUse (UUAction act) = UUAction (specAction act)
+        specUniqueUse (UUExpr e uc)  = UUExpr (specExpr e) (specUseCond uc)
+        specExprUseMap = M.map specUseCond . M.mapKeys specExpr
+        specExprUses (mus, fus) =
+            ( M.map (M.map specExprUseMap) mus
+            , M.map specExprUseMap fus
+            )
+        specActionUses (mus, fus) =
+            ( M.map (M.map (map specAction)) mus
+            , M.map (map specAction) fus
+            )
+        specRuleUses (RuleUses pus rus wus) =
+            RuleUses (specExprUses pus) (specExprUses rus) (specActionUses wus)
+        asi0 = abmi_aschedinfo abi
+        asi' = asi0 { asi_method_uses_map =
+                          M.map (map (\(uu, users) -> (specUniqueUse uu, users)))
+                                (asi_method_uses_map asi0)
+                    , asi_rule_uses_map =
+                          M.map (\(predE, ruses) -> (specExpr predE, specRuleUses ruses))
+                                (asi_rule_uses_map asi0)
+                    }
+    in  abi { abmi_apkg       = apkg'
+            , abmi_aschedinfo = asi'
+            }
 
-specializeAPackage :: String -> [AId] -> [Integer] -> APackage -> APackage
-specializeAPackage spec_name ps vals apkg =
-    let size_pairs = concat [ [(p, SizeConst v), (unQualId p, SizeConst v)]
-                            | (p, v) <- zip ps vals ]
-        val_pairs  = concat [ [(p, v), (unQualId p, v)]
-                            | (p, v) <- zip ps vals ]
-        sizeMap = M.fromList size_pairs
-        valMap  = M.fromList val_pairs
+-- Specialize a template APackage at concrete values for its size parameters.
+-- Local definitions are specialized once via a knot-tied lazy map (O(defs)),
+-- and constant primitive operations fold through APrims.evalPrim so sized
+-- arithmetic semantics match concrete elaboration and Verilog exactly.
+specializeAPackageWith ::
+    String -> [AId] -> [Integer] -> APackage ->
+    (APackage, AExpr -> AExpr, AAction -> AAction)
+specializeAPackageWith spec_name ps vals apkg =
+    (apkg', specExpr, specAction)
+  where
+    size_pairs = concat [ [(p, SizeConst v), (unQualId p, SizeConst v)]
+                        | (p, v) <- zip ps vals ]
+    val_pairs  = concat [ [(p, v), (unQualId p, v)]
+                        | (p, v) <- zip ps vals ]
+    sizeMap = M.fromList size_pairs
+    valMap  = M.fromList val_pairs
+    nameEnv = M.fromList (zip (map getIdBaseString ps) vals)
 
-        specType :: AType -> AType
-        specType (ATBit sz)         = ATBit (substSizeExpr sizeMap sz)
-        specType (ATString msz)     = ATString (fmap (substSizeExpr sizeMap) msz)
-        specType ATReal             = ATReal
-        specType (ATArray len ety)  = ATArray (substSizeExpr sizeMap len) (specType ety)
-        specType (ATTuple tys)      = ATTuple (map specType tys)
-        specType (ATAbstract i szs) = ATAbstract i (map (substSizeExpr sizeMap) szs)
+    specType :: AType -> AType
+    specType (ATBit sz)         = ATBit (substSizeExpr sizeMap sz)
+    specType (ATString msz)     = ATString (fmap (substSizeExpr sizeMap) msz)
+    specType ATReal             = ATReal
+    specType (ATArray len ety)  = ATArray (substSizeExpr sizeMap len) (specType ety)
+    specType (ATTuple tys)      = ATTuple (map specType tys)
+    specType (ATAbstract i szs) = ATAbstract i (map (substSizeExpr sizeMap) szs)
 
-        raw_dmap = M.fromList [ (i, e) | ADef i _ e _ <- apkg_local_defs apkg ]
-        resolveConst :: AExpr -> AExpr
-        resolveConst (ASDef _ i) =
-            case M.lookup i raw_dmap of
-              Just rhs ->
-                  let rhs' = specExpr rhs
-                  in  case rhs' of
-                        ASInt {} -> rhs'
-                        _        -> ASDef (aType rhs') i
-              Nothing -> internalError ("specializeAPackage.resolveConst: missing def " ++ ppReadable i)
-        resolveConst e = e
+    specIType :: M.Map String Integer -> IType -> IType
+    specIType env = go
+      where
+        go t@(ITVar i) =
+            case M.lookup (getIdBaseString i) env of
+              Just v  -> ITNum v
+              Nothing -> t
+        go (ITAp f a) = ITAp (go f) (go a)
+        go (ITForAll i k body) =
+            ITForAll i k (specIType (M.delete (getIdBaseString i) env) body)
+        go t = t
 
-        hasParam :: AExpr -> Bool
-        hasParam (ASParam _ oid) = M.member oid valMap
-        hasParam (ASDef _ i)     = maybe False hasParam (M.lookup i raw_dmap)
-        hasParam (APrim _ _ _ args) = any hasParam args
-        hasParam (AFunCall _ _ "$clog2" False args) = any hasParam args
-        hasParam _ = False
+    -- Knot-tied lazy map: each local def's RHS is specialized at most once.
+    spec_dmap :: M.Map AId AExpr
+    spec_dmap = M.fromList [ (i, specExpr e) | ADef i _ e _ <- apkg_local_defs apkg ]
 
-        evalConstParamExpr :: AExpr -> Maybe Integer
-        evalConstParamExpr (ASInt _ _ lit) = Just (ilValue lit)
-        evalConstParamExpr (ASParam _ oid) = M.lookup oid valMap
-        evalConstParamExpr (ASDef _ i)     = M.lookup i raw_dmap >>= evalConstParamExpr
-        evalConstParamExpr (AFunCall _ _ "$clog2" False [arg]) = do
-            v <- evalConstParamExpr arg
-            if v > 0 then Just (toInteger (log2 v)) else Nothing
-        evalConstParamExpr (APrim _ _ op args) =
-            case (op, args) of
-              (PrimAdd, _) -> fmap sum (mapM evalConstParamExpr args)
-              (PrimSub, [e1, e2]) -> (-) <$> evalConstParamExpr e1 <*> evalConstParamExpr e2
-              (PrimMul, [e1, e2]) -> (*) <$> evalConstParamExpr e1 <*> evalConstParamExpr e2
-              (PrimQuot, [e1, e2]) -> do
-                  v1 <- evalConstParamExpr e1
-                  v2 <- evalConstParamExpr e2
-                  if v2 /= 0 then Just (v1 `quot` v2) else Nothing
-              (PrimRem, [e1, e2]) -> do
-                  v1 <- evalConstParamExpr e1
-                  v2 <- evalConstParamExpr e2
-                  if v2 /= 0 then Just (v1 `rem` v2) else Nothing
-              (PrimSL, [e1, e2]) -> do
-                  v1 <- evalConstParamExpr e1
-                  v2 <- evalConstParamExpr e2
-                  if v2 >= 0 then Just (shiftL v1 (fromInteger v2)) else Nothing
-              (PrimSRL, [e1, e2]) -> do
-                  v1 <- evalConstParamExpr e1
-                  v2 <- evalConstParamExpr e2
-                  if v2 >= 0 then Just (shiftR v1 (fromInteger v2)) else Nothing
-              (PrimConcat, _) ->
-                  let step acc e = do
-                          v <- evalConstParamExpr e
-                          case specType (aType e) of
-                            ATBit (SizeConst wk) ->
-                                let m = if wk <= 0 then 0 else v `mod` (2 ^ wk)
-                                in  Just (shiftL acc (fromInteger wk) + m)
-                            _ -> Nothing
-                  in  foldM step 0 args
-              (PrimExtract, [e1, hi, lo]) -> do
-                  v1  <- evalConstParamExpr e1
-                  vhi <- evalConstParamExpr hi
-                  vlo <- evalConstParamExpr lo
-                  let w = vhi - vlo + 1
-                      m = if w <= 0 then 0 else (shiftR v1 (fromInteger vlo)) `mod` (2 ^ w)
-                  if vlo >= 0 then Just m else Nothing
-              (PrimIf, [c, t, f]) -> do
-                  vc <- evalConstParamExpr c
-                  if vc /= 0 then evalConstParamExpr t else evalConstParamExpr f
-              (PrimEQ, [e1, e2]) -> do
-                  v1 <- evalConstParamExpr e1
-                  v2 <- evalConstParamExpr e2
-                  Just (if v1 == v2 then 1 else 0)
-              (PrimULT, [e1, e2]) -> do
-                  v1 <- evalConstParamExpr e1
-                  v2 <- evalConstParamExpr e2
-                  Just (if v1 < v2 then 1 else 0)
-              (PrimULE, [e1, e2]) -> do
-                  v1 <- evalConstParamExpr e1
-                  v2 <- evalConstParamExpr e2
-                  Just (if v1 <= v2 then 1 else 0)
-              (PrimBAnd, _) -> do
-                  vs <- mapM evalConstParamExpr args
-                  Just (if all (/= 0) vs then 1 else 0)
-              (PrimBOr, _) -> do
-                  vs <- mapM evalConstParamExpr args
-                  Just (if any (/= 0) vs then 1 else 0)
-              (PrimBNot, [e1]) -> do
-                  v1 <- evalConstParamExpr e1
-                  Just (if v1 == 0 then 1 else 0)
-              _ -> Nothing
-        evalConstParamExpr _ = Nothing
+    spec_defs :: [ADef]
+    spec_defs = [ ADef i (specType ty) (M.findWithDefault (specExpr e) i spec_dmap) props
+                | ADef i ty e props <- apkg_local_defs apkg ]
 
-        specExpr :: AExpr -> AExpr
-        specExpr e@(APrim oid ty _ _)
-            | ATBit (SizeConst w) <- specType ty
-            , hasParam e
-            , Just v <- evalConstParamExpr e =
-                let ty' = ATBit (SizeConst w)
-                    m   = if w <= 0 then 0 else v `mod` (2 ^ w)
-                in  ASInt oid ty' (ilSizedDec w m)
-        specExpr (APrim oid ty op args) =
-            let ty'   = specType ty
-                args' = map specExpr args
-                args'' = case (op, args') of
-                           (PrimExtract, [e', hi', lo']) ->
-                               [e', resolveConst hi', resolveConst lo']
-                           _ -> args'
-            in  foldConstAExpr resolveConst (APrim oid ty' op args'')
-        specExpr (AMethCall ty oid mid args) =
-            AMethCall (specType ty) oid mid (map specExpr args)
-        specExpr (AMethValue ty oid mid) =
-            AMethValue (specType ty) oid mid
-        specExpr (ATuple ty elems) =
-            ATuple (specType ty) (map specExpr elems)
-        specExpr (ATupleSel ty e idx) =
-            ATupleSel (specType ty) (specExpr e) idx
-        specExpr (ANoInlineFunCall ty oid fun args) =
-            ANoInlineFunCall (specType ty) oid fun (map specExpr args)
-        specExpr (AFunCall ty oid fname isC args) =
-            let ty'   = specType ty
-                args' = map specExpr args
-            in  case (fname, ty', map resolveConst args') of
-                  ("$clog2", ATBit (SizeConst w), [ASInt _ _ l1]) | ilValue l1 > 0 ->
-                      let v = log2 (ilValue l1)
-                          m = if w <= 0 then 0 else v `mod` (2 ^ w)
-                      in  ASInt oid ty' (ilSizedDec w m)
-                  _ -> AFunCall ty' oid fname isC args'
-        specExpr (ATaskValue ty oid fname isC cookie) =
-            ATaskValue (specType ty) oid fname isC cookie
-        specExpr (ASPort ty oid) =
-            ASPort (specType ty) oid
-        specExpr (ASParam ty oid) =
-            let ty' = specType ty
-            in  case M.lookup oid valMap of
-                  Just val ->
-                      case ty' of
-                        ATBit (SizeConst w) ->
-                            let m = if w <= 0 then 0 else val `mod` (2 ^ w)
-                            in  ASInt defaultAId ty' (ilSizedDec w m)
-                        _ -> ASInt defaultAId ty' (ilDec val)
-                  Nothing -> ASParam ty' oid
-        specExpr (ASDef ty oid) =
-            ASDef (specType ty) oid
-        specExpr (ASInt oid ty lit) =
-            let ty' = specType ty
-            in  case ty' of
-                  ATBit (SizeConst w) | ilValue lit < 0 ->
-                      let uval = if w <= 0 then 0 else (ilValue lit) `mod` (2 ^ w)
-                      in  ASInt oid ty' (ilSizedHex w uval)
-                  _ -> ASInt oid ty' lit
-        specExpr (ASReal oid ty rval) =
-            ASReal oid (specType ty) rval
-        specExpr (ASStr oid ty sval) =
-            ASStr oid (specType ty) sval
-        specExpr (ASAny ty mval) =
-            ASAny (specType ty) (fmap specExpr mval)
-        specExpr (ASClock ty clk) =
-            ASClock (specType ty) (specClock clk)
-        specExpr (ASReset ty rst) =
-            ASReset (specType ty) (specReset rst)
-        specExpr (ASInout ty iot) =
-            ASInout (specType ty) (specInout iot)
-        specExpr (AMGate ty oid clkid) =
-            AMGate (specType ty) oid clkid
+    resolveConst :: AExpr -> AExpr
+    resolveConst = go S.empty
+      where
+        go vis e@(ASDef _ i)
+          | S.member i vis = e
+          | otherwise =
+              case M.lookup i spec_dmap of
+                Just rhs@(ASInt {}) -> rhs
+                Just rhs@(ASDef {}) -> go (S.insert i vis) rhs
+                _                   -> e
+        go _ e = e
 
-        specClock (AClock osc gate) = AClock (specExpr osc) (specExpr gate)
-        specReset (AReset w)        = AReset (specExpr w)
-        specInout (AInout w)        = AInout (specExpr w)
+    foldSpecPrim :: AId -> AType -> PrimOp -> [AExpr] -> AExpr
+    foldSpecPrim oid ty' op args' =
+        let expr' = APrim oid ty' op args'
+            isBitLit (ASInt _ (ATBit (SizeConst _)) _) = True
+            isBitLit _                                 = False
+        in  case (op, args') of
+              (PrimZeroExt, [e]) | ty' == aType e -> e
+              (PrimSignExt, [e]) | ty' == aType e -> e
+              (PrimTrunc,   [e]) | ty' == aType e -> e
+              (PrimIf, [cond, thn, els]) ->
+                  case resolveConst cond of
+                    c | isTrue c  -> resolveConst thn
+                      | isFalse c -> resolveConst els
+                    _             -> expr'
+              (PrimCase, idx : dflt : rest)
+                | ASInt _ (ATBit (SizeConst widx)) lidx <- resolveConst idx ->
+                    let target = maskToWidth widx (ilValue lidx)
+                        step [] = Just (resolveConst dflt)
+                        step (k : v : pairs) =
+                            case resolveConst k of
+                              ASInt _ (ATBit (SizeConst wk)) lk ->
+                                  if maskToWidth wk (ilValue lk) == target
+                                  then Just (resolveConst v)
+                                  else step pairs
+                              _ -> Nothing
+                        step _ = Nothing
+                    in  fromMaybe expr' (step rest)
+              (PrimExtract, [e', hi', lo']) ->
+                  let rhi = resolveConst hi'
+                      rlo = resolveConst lo'
+                      extExpr = APrim oid ty' PrimExtract [e', rhi, rlo]
+                  in  case (ty', aType e', rhi, rlo) of
+                        (ATBit (SizeConst out_w), ATBit (SizeConst src_w),
+                         ASInt _ _ lhi, ASInt _ _ llo) ->
+                            let vhi = ilValue lhi
+                                vlo = ilValue llo
+                                slice_w = vhi - vlo + 1
+                            in  if vlo < 0 || vhi < vlo || vhi >= src_w
+                                then extExpr  -- caught by validateSpecialized
+                                else if slice_w == out_w
+                                then case resolveConst e' of
+                                       ASInt _ _ le ->
+                                           case evalPrim PrimExtract [src_w, 32, out_w]
+                                                         [maskToWidth src_w (ilValue le), vhi, vlo] of
+                                             Right res -> mkSizedLit oid out_w res
+                                             Left _    -> extExpr
+                                       _ | vlo == 0 && vhi == src_w - 1 -> e'
+                                         | otherwise                    -> extExpr
+                                else if slice_w < out_w
+                                then case resolveConst e' of
+                                       ASInt _ _ le ->
+                                           case evalPrim PrimExtract [src_w, 32, slice_w]
+                                                         [maskToWidth src_w (ilValue le), vhi, vlo] of
+                                             Right res -> mkSizedLit oid out_w res
+                                             Left _    -> extExpr
+                                       _ -> let sliceE =
+                                                    if vlo == 0 && vhi == src_w - 1
+                                                    then e'
+                                                    else APrim defaultAId (ATBit (SizeConst slice_w))
+                                                               PrimExtract [e', rhi, rlo]
+                                            in  APrim oid ty' PrimZeroExt [sliceE]
+                                else if out_w <= 0
+                                then mkSizedLit oid 0 0
+                                else let new_hi = vlo + out_w - 1
+                                         exactE = APrim oid ty' PrimExtract [e', aNat new_hi, rlo]
+                                     in  case resolveConst e' of
+                                           ASInt _ _ le ->
+                                               case evalPrim PrimExtract [src_w, 32, out_w]
+                                                             [maskToWidth src_w (ilValue le), new_hi, vlo] of
+                                                 Right res -> mkSizedLit oid out_w res
+                                                 Left _    -> exactE
+                                           _ | vlo == 0 && new_hi == src_w - 1 -> e'
+                                             | otherwise                       -> exactE
+                        _ -> extExpr
+              _ | ATBit (SizeConst w) <- ty'
+                , let rargs = map resolveConst args'
+                , not (null rargs)
+                , all isBitLit rargs ->
+                    case op of
+                      PrimConcat ->
+                          let step acc (ASInt _ (ATBit (SizeConst wk)) lk) =
+                                  shiftL acc (fromInteger wk) + maskToWidth wk (ilValue lk)
+                              step acc _ = acc
+                          in  mkSizedLit oid w (L.foldl' step 0 rargs)
+                      PrimBAnd ->
+                          let bs = [ ilValue l /= 0 | ASInt _ _ l <- rargs ]
+                          in  ASInt oid aTBool (ilBin (if and bs then 1 else 0))
+                      PrimBOr ->
+                          let bs = [ ilValue l /= 0 | ASInt _ _ l <- rargs ]
+                          in  ASInt oid aTBool (ilBin (if or bs then 1 else 0))
+                      _ | op `elem` [PrimAdd, PrimAnd, PrimOr, PrimXor] ->
+                            case [ maskToWidth w (ilValue l) | ASInt _ _ l <- rargs ] of
+                              (v0 : vs) ->
+                                  case foldM (\acc v -> evalPrim op [w] [acc, v]) v0 vs of
+                                    Right res -> mkSizedLit oid w res
+                                    Left _    -> expr'
+                              [] -> expr'
+                        | otherwise ->
+                            let rexpr = APrim oid ty' op rargs
+                                vals' = [ maskToWidth wk (ilValue l)
+                                        | ASInt _ (ATBit (SizeConst wk)) l <- rargs ]
+                            in  case getOpSizes op rexpr of
+                                  Just ss ->
+                                      case evalPrim op ss vals' of
+                                        Right res ->
+                                            if op `elem` [PrimEQ, PrimEQ3, PrimULE, PrimULT,
+                                                          PrimSLE, PrimSLT, PrimBNot]
+                                            then ASInt oid aTBool (ilBin res)
+                                            else mkSizedLit oid w res
+                                        Left _ -> expr'
+                                  Nothing -> expr'
+              _ -> expr'
 
-        specAbsInput (AAI_Port (i, ty)) = AAI_Port (i, specType ty)
-        specAbsInput (AAI_Inout i sz)   = AAI_Inout i (substSizeExpr sizeMap sz)
-        specAbsInput ai                 = ai
+    specExpr :: AExpr -> AExpr
+    specExpr (APrim oid ty op args) =
+        foldSpecPrim oid (specType ty) op (map specExpr args)
+    specExpr (AMethCall ty oid mid args) =
+        AMethCall (specType ty) oid mid (map specExpr args)
+    specExpr (AMethValue ty oid mid) =
+        AMethValue (specType ty) oid mid
+    specExpr (ATuple ty elems) =
+        ATuple (specType ty) (map specExpr elems)
+    specExpr (ATupleSel ty e idx) =
+        ATupleSel (specType ty) (specExpr e) idx
+    specExpr (ANoInlineFunCall ty oid fun args) =
+        ANoInlineFunCall (specType ty) oid fun (map specExpr args)
+    specExpr (AFunCall ty oid fname isC args) =
+        let ty'   = specType ty
+            args' = map specExpr args
+        in  case (fname, ty', map resolveConst args') of
+              ("$clog2", ATBit (SizeConst w), [ASInt _ (ATBit (SizeConst w1)) l1]) ->
+                  let u = maskToWidth w1 (ilValue l1)
+                  in  if u > 0
+                      then mkSizedLit oid w (log2 u)
+                      else AFunCall ty' oid fname isC args'
+              _ -> AFunCall ty' oid fname isC args'
+    specExpr (ATaskValue ty oid fname isC cookie) =
+        ATaskValue (specType ty) oid fname isC cookie
+    specExpr (ASPort ty oid) =
+        ASPort (specType ty) oid
+    specExpr (ASParam ty oid) =
+        let ty' = specType ty
+        in  case M.lookup oid valMap of
+              Just val ->
+                  case ty' of
+                    ATBit (SizeConst w) ->
+                        -- Leave any out-of-range narrowed size parameter unmasked
+                        -- so validateSpecialized catches it instead of silently truncating.
+                        ASInt defaultAId ty' (ilSizedDec w val)
+                    _ -> ASInt defaultAId ty' (ilDec val)
+              Nothing -> ASParam ty' oid
+    specExpr (ASDef ty oid) =
+        ASDef (specType ty) oid
+    specExpr (ASInt oid ty lit) =
+        let ty' = specType ty
+        in  case ty' of
+              ATBit (SizeConst w) | ilValue lit < 0 ->
+                  -- Compiler-generated modular constant (e.g. aAllOnes = -1);
+                  -- canonicalize to unsigned [0, 2^w - 1].
+                  ASInt oid ty' (ilSizedHex w (maskToWidth w (ilValue lit)))
+              _ -> ASInt oid ty' lit
+    specExpr (ASReal oid ty rval) =
+        ASReal oid (specType ty) rval
+    specExpr (ASStr oid ty sval) =
+        ASStr oid (specType ty) sval
+    specExpr (ASAny ty mval) =
+        ASAny (specType ty) (fmap specExpr mval)
+    specExpr (ASClock ty clk) =
+        ASClock (specType ty) (specClock clk)
+    specExpr (ASReset ty rst) =
+        ASReset (specType ty) (specReset rst)
+    specExpr (ASInout ty iot) =
+        ASInout (specType ty) (specInout iot)
+    specExpr (AMGate ty oid clkid) =
+        AMGate (specType ty) oid clkid
 
-        specInst avi =
-            avi { avi_type       = specType (avi_type avi)
-                , avi_meth_types = [ ( map (map specType) ins
-                                     , fmap specType men
-                                     , map specType outs
-                                     )
-                                   | (ins, men, outs) <- avi_meth_types avi ]
-                , avi_iargs      = map (resolveConst . specExpr) (avi_iargs avi)
-                }
+    specClock (AClock osc gate) = AClock (specExpr osc) (specExpr gate)
+    specReset (AReset w)        = AReset (specExpr w)
+    specInout (AInout w)        = AInout (specExpr w)
 
-        specDef (ADef i ty e props) =
-            ADef i (specType ty) (specExpr e) props
+    specAbsInput (AAI_Port (i, ty)) = AAI_Port (i, specType ty)
+    specAbsInput (AAI_Inout i sz)   = AAI_Inout i (substSizeExpr sizeMap sz)
+    specAbsInput ai                 = ai
 
-        specAssump (AAssumption prop acts) =
-            AAssumption (specExpr prop) (map specAction acts)
+    specInst avi =
+        avi { avi_type       = specType (avi_type avi)
+            , avi_meth_types = [ ( map (map specType) ins
+                                 , fmap specType men
+                                 , map specType outs
+                                 )
+                               | (ins, men, outs) <- avi_meth_types avi ]
+            , avi_port_types = M.map (specIType nameEnv) (avi_port_types avi)
+            , avi_iargs      = map (resolveConst . specExpr) (avi_iargs avi)
+            }
 
-        specAction (ACall oid mid args) =
-            ACall oid mid (map specExpr args)
-        specAction (AFCall oid fun isC args assump) =
-            AFCall oid fun isC (map specExpr args) assump
-        specAction (ATaskAction oid fun isC cookie args temp vtyp assump) =
-            ATaskAction oid fun isC cookie (map specExpr args) temp (specType vtyp) assump
+    specDef (ADef i ty e props) =
+        ADef i (specType ty) (specExpr e) props
 
-        specRule r =
-            r { arule_pred    = specExpr (arule_pred r)
-              , arule_actions = map specAction (arule_actions r)
-              , arule_assumps = map specAssump (arule_assumps r)
-              }
+    specAssump (AAssumption prop acts) =
+        AAssumption (specExpr prop) (map specAction acts)
 
-        specMethodInput = map (\(i, t) -> (i, specType t))
+    specAction (ACall oid mid args) =
+        ACall oid mid (map specExpr args)
+    specAction (AFCall oid fun isC args assump) =
+        AFCall oid fun isC (map specExpr args) assump
+    specAction (ATaskAction oid fun isC cookie args temp vtyp assump) =
+        ATaskAction oid fun isC cookie (map specExpr args) temp (specType vtyp) assump
 
-        specIFace ifc@(AIDef {}) =
-            ifc { aif_inputs  = map specMethodInput (aif_inputs ifc)
-                , aif_pred    = specExpr (aif_pred ifc)
-                , aif_value   = specDef (aif_value ifc)
-                , aif_assumps = map specAssump (aif_assumps ifc)
-                }
-        specIFace ifc@(AIAction {}) =
-            ifc { aif_inputs = map specMethodInput (aif_inputs ifc)
-                , aif_pred   = specExpr (aif_pred ifc)
-                , aif_body   = map specRule (aif_body ifc)
-                }
-        specIFace ifc@(AIActionValue {}) =
-            ifc { aif_inputs = map specMethodInput (aif_inputs ifc)
-                , aif_pred   = specExpr (aif_pred ifc)
-                , aif_body   = map specRule (aif_body ifc)
-                , aif_value  = specDef (aif_value ifc)
-                }
-        specIFace ifc@(AIClock {}) =
-            ifc { aif_clock = specClock (aif_clock ifc) }
-        specIFace ifc@(AIReset {}) =
-            ifc { aif_reset = specReset (aif_reset ifc) }
-        specIFace ifc@(AIInout {}) =
-            ifc { aif_inout = specInout (aif_inout ifc) }
+    specRule r =
+        r { arule_pred    = specExpr (arule_pred r)
+          , arule_actions = map specAction (arule_actions r)
+          , arule_assumps = map specAssump (arule_assumps r)
+          }
 
-        pos = getPosition (apkg_name apkg)
-    in  apkg { apkg_name            = mkId pos (mkFString spec_name)
-             , apkg_size_params     = []
-             , apkg_size_reqs       = []
-             , apkg_inputs          = map specAbsInput (apkg_inputs apkg)
-             , apkg_clock_domains   = [ (cd, map specClock clks)
-                                      | (cd, clks) <- apkg_clock_domains apkg ]
-             , apkg_reset_list      = [ (rid, specReset r)
-                                      | (rid, r) <- apkg_reset_list apkg ]
-             , apkg_state_instances = map specInst (apkg_state_instances apkg)
-             , apkg_local_defs      = map specDef (apkg_local_defs apkg)
-             , apkg_rules           = map specRule (apkg_rules apkg)
-             , apkg_interface       = map specIFace (apkg_interface apkg)
-             }
+    specMethodInput = map (\(i, t) -> (i, specType t))
 
-foldConstAExpr :: (AExpr -> AExpr) -> AExpr -> AExpr
-foldConstAExpr resolveConst expr@(APrim aid ty op args) =
-    let mask n x = if n <= 0 then 0 else x `mod` (2 ^ n)
-        toSigned n x =
-            let u = mask n x
-            in  if n > 0 && u >= (2 ^ (n - 1)) then u - (2 ^ n) else u
-        rargs = map resolveConst args
-        isIntLit (ASInt {}) = True
-        isIntLit _          = False
-    in case (op, args) of
-         (PrimZeroExt, [e]) | ty == aType e -> e
-         (PrimSignExt, [e]) | ty == aType e -> e
-         (PrimTrunc,   [e]) | ty == aType e -> e
-         (PrimIf, [cond, thn, els]) ->
-             case resolveConst cond of
-               c | isTrue c  -> resolveConst thn
-                 | isFalse c -> resolveConst els
-               _             -> expr
-         _ | ATBit (SizeConst w) <- ty
-           , not (null rargs)
-           , all isIntLit rargs ->
-               let mkLit v  = ASInt aid ty (ilSizedDec w (mask w v))
-                   mkBool b = ASInt aid aTBool (ilBin (if b then 1 else 0))
-                   vals     = [ ilValue l | ASInt _ _ l <- rargs ]
-               in case (op, rargs) of
-                    (PrimAdd, _) -> mkLit (sum vals)
-                    (PrimSub, [_, _]) -> mkLit (vals!!0 - vals!!1)
-                    (PrimMul, [_, _]) -> mkLit (vals!!0 * vals!!1)
-                    (PrimQuot, [_, _]) | vals!!1 /= 0 -> mkLit (vals!!0 `quot` vals!!1)
-                    (PrimRem,  [_, _]) | vals!!1 /= 0 -> mkLit (vals!!0 `rem` vals!!1)
-                    (PrimAnd, _) -> mkLit (foldl1 (.&.) vals)
-                    (PrimOr,  _) -> mkLit (foldl1 (.|.) vals)
-                    (PrimXor, _) -> mkLit (foldl1 xor vals)
-                    (PrimInv, [_]) -> mkLit (complement (vals!!0))
-                    (PrimNeg, [_]) -> mkLit (negate (vals!!0))
-                    (PrimSL,  [_, _]) | vals!!1 >= 0 ->
-                        mkLit (shiftL (vals!!0) (fromInteger (vals!!1)))
-                    (PrimSRL, [ASInt _ (ATBit (SizeConst w1)) l1, _]) | vals!!1 >= 0 ->
-                        mkLit (shiftR (mask w1 (ilValue l1)) (fromInteger (vals!!1)))
-                    (PrimSRA, [ASInt _ (ATBit (SizeConst w1)) l1, _]) | vals!!1 >= 0 ->
-                        mkLit (shiftR (toSigned w1 (ilValue l1)) (fromInteger (vals!!1)))
-                    (PrimZeroExt, [ASInt _ (ATBit (SizeConst w1)) l1]) ->
-                        mkLit (mask w1 (ilValue l1))
-                    (PrimSignExt, [ASInt _ (ATBit (SizeConst w1)) l1]) ->
-                        mkLit (toSigned w1 (ilValue l1))
-                    (PrimTrunc, [_]) -> mkLit (vals!!0)
-                    (PrimExtract, [_, _, _]) | vals!!2 >= 0 ->
-                        mkLit (shiftR (vals!!0) (fromInteger (vals!!2)))
-                    (PrimConcat, _) ->
-                        let step acc (ASInt _ (ATBit (SizeConst wk)) lk) =
-                                shiftL acc (fromInteger wk) + mask wk (ilValue lk)
-                            step acc _ = acc
-                        in  mkLit (foldl step 0 rargs)
-                    (PrimEQ, [ASInt _ (ATBit (SizeConst w1)) l1, ASInt _ _ l2]) ->
-                        mkBool (mask w1 (ilValue l1) == mask w1 (ilValue l2))
-                    (PrimULE, [ASInt _ (ATBit (SizeConst w1)) l1, ASInt _ _ l2]) ->
-                        mkBool (mask w1 (ilValue l1) <= mask w1 (ilValue l2))
-                    (PrimULT, [ASInt _ (ATBit (SizeConst w1)) l1, ASInt _ _ l2]) ->
-                        mkBool (mask w1 (ilValue l1) < mask w1 (ilValue l2))
-                    (PrimSLE, [ASInt _ (ATBit (SizeConst w1)) l1, ASInt _ _ l2]) ->
-                        mkBool (toSigned w1 (ilValue l1) <= toSigned w1 (ilValue l2))
-                    (PrimSLT, [ASInt _ (ATBit (SizeConst w1)) l1, ASInt _ _ l2]) ->
-                        mkBool (toSigned w1 (ilValue l1) < toSigned w1 (ilValue l2))
-                    (PrimBAnd, _) -> mkBool (all (/= 0) vals)
-                    (PrimBOr,  _) -> mkBool (any (/= 0) vals)
-                    (PrimBNot, [_]) -> mkBool (vals!!0 == 0)
-                    _ -> expr
-         _ -> expr
-foldConstAExpr resolveConst expr@(AFunCall (ATBit (SizeConst w)) aid "$clog2" False [arg])
-    | ASInt _ (ATBit (SizeConst w1)) l1 <- resolveConst arg =
-        let mask n x = if n <= 0 then 0 else x `mod` (2 ^ n)
-            v = toInteger (log2 (mask w1 (ilValue l1)))
-        in  ASInt aid (ATBit (SizeConst w)) (ilSizedDec w (mask w v))
-foldConstAExpr _ expr = expr
+    specIFace ifc@(AIDef {}) =
+        ifc { aif_inputs  = map specMethodInput (aif_inputs ifc)
+            , aif_pred    = specExpr (aif_pred ifc)
+            , aif_value   = specDef (aif_value ifc)
+            , aif_assumps = map specAssump (aif_assumps ifc)
+            }
+    specIFace ifc@(AIAction {}) =
+        ifc { aif_inputs = map specMethodInput (aif_inputs ifc)
+            , aif_pred   = specExpr (aif_pred ifc)
+            , aif_body   = map specRule (aif_body ifc)
+            }
+    specIFace ifc@(AIActionValue {}) =
+        ifc { aif_inputs = map specMethodInput (aif_inputs ifc)
+            , aif_pred   = specExpr (aif_pred ifc)
+            , aif_body   = map specRule (aif_body ifc)
+            , aif_value  = specDef (aif_value ifc)
+            }
+    specIFace ifc@(AIClock {}) =
+        ifc { aif_clock = specClock (aif_clock ifc) }
+    specIFace ifc@(AIReset {}) =
+        ifc { aif_reset = specReset (aif_reset ifc) }
+    specIFace ifc@(AIInout {}) =
+        ifc { aif_inout = specInout (aif_inout ifc) }
+
+    specProofObl (ProveEq e1 e2, mf)    = (ProveEq (specExpr e1) (specExpr e2), mf)
+    specProofObl (ProveNotEq e1 e2, mf) = (ProveNotEq (specExpr e1) (specExpr e2), mf)
+
+    pos = getPosition (apkg_name apkg)
+    apkg' = apkg { apkg_name                = mkId pos (mkFString spec_name)
+                 , apkg_size_params         = []
+                 , apkg_size_reqs           = []
+                 , apkg_inputs              = map specAbsInput (apkg_inputs apkg)
+                 , apkg_clock_domains       = [ (cd, map specClock clks)
+                                              | (cd, clks) <- apkg_clock_domains apkg ]
+                 , apkg_external_wire_types = M.map (specIType nameEnv) (apkg_external_wire_types apkg)
+                 , apkg_reset_list          = [ (rid, specReset r)
+                                              | (rid, r) <- apkg_reset_list apkg ]
+                 , apkg_state_instances     = map specInst (apkg_state_instances apkg)
+                 , apkg_local_defs          = spec_defs
+                 , apkg_rules               = map specRule (apkg_rules apkg)
+                 , apkg_interface           = map specIFace (apkg_interface apkg)
+                 , apkg_proof_obligations   = map specProofObl (apkg_proof_obligations apkg)
+                 }
 
 -- ===============
 

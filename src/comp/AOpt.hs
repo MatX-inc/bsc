@@ -713,8 +713,20 @@ aExp bflags etop@(ASDef t aid) =
            _                            -> etop
   where
     isInlineableParamExpr el =
-        hasParamExpr el && isConstOrParamExpr el && isOkOp el
+        exprSizeAtMost 32 el && hasParamExpr el && isConstOrParamExpr el && isOkOp el
       where
+        exprSizeAtMost :: Int -> AExpr -> Bool
+        exprSizeAtMost limit e0 = go limit [e0]
+          where
+            go n _ | n < 0 = False
+            go _ [] = True
+            go n (e:es) =
+                case e of
+                  APrim _ _ _ args      -> go (n - 1) (args ++ es)
+                  AFunCall _ _ _ _ args -> go (n - 1) (args ++ es)
+                  ATuple _ args         -> go (n - 1) (args ++ es)
+                  ATupleSel _ a _       -> go (n - 1) (a : es)
+                  _                     -> go (n - 1) es
         isOkOp (APrim _ ty op es)
             | op `elem` [PrimMul, PrimQuot, PrimRem] = isSameWidthConstArith ty es
             | op == PrimExtract = case es of
@@ -1432,9 +1444,11 @@ aConcat exs =
             , e == e'
             , compareSize lo (hi' + 1) == SizeEQ =
                         joinPairs (aExtract e hi lo' : as)
-        joinPairs ((ASInt aid (ATBit (SizeConst s)) (IntLit _ b i)) : (ASInt aid' (ATBit (SizeConst s')) (IntLit _ _ i')) : as) =
+        joinPairs ((ASInt aid (ATBit (SizeConst s)) (IntLit _ b i)) : (ASInt _ (ATBit (SizeConst s')) (IntLit _ _ i')) : as) =
                         -- XXX the literal has no width
-                        joinPairs ((ASInt aid (ATBit (SizeConst (s+s'))) (IntLit Nothing b (i*2^s' + i'))) : as)
+                        let u1 = maskToWidth s i
+                            u2 = maskToWidth s' i'
+                        in  joinPairs ((ASInt aid (ATBit (SizeConst (s+s'))) (IntLit Nothing b (u1*2^s' + u2))) : as)
         joinPairs ((ASInt aid (ATBit s) (IntLit _ b 0)) : (ASInt _ (ATBit s') (IntLit _ _ 0)) : as) =
                         joinPairs ((ASInt aid (ATBit (s+s')) (IntLit Nothing b 0)) : as)
         joinPairs ((ASInt aid (ATBit s) (IntLit _ b (-1))) : (ASInt _ (ATBit s') (IntLit _ _ (-1))) : as) =

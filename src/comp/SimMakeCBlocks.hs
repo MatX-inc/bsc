@@ -428,6 +428,7 @@ onePackageToBlock flags name_map full_meth_map ss pkg =
                               (map fst output_resets)
                               input_clks
                               gate_map
+                              (sp_spec_of pkg)
   in sim_block
 
 -- Get the name of the SimPackage's module as a String

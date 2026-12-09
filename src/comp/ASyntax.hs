@@ -18,6 +18,7 @@ module ASyntax(
         module ASize,
         iTypeToSizeExpr,
         aExprToSizeExpr,
+        aExprToSizeExprWith,
         ARule(..),
         AAssumption(..),
         ARuleId,
@@ -125,6 +126,8 @@ import Prelude hiding ((<>))
 #endif
 
 import Data.List(nub, intersect, (\\), partition)
+import qualified Data.List as L
+import qualified Data.Set as S
 -- import IntegerUtil(integerFormatPref)
 import ASize
 import Eval
@@ -1397,26 +1400,67 @@ sizeToAExpr (SizeMin a b) =
     in  APrim defaultAId aTNat PrimIf [APrim defaultAId aTBool PrimULT [ea, eb], ea, eb]
 
 aExprToSizeExpr :: AExpr -> Maybe ASize
-aExprToSizeExpr (ASInt _ _ (IntLit _ _ n)) = Just (SizeConst n)
-aExprToSizeExpr (ASParam _ v)              = Just (SizeVar v)
-aExprToSizeExpr (APrim _ _ PrimAdd [a, b]) = (+) <$> aExprToSizeExpr a <*> aExprToSizeExpr b
-aExprToSizeExpr (APrim _ _ PrimSub [a, b]) = (-) <$> aExprToSizeExpr a <*> aExprToSizeExpr b
-aExprToSizeExpr (APrim _ _ PrimMul [a, b]) = (*) <$> aExprToSizeExpr a <*> aExprToSizeExpr b
-aExprToSizeExpr (APrim _ _ PrimQuot [a, b]) = do
-    -- Inverse of sizeToAExpr's ceiling-division encoding: PrimQuot rounds
-    -- down (floor(num / den) for non-negative num and positive den), while
-    -- SizeDiv rounds up, so floor(num / den) = ceil((num + 1 - den) / den).
-    num <- aExprToSizeExpr a
-    den <- aExprToSizeExpr b
-    return (sizeDiv (num + 1 - den) den)
-aExprToSizeExpr (AFunCall _ _ "$clog2" False [a]) = sizeLog2 <$> aExprToSizeExpr a
-aExprToSizeExpr (APrim _ _ PrimSL [ASInt _ _ (IntLit _ _ 1), a]) = sizeExp2 <$> aExprToSizeExpr a
-aExprToSizeExpr (APrim _ _ PrimSL [a, ASInt _ _ (IntLit _ _ k)])
-    | k >= 0 = (* SizeConst (2 ^ k)) <$> aExprToSizeExpr a
-aExprToSizeExpr (APrim _ _ PrimIf [APrim _ _ PrimULT [ea, eb], et, ef])
-    | et == eb && ef == ea = sizeMax <$> aExprToSizeExpr ea <*> aExprToSizeExpr eb
-    | et == ea && ef == eb = sizeMin <$> aExprToSizeExpr ea <*> aExprToSizeExpr eb
-aExprToSizeExpr _ = Nothing
+aExprToSizeExpr = aExprToSizeExprWith (const Nothing)
+
+-- Recover a symbolic ASize from an AExpr emitted by sizeToAExpr (with optional
+-- local-def lookup so CSE'd subexpressions and conditions are resolved).
+aExprToSizeExprWith :: (AId -> Maybe AExpr) -> AExpr -> Maybe ASize
+aExprToSizeExprWith lookupDef = go S.empty
+  where
+    deref vis (ASDef _ i)
+      | not (S.member i vis)
+      , Just rhs <- lookupDef i = deref (S.insert i vis) rhs
+    deref _ e = e
+
+    go vis (ASDef _ i)
+      | S.member i vis = Nothing
+      | otherwise      = lookupDef i >>= go (S.insert i vis)
+    go _   (ASInt _ _ (IntLit _ _ n)) = Just (SizeConst n)
+    go _   (ASParam _ v)              = Just (SizeVar v)
+    go vis (APrim _ _ PrimAdd (e:es)) =
+        (\x xs -> L.foldl' (+) x xs) <$> go vis e <*> mapM (go vis) es
+    go vis (APrim _ _ PrimSub [a, b]) = (-) <$> go vis a <*> go vis b
+    go vis (APrim _ _ PrimMul (e:es)) =
+        (\x xs -> L.foldl' (*) x xs) <$> go vis e <*> mapM (go vis) es
+    go vis (APrim _ _ PrimQuot [a, b]) = do
+        -- Inverse of sizeToAExpr's ceiling-division encoding: PrimQuot rounds
+        -- down (floor(num / den) for non-negative num and positive den), while
+        -- SizeDiv rounds up, so floor(num / den) = ceil((num + 1 - den) / den).
+        num <- go vis a
+        den <- go vis b
+        return (sizeDiv (num + 1 - den) den)
+    go vis (AFunCall _ _ "$clog2" False [a]) = sizeLog2 <$> go vis a
+    go vis (APrim _ _ PrimSL [a, b]) =
+        case (deref vis a, deref vis b) of
+          (ASInt _ _ (IntLit _ _ 1), _)          -> sizeExp2 <$> go vis b
+          (_, ASInt _ _ (IntLit _ _ k)) | k >= 0 -> (* SizeConst (2 ^ k)) <$> go vis a
+          _                                      -> Nothing
+    go vis (APrim _ _ PrimIf [cond, et, ef]) =
+        case deref vis cond of
+          APrim _ _ op [ea, eb]
+            | op == PrimULT || op == PrimULE -> do
+                sa <- go vis ea
+                sb <- go vis eb
+                st <- go vis et
+                sf <- go vis ef
+                if st == sb && sf == sa then Just (sizeMax sa sb)
+                else if st == sa && sf == sb then Just (sizeMin sa sb)
+                else Nothing
+          APrim _ _ PrimBNot [c2] ->
+            case deref vis c2 of
+              APrim _ _ op [ea, eb]
+                | op == PrimULT || op == PrimULE -> do
+                    sa <- go vis ea
+                    sb <- go vis eb
+                    st <- go vis et
+                    sf <- go vis ef
+                    if st == sa && sf == sb then Just (sizeMax sa sb)
+                    else if st == sb && sf == sa then Just (sizeMin sa sb)
+                    else Nothing
+              _ -> Nothing
+          _ -> Nothing
+    go vis (APrim _ _ PrimZeroExt [a]) = go vis a
+    go _   _                           = Nothing
 
 
 aTrue :: AExpr

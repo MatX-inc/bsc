@@ -103,15 +103,15 @@ if { $vtest == 1 } {
     find_regexp mkSymOptBox.v {assign addNegConst \= addNegConst\_1 \+ \{ \{\(a \- 2\)\{1'b1\}\}, 2'd1 \} \;}
 }
 
-# 10. Bluesim top-level uninstantiated size-parameter rejection (G0099) & -sim -c template handling
+# 10. Bluesim top-level uninstantiated size-parameter rejection (G0143) & -sim -c template handling
 if { $ctest == 1 } {
     compile_object_pass Pass.bs
     gen_modules_pass {mkPass}
-    link_objects_fail_error {mkPass.ba} mkPass G0099
+    link_objects_fail_error {mkPass.ba} mkPass G0143
 
     compile_object_pass AluSliceBSV.bsv
     gen_modules_pass {mkSplitJoin}
-    link_objects_fail_error {mkSplitJoin.ba} mkSplitJoin G0099
+    link_objects_fail_error {mkSplitJoin.ba} mkSplitJoin G0143
 }
 
 # 10. Negative tests for value polymorphism, non-numeric provisos, ambiguous auxiliary vars,

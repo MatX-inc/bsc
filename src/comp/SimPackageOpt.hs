@@ -188,7 +188,7 @@ optimizeConcats pkg =
               combine_constants (0,_) [] = []
               combine_constants (w,n) [] = [ ASInt dummy_id (ATBit (SizeConst w)) (ilSizedBin w n) ]
               combine_constants (w,n) ((ASInt _ (ATBit (SizeConst w')) (IntLit _ _ n')):es) =
-                combine_constants (w+w', n*(2^w') + n') es
+                combine_constants (w+w', n*(2^w') + maskToWidth w' n') es
               combine_constants (0,_) (e:es) =
                 [e] ++ (combine_constants (0,0) es)
               combine_constants (w,n) (e:es) =

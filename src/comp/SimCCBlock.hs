@@ -127,6 +127,8 @@ data SimCCBlock =
              , sb_inputClocks :: [(AId,ClockDomain)]
              -- clock gate numbering
              , sb_gateMap :: [AExpr]  -- numbering is [0..]
+             -- specialization provenance: Just (templateName, [(param, val)])
+             , sb_spec_of :: Maybe (String, [(String, Integer)])
              }
 
 instance Eq SimCCBlock where
@@ -148,6 +150,7 @@ instance Eq SimCCBlock where
                , (sb_outputResets a) == (sb_outputResets b)
                , (sb_inputClocks a) == (sb_inputClocks b)
                , (sb_gateMap a) == (sb_gateMap b)
+               , (sb_spec_of a) == (sb_spec_of b)
                ]
 
 instance Show SimCCBlock where
@@ -169,6 +172,7 @@ instance Show SimCCBlock where
                          , show (sb_outputResets sb)
                          , show (sb_inputClocks sb)
                          , show (sb_gateMap sb)
+                         , show (sb_spec_of sb)
                          ]
             in "SimCCBlock {" ++ intercalate ", " fields ++ "}"
 
@@ -364,7 +368,7 @@ mkStringLiteralName n = "__str_literal_" ++ (show n)
 
 -- convert an AType into a combinator for the appropriate C type
 aTypeToCType :: AType -> (CCFragment -> CCFragment)
-aTypeToCType (ATBit size) = (`ofType` (bitsType (fromConcreteSize "SimCCBlock.aTypeToCType" size) CTunsigned))
+aTypeToCType (ATBit size) = (`ofType` (bitsType (instantiatedSize "SimCCBlock.aTypeToCType" size) CTunsigned))
 aTypeToCType (ATString _) = (`ofType` (classType "std::string"))
 aTypeToCType (ATReal) = (`ofType` doubleType)
 aTypeToCType (ATTuple _) = userType "WideData"
@@ -535,7 +539,7 @@ primBlocks :: [SimCCBlock]
 primBlocks =
   let mods = [ (name, (f name mod)) | (name, mod, f, _) <- primMap ]
       mkMod n (name,fn) = SimCCBlock n name fn
-                              [] [] [] [] [] [] [] [] [] [] [] [] [] [] [] []
+                              [] [] [] [] [] [] [] [] [] [] [] [] [] [] [] [] Nothing
   in zipWith mkMod [1..] mods
 
 -- Test if a block is one of the primitive blocks
@@ -905,7 +909,10 @@ convertArgList args = convert args (encodeArgs args)
         convert ((Ptr (ASInt _ ty val)):rest) str | aSizeInt ty <= 64 =
           do let w  = aSizeInt ty
                  x  = ilValue val
-                 e' = (var (mkLiteralName w x)) `cDot` "data"
+             when (not (isCanonicalBitLit w x)) $
+               internalError ("SimCCBlock.mkCallExpr: non-canonical ASInt literal " ++
+                              show x ++ " at width " ++ show w)
+             let e' = (var (mkLiteralName w x)) `cDot` "data"
              addLit (w,x) -- record the literal for out-of-line generation
              rest' <- convert rest str
              return (e':rest')
@@ -1079,7 +1086,7 @@ aExprToCExpr ret e@(ATuple _ exprs) =
 -- elements strictly below the selected one; sizeAfter is therefore the low bit
 -- of element idx, and [aSize t + sizeAfter - 1 : sizeAfter] is its bit range.
 aExprToCExpr ret (ATupleSel t e idx) =
-  wideExtractPrim ret (aSizeInt t) e (fromConcreteSize "SimCCBlock.aExprToCExpr" hi) (fromConcreteSize "SimCCBlock.aExprToCExpr" lo)
+  wideExtractPrim ret (aSizeInt t) e (instantiatedSize "SimCCBlock.aExprToCExpr" hi) (instantiatedSize "SimCCBlock.aExprToCExpr" lo)
   where (hi, lo) = tupleElemRange (ae_type e) idx
 aExprToCExpr _ e@(AMGate _ id clkid) =
   do gmap <- gets gate_map
@@ -1098,14 +1105,17 @@ aExprToCExpr _ e@(ASPort  _ id) =
                        Nothing  -> aPortIdToC id
 aExprToCExpr _ (ASDef   _ id) = do return $ aDefIdToC id
 aExprToCExpr _ (ASInt _ (ATBit w_sz) val)
-  | w == 1    = do return $ mkBit (ilValue val)
-  | w <= 8    = do return $ mkUInt8 (ilValue val)
-  | w <= 32   = do return $ mkUInt32 (ilValue val)
-  | w <= 64   = do return $ mkUInt64 (ilValue val)
-  | otherwise = do let x = ilValue val
-                   addLit (w,x) -- record the wide literal for out-of-line generation
+  | not (isCanonicalBitLit w x) =
+      internalError ("SimCCBlock.aExprToCExpr: non-canonical ASInt literal " ++
+                     show x ++ " at width " ++ show w)
+  | w == 1    = do return $ mkBit x
+  | w <= 8    = do return $ mkUInt8 x
+  | w <= 32   = do return $ mkUInt32 x
+  | w <= 64   = do return $ mkUInt64 x
+  | otherwise = do addLit (w,x) -- record the wide literal for out-of-line generation
                    return $ var (mkLiteralName w x)
-  where w = fromConcreteSize "SimCCBlock.aExprToCExpr" w_sz
+  where w = instantiatedSize "SimCCBlock.aExprToCExpr" w_sz
+        x = ilValue val
 aExprToCExpr _ (ASReal _ _ val) = return $ mkDouble val
 aExprToCExpr _ (ASStr _ _ str) =
 --  do return $ mkStr str
@@ -1162,7 +1172,7 @@ simFnStmtToCStmt (SFSDef isPort (ty@(ATString (Just sz)),aid) (Just expr)) =
   do let dst = if isPort then aPortIdToCLval aid else aDefIdToCLval aid
          typed_id = (aTypeToCType ty) dst
      v <- aExprToCExpr noRet expr
-     return $ construct typed_id [v, mkUInt32 (fromConcreteSize "SimCCBlock.simFnStmtToCStmt" sz)]
+     return $ construct typed_id [v, mkUInt32 (instantiatedSize "SimCCBlock.simFnStmtToCStmt" sz)]
 simFnStmtToCStmt (SFSDef isPort (ty,aid) (Just expr)) =
   do ff_map <- gets function_map
      let isCase (APrim _ _ PrimCase _) = True
@@ -1178,6 +1188,21 @@ simFnStmtToCStmt (SFSDef isPort (ty,aid) (Just expr)) =
 -- eventually, we may want to create SFSSwitch and have a pass that transforms
 -- a list of SimCCFnStmt so that PrimCase in SFSDef and SFSAssign are handled
 -- as SFSSwitch (and we can move other stmts into the arms, as further opt)
+simFnStmtToCStmt (SFSAssign isPort aid
+                      (APrim _ _ PrimCase (idx:def:flat_arms)))
+  | aSizeInt idx > 64 =
+      -- C++ switch requires an integral scrutinee, so lower >64-bit
+      -- (tUWide) case expressions into an if/else-if chain.
+      do c_idx <- aExprToCExpr noRet idx
+         let arms = makePairs flat_arms
+             (_, arms') = partition ((== def) . snd) arms
+             go [] = simFnStmtToCStmt (SFSAssign isPort aid def)
+             go ((n, e) : rest) = do
+               c_n <- aExprToCExpr noRet n
+               c_e <- simFnStmtToCStmt (SFSAssign isPort aid e)
+               c_rest <- go rest
+               return $ if_cond (c_idx `cEq` c_n) c_e (Just c_rest)
+         go arms'
 simFnStmtToCStmt (SFSAssign isPort aid
                       (APrim _ _ PrimCase (idx:def:flat_arms))) =
   do c_idx <- aExprToCExpr noRet idx
@@ -1420,16 +1445,15 @@ mkWideInitList wide_defs =
 mkPortInit :: (AType,AId,VName) -> [CCFragment]
 mkPortInit ((ATBit (SizeConst 1)),_,vn) =
   [ assign (aPortIdToCLval (vName_to_id vn)) (mkBool False) ]
-mkPortInit ((ATBit n_sz),_,vn) | n > 64 =
-  let p = aPortIdToC (vName_to_id vn)
-  in [ stmt $ p `cDot` "setSize" `cCall` [ mkUInt32 n ]
-     , stmt $ p `cDot` "clear" `cCall` []
-     ]
-  where n = fromConcreteSize "SimCCBlock.mkPortInit" n_sz
-mkPortInit ((ATBit n_sz),_,vn) | fromConcreteSize "SimCCBlock.mkPortInit" n_sz > 32 =
-  [ assign (aPortIdToCLval (vName_to_id vn)) (mkUInt64 0) ]
-mkPortInit ((ATBit _),_,vn) =
-  [ assign (aPortIdToCLval (vName_to_id vn)) (mkUInt32 0) ]
+mkPortInit ((ATBit n_sz),_,vn)
+  | n > 64 =
+      let p = aPortIdToC (vName_to_id vn)
+      in [ stmt $ p `cDot` "setSize" `cCall` [ mkUInt32 n ]
+         , stmt $ p `cDot` "clear" `cCall` []
+         ]
+  | n > 32    = [ assign (aPortIdToCLval (vName_to_id vn)) (mkUInt64 0) ]
+  | otherwise = [ assign (aPortIdToCLval (vName_to_id vn)) (mkUInt32 0) ]
+  where n = instantiatedSize "SimCCBlock.mkPortInit" n_sz
 mkPortInit (t@(ATTuple _),_,vn) =
   let p = aPortIdToC (vName_to_id vn)
   in [ stmt $ p `cDot` "setSize" `cCall` [ mkUInt32 $ aSizeInt t ]
@@ -1723,7 +1747,7 @@ mkCtorInit task_id_set (aty@(ATBit sz_expr),aid)
                 = let val = ASInt defaultAId aty (ilHex (aaaa sz))
                   in  Just (aid,[val])
   | otherwise   = Nothing
-  where sz = fromConcreteSize "SimCCBlock.mkCtorInit" sz_expr
+  where sz = instantiatedSize "SimCCBlock.mkCtorInit" sz_expr
 mkCtorInit _ (aty@(ATTuple _),aid) =
   Just (aid, [ aNat (aSizeInt aty) ])
 -- system tasks shouldn't be returning other types (like String),
@@ -1772,7 +1796,7 @@ simCCBlockToClassDefinition genVCD sb_map sch_map sb =
          task_id_set = S.fromList (sb_taskDefs sb)
          pub_def_inits = mapMaybe (mkCtorInit task_id_set) (sb_publicDefs sb)
          pri_def_inits = mapMaybe (mkCtorInit task_id_set) (sb_privateDefs sb)
-         symbols = sortBy symOrd $ [ (getIdString i, SymParam i (fromConcreteSize "SimCCBlock.simCCBlockToClassDefinition" sz))
+         symbols = sortBy symOrd $ [ (getIdString i, SymParam i (instantiatedSize "SimCCBlock.simCCBlockToClassDefinition" sz))
                                    -- deliberately drop non-bit parameters
                                    -- i.e. real & string
                                    | (ATBit sz, i, False) <- sb_parameters sb
@@ -2170,7 +2194,7 @@ wideLocalDef _ = []
 -- return True if this type is represented as wide data
 -- (i.e. it is larger than 64 bits, or it is a tuple)
 wideDataType :: AType -> Bool
-wideDataType (ATBit sz) = fromConcreteSize "SimCCBlock.wideDataType" sz > 64
+wideDataType (ATBit sz) = instantiatedSize "SimCCBlock.wideDataType" sz > 64
 wideDataType (ATTuple _) = True
 wideDataType _ = False
 
@@ -2285,8 +2309,8 @@ instance PPrint SimCCReset where
 -- NFData instances (needed by phase dumping routines)
 
 instance NFData SimCCBlock where
-  rnf (SimCCBlock n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17 n18 n19) =
-    rnf19 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17 n18 n19
+  rnf (SimCCBlock n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17 n18 n19 n20) =
+    rnf19 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17 n18 n19 `seq` rnf n20
 
 instance NFData SimCCFn where
   rnf (SimCCFn n a r b) = rnf4 n a r b

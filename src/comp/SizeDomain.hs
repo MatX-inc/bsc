@@ -54,6 +54,8 @@ module SizeDomain (
     sizeLowerBoundFromReqs,
     -- Instantiation-time checking & propagation
     ReqViolation(..),
+    formatSizeEvalError,
+    formatReqViolationDetail,
     checkSizeReqsConcrete,
     checkSizeReqsConcreteByName,
     propagateSizeReqs,
@@ -1324,6 +1326,34 @@ data ReqViolation = ReqViolation {
     rv_req    :: !SizeReq,
     rv_detail :: !(Either SizeEvalError (Integer, Integer))
 } deriving (Eq, Show)
+
+formatSizeEvalError :: SizeEvalError -> String
+formatSizeEvalError (SizeEvalUnbound v) =
+    "Size parameter `" ++ getIdBaseString v ++ "' was not bound."
+formatSizeEvalError (SizeEvalDivByZero s) =
+    "Division by zero while evaluating " ++ ppString s ++ "."
+formatSizeEvalError (SizeEvalLogNonPos s v) =
+    "Non-positive operand (" ++ itos v ++ ") to TLog in " ++ ppString s ++ "."
+formatSizeEvalError (SizeEvalNegExp s v) =
+    "Negative exponent (" ++ itos v ++ ") to TExp in " ++ ppString s ++ "."
+formatSizeEvalError (SizeEvalHugeExp s v) =
+    "Exponent (" ++ itos v ++ ") too large in " ++ ppString s ++ "."
+
+formatReqViolationDetail :: ReqViolation -> String
+formatReqViolationDetail (ReqViolation req detail) =
+    case detail of
+      Right (vl, vr) ->
+          case (sr_lhs req, sr_rhs req) of
+            (SizeConst _, rhs) ->
+                "Evaluated " ++ ppString rhs ++ " = " ++ itos vr ++
+                ", which exceeds " ++ itos vl ++ "."
+            (lhs, SizeConst _) ->
+                "Evaluated " ++ ppString lhs ++ " = " ++ itos vl ++
+                ", which is less than " ++ itos vr ++ "."
+            (lhs, rhs) ->
+                "Evaluated " ++ ppString lhs ++ " = " ++ itos vl ++
+                ", which is less than " ++ ppString rhs ++ " = " ++ itos vr ++ "."
+      Left err -> formatSizeEvalError err
 
 -- Check a child module's SizeReqs against concrete parameter values.
 checkSizeReqsConcrete :: M.Map Id Integer -> [SizeReq] -> [ReqViolation]

@@ -5,7 +5,6 @@ module ASize (
     isConcreteSize,
     concreteSize,
     instantiatedSize,
-    fromConcreteSize,
     SizeRel(..),
     compareSize,
     normSizeExpr,
@@ -174,10 +173,6 @@ instantiatedSize _      (SizeConst n) = n
 instantiatedSize caller s =
     internalError (caller ++ ": unexpected symbolic ASize after instantiation: " ++ ppReadable s)
 
--- Legacy alias retained while migrating callers to concreteSize / instantiatedSize.
-fromConcreteSize :: String -> ASize -> Integer
-fromConcreteSize = instantiatedSize
-
 data SizeRel
     = SizeLT
     | SizeEQ
@@ -237,8 +232,8 @@ normSizeAtom (SizeLog2 a) =
       a'                  -> SizeLog2 a'
 normSizeAtom (SizeExp2 a) =
     case normSizeExpr a of
-      SizeConst x | x >= 0 -> SizeConst (2 ^ x)
-      a'                   -> SizeExp2 a'
+      SizeConst x | x >= 0 && x <= maxConcreteExp -> SizeConst (2 ^ x)
+      a'                                          -> SizeExp2 a'
 normSizeAtom (SizeMax a b) =
     normMaxMin True flattenMax toSizeLin compare SizeMax (normSizeExpr a) (normSizeExpr b)
 normSizeAtom (SizeMin a b) =

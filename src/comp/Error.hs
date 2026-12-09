@@ -991,6 +991,9 @@ data ErrMsg =
         -- debug dump skipped on size-parameterized module
         -- what, sizeParamNames
         | WSizeParamSkipped String [String]
+        -- Bluesim specialization name clashes with an existing module or primitive
+        -- specName, templateName, existingDesc
+        | ESizeSpecNameClash String String String
 
         | EDivideByZero
         | EIntegerNegativeExponent
@@ -4208,6 +4211,15 @@ getErrorText (WSizeParamSkipped what pnames) =
                        intercalate ", " (map quote pnames)
      in  s2par ("Skipping " ++ what ++ " for module with " ++ ps ++
                 " (not currently supported)."))
+
+getErrorText (ESizeSpecNameClash spec_name tmpl_name existing_desc) =
+    (Generate 145, empty,
+     s2par ("Bluesim specialization name " ++ quote spec_name ++
+            " (for size-parameterized module " ++ quote tmpl_name ++
+            ") clashes with " ++ existing_desc ++ ".") $+$
+     text "" $+$
+     s2par ("Rename either module to avoid the generated " ++
+            "`<module>_s_<params>' specialization name."))
 
 
 ---------------------------------------------------------------------------
