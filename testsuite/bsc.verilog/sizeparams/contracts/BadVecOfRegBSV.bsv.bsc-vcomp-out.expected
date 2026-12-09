@@ -8,11 +8,11 @@ Error: "Prelude.bs", line 1466, column 34: (G0142)
   PrimIntegerLT (n - 1) 0
 
   
-  Elaboration-time decisions (such as Integer comparisons, Integer
-  div/mod/quot/rem, static loops, or conditional instantiation) cannot depend
-  on a synthesized numeric type parameter unless determined by the module's
-  provisos. Remove the synthesize attribute so the module is specialized per
-  call site, or strengthen the module's numeric provisos.
+  Elaboration-time decisions (such as static loops, conditional instantiation,
+  or compile-time lists/strings) cannot depend on a synthesized numeric type
+  parameter unless determined by the module's provisos. Remove the synthesize
+  attribute so the module is specialized per call site, or strengthen the
+  module's numeric provisos.
   During elaboration of `rs' at "BadVecOfRegBSV.bsv", line 10, column 30.
   During elaboration of `mkBadVecOfReg' at "BadVecOfRegBSV.bsv", line 9,
   column 8.

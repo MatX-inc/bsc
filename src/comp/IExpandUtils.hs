@@ -57,6 +57,7 @@ module IExpandUtils(
         isNoInlinedFunc, isAggressive, setAggressive,
         getPragmas, setPragmas,
         getSizeDomain, setSizeDomain, recordSizeReqG,
+        getSymCmpIfs, setSymCmpIfs,
         cleanupFinalRules,
         heapCellToHExpr,
         canLiftCond,
@@ -621,7 +622,10 @@ data GState = GState {
         atfCache :: !IATFCache,
 
         -- symbolic size domain and accumulated requirements for the module being elaborated
-        g_size_domain :: !SizeDomain
+        g_size_domain :: !SizeDomain,
+        -- active PrimIf positions guarded by undecided symbolic Integer comparisons
+        -- (detects recursive static loops over valueOf(w) without diverging)
+        g_sym_cmp_ifs :: !(M.Map Position (Int, HExpr))
         }
 
 initGState :: ErrorHandle -> Flags ->
@@ -682,7 +686,8 @@ initGState errh flags symt alldefs atf_cache defId is_noinlined_func pps =
                       badEvaluation = False,
                       aggressive_cond = aggImpConds flags,
                       atfCache = atf_cache,
-                      g_size_domain = emptySizeDomain
+                      g_size_domain = emptySizeDomain,
+                      g_sym_cmp_ifs = M.empty
  }
     in  gs
 
@@ -691,6 +696,12 @@ getSizeDomain = gets g_size_domain
 
 setSizeDomain :: SizeDomain -> G ()
 setSizeDomain sd = modify (\s -> s { g_size_domain = sd })
+
+getSymCmpIfs :: G (M.Map Position (Int, HExpr))
+getSymCmpIfs = gets g_sym_cmp_ifs
+
+setSymCmpIfs :: M.Map Position (Int, HExpr) -> G ()
+setSymCmpIfs m = modify (\s -> s { g_sym_cmp_ifs = m })
 
 recordSizeReqG :: SizeReq -> G ()
 recordSizeReqG req = do

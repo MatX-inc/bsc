@@ -1,0 +1,9 @@
+checking package dependencies
+compiling SymNumericExprsBSV.bsv
+code generation for mkSymDivMod starts
+Verilog file created: mkSymDivMod.v
+code generation for mkSymMinMaxCmp starts
+Verilog file created: mkSymMinMaxCmp.v
+code generation for sysSymNumericExprsBSV starts
+Verilog file created: sysSymNumericExprsBSV.v
+All packages are up to date.

@@ -1,0 +1,19 @@
+checking package dependencies
+compiling ReviewDiagEdgesBSV.bsv
+code generation for mkBadSymMsg starts
+Error: "ReviewDiagEdgesBSV.bsv", line 49, column 30: (G0142)
+  Elaboration-time value of type `Prelude.Position__' depends on synthesized
+  size parameter `w' and cannot be evaluated statically.
+  
+  PrimIf ·Prelude.Position__ (PrimBNot (PrimIntegerLE w 8)) _ _
+
+  
+  Elaboration-time decisions (such as static loops, conditional instantiation,
+  or compile-time lists/strings) cannot depend on a synthesized numeric type
+  parameter unless determined by the module's provisos. Remove the synthesize
+  attribute so the module is specialized per call site, or strengthen the
+  module's numeric provisos.
+  During elaboration of `messageM' at "ReviewDiagEdgesBSV.bsv", line 49,
+  column 4.
+  During elaboration of `mkBadSymMsg' at "ReviewDiagEdgesBSV.bsv", line 47,
+  column 8.

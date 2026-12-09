@@ -242,3 +242,33 @@ if { $ctest == 1 } {
 
 test_c_veri_bsv_modules_options ParamRomBSV {mkParamRom} "-no-inline-reg"
 elaborate_verilog_defaults_pass mkParamRom
+
+# =========================================================================
+# 14. Polymorphic Integer div/mod/quot/rem, min/max/abs, and hardware
+#     Integer comparisons (BSV + Classic BH, Yices & STP, 0 G0010)
+# =========================================================================
+
+test_c_veri_bsv_modules SymNumericExprsBSV {mkSymDivMod mkSymMinMaxCmp}
+compare_compile_output SymNumericExprsBSV.bsv
+compare_verilog_modules {mkSymDivMod mkSymMinMaxCmp sysSymNumericExprsBSV}
+compare_bluesim_link_output sysSymNumericExprsBSV
+elaborate_verilog_defaults_pass mkSymDivMod
+elaborate_verilog_defaults_pass mkSymMinMaxCmp
+if { $vtest == 1 } {
+    find_n_warning SymNumericExprsBSV.bsv.bsc-vcomp-out G0010 0
+}
+
+# Verify STP also proves va < 8 vs va >= 8 disjoint with 0 urgency warnings.
+erase SymNumericExprsBSV.bo
+compile_verilog_pass SymNumericExprsBSV.bsv "" "-sat-stp"
+if { $vtest == 1 } {
+    find_n_warning SymNumericExprsBSV.bsv.bsc-vcomp-out G0010 0
+}
+compare_verilog_modules {mkSymMinMaxCmp}
+
+test_c_veri_bs_modules SymNumericExprsBH {mkSymNumBH}
+compare_compile_output SymNumericExprsBH.bs
+compare_verilog_modules {mkSymNumBH sysSymNumericExprsBH}
+compare_bluesim_link_output sysSymNumericExprsBH
+elaborate_verilog_defaults_pass mkSymNumBH
+>>>>>>> 4995b6284 (Support polymorphic Integer div/mod/quot/rem, min/max/abs, and hardware comparisons on size parameters)

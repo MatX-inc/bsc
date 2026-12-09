@@ -4198,9 +4198,9 @@ getErrorText (ESizeDependentElab ty_str pnames stuck_expr) =
                 " and cannot be evaluated statically.") $+$
          exprDoc $+$
          text "" $+$
-         s2par ("Elaboration-time decisions (such as Integer comparisons, " ++
-                "Integer div/mod/quot/rem, static loops, or conditional " ++
-                "instantiation) cannot depend on a synthesized numeric type " ++
+         s2par ("Elaboration-time decisions (such as static loops, " ++
+                "conditional instantiation, or compile-time lists/strings) " ++
+                "cannot depend on a synthesized numeric type " ++
                 "parameter unless determined by the module's " ++ ctxWord ++ ". " ++
                 "Remove the " ++ attrWord ++ " so the module is specialized " ++
                 "per call site, or strengthen the module's numeric " ++ ctxWord ++ "."))
