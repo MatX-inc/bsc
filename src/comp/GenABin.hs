@@ -34,7 +34,7 @@ import qualified Data.ByteString as B
 -- .ba file tag -- change this whenever the .ba format changes
 -- See also GenBin.header
 header :: [Byte]
-header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-ba-20261209-6"
+header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-ba-20261209-7"
 
 headerBS :: B.ByteString
 headerBS = B.pack header
@@ -151,7 +151,8 @@ instance Bin APackage where
                apkg_interface = aifcs,
                apkg_inst_comments = ics,
                apkg_inst_tree = inst_tree,
-               apkg_proof_obligations = pos
+               apkg_proof_obligations = pos,
+               apkg_gen_blocks = gbs
            }) = if (null pos)
                 then section "APackage" $
                      do toBin mi
@@ -172,6 +173,7 @@ instance Bin APackage where
                         toBin aifcs
                         toBin inst_tree
                         toBin ics
+                        toBin gbs
                         -- proof obligations not written
                 else internalError $ "GenABin.Bin(APackage).readBytes: non-empty proof obligations"
     readBytes = do mi <- fromBin
@@ -192,6 +194,7 @@ instance Bin APackage where
                    aifcs <- fromBin
                    inst_tree <- fromBin
                    ics <- fromBin
+                   gbs <- fromBin
                    return (APackage {
                              apkg_name = mi,
                              apkg_is_wrapped = is_wrap,
@@ -211,8 +214,63 @@ instance Bin APackage where
                              apkg_interface = aifcs,
                              apkg_inst_comments = ics,
                              apkg_inst_tree = inst_tree,
-                             apkg_proof_obligations = []
+                             apkg_proof_obligations = [],
+                             apkg_gen_blocks = gbs
                                     })
+
+instance Bin AGenReduceOp where
+    writeBytes AGenRedAdd = putI 0
+    writeBytes AGenRedOr  = putI 1
+    writeBytes AGenRedAnd = putI 2
+    writeBytes AGenRedXor = putI 3
+    readBytes = do
+        i <- getI
+        case i of
+          0 -> return AGenRedAdd
+          1 -> return AGenRedOr
+          2 -> return AGenRedAnd
+          3 -> return AGenRedXor
+          n -> internalError ("GenABin.Bin(AGenReduceOp).readBytes: " ++ show n)
+
+instance Bin AGenRegKind where
+    writeBytes AGenRegN  = putI 0
+    writeBytes AGenRegUN = putI 1
+    writeBytes AGenRegA  = putI 2
+    readBytes = do
+        i <- getI
+        case i of
+          0 -> return AGenRegN
+          1 -> return AGenRegUN
+          2 -> return AGenRegA
+          n -> internalError ("GenABin.Bin(AGenRegKind).readBytes: " ++ show n)
+
+instance Bin AGenBlock where
+    writeBytes (AGenPack o v l w b ds) = do
+        putI 0; toBin o; toBin v; toBin l; toBin w; toBin b; toBin ds
+    writeBytes (AGenReduce o v l w op ini b ds) = do
+        putI 1; toBin o; toBin v; toBin l; toBin w; toBin op; toBin ini; toBin b; toBin ds
+    writeBytes (AGenStateArray nm k v l w ini clk rst qo di le en ds) = do
+        putI 2; toBin nm; toBin k; toBin v; toBin l; toBin w; toBin ini
+        toBin clk; toBin rst; toBin qo; toBin di; toBin le; toBin en; toBin ds
+    writeBytes (AGenRule rid v l st g val) = do
+        putI 3; toBin rid; toBin v; toBin l; toBin st; toBin g; toBin val
+    readBytes = do
+        i <- getI
+        case i of
+          0 -> do o <- fromBin; v <- fromBin; l <- fromBin; w <- fromBin
+                  b <- fromBin; ds <- fromBin
+                  return (AGenPack o v l w b ds)
+          1 -> do o <- fromBin; v <- fromBin; l <- fromBin; w <- fromBin
+                  op <- fromBin; ini <- fromBin; b <- fromBin; ds <- fromBin
+                  return (AGenReduce o v l w op ini b ds)
+          2 -> do nm <- fromBin; k <- fromBin; v <- fromBin; l <- fromBin; w <- fromBin
+                  ini <- fromBin; clk <- fromBin; rst <- fromBin
+                  qo <- fromBin; di <- fromBin; le <- fromBin; en <- fromBin; ds <- fromBin
+                  return (AGenStateArray nm k v l w ini clk rst qo di le en ds)
+          3 -> do rid <- fromBin; v <- fromBin; l <- fromBin
+                  st <- fromBin; g <- fromBin; val <- fromBin
+                  return (AGenRule rid v l st g val)
+          n -> internalError ("GenABin.Bin(AGenBlock).readBytes: " ++ show n)
 
 -- ----------
 -- Bin Backend
@@ -832,6 +890,7 @@ instance Bin VExpr where
     writeBytes (VEMacro m)        = do putI 16; toBin m;
     writeBytes (VEWConstSym w b v) = do putI 17; toBin w; toBin b; toBin v
     writeBytes (VEUnknownSym w s)  = do putI 18; toBin w; toBin s
+    writeBytes (VEIndexedPartSelect e b w) = do putI 19; toBin e; toBin b; toBin w
     readBytes = do
       i <- getI
       case i of
@@ -858,6 +917,8 @@ instance Bin VExpr where
         17 -> do w <- fromBin; b <- fromBin; v <- fromBin;
                  return (VEWConstSym w b v)
         18 -> do w <- fromBin; s <- fromBin; return (VEUnknownSym w s)
+        19 -> do e <- fromBin; b <- fromBin; w <- fromBin
+                 return (VEIndexedPartSelect e b w)
         n -> internalError $ "GenABin(VExpr).readBytes: " ++ show n
 
 instance Bin VTri where
@@ -880,6 +941,11 @@ instance Bin VMItem where
     writeBytes (VMGroup a body)     = do putI 6; toBin a; toBin body
     writeBytes (VMFunction f)       = do putI 7; toBin f
     writeBytes (VMDPI dpi)          = do putI 8; toBin dpi
+    writeBytes (VMGenvar v)         = do putI 9; toBin v
+    writeBytes (VMGenerateFor v lo hi lbl body) = do
+        putI 10; toBin v; toBin lo; toBin hi; toBin lbl; toBin body
+    writeBytes (VMGenerateIf c tl tb el eb) = do
+        putI 11; toBin c; toBin tl; toBin tb; toBin el; toBin eb
     readBytes = do
       i <- getI
       case i of
@@ -894,6 +960,11 @@ instance Bin VMItem where
         6 -> do a <- fromBin; body <- fromBin; return (VMGroup a body)
         7 -> do f <- fromBin; return (VMFunction f)
         8 -> do dpi <- fromBin; return (VMDPI dpi)
+        9 -> do v <- fromBin; return (VMGenvar v)
+        10 -> do v <- fromBin; lo <- fromBin; hi <- fromBin; lbl <- fromBin; body <- fromBin
+                 return (VMGenerateFor v lo hi lbl body)
+        11 -> do c <- fromBin; tl <- fromBin; tb <- fromBin; el <- fromBin; eb <- fromBin
+                 return (VMGenerateIf c tl tb el eb)
         n -> internalError $ "GenABin(VMItem).readBytes: " ++ show n
 
 instance Bin VVDecl where
@@ -929,12 +1000,15 @@ instance Bin VLValue where
     writeBytes (VLId i)      = do putI 0; toBin i
     writeBytes (VLConcat vs) = do putI 1; toBin vs
     writeBytes (VLSub v e)   = do putI 2; toBin v; toBin e
+    writeBytes (VLIndexedPartSelect lv b w) = do putI 3; toBin lv; toBin b; toBin w
     readBytes = do
       i <- getI
       case i of
         0 -> do i <- fromBin; return (VLId i)
         1 -> do vs <- fromBin; return (VLConcat vs)
         2 -> do v <- fromBin; e <- fromBin; return (VLSub v e)
+        3 -> do lv <- fromBin; b <- fromBin; w <- fromBin
+                return (VLIndexedPartSelect lv b w)
         n -> internalError $ "GenABin(VLValue).readBytes: " ++ show n
 
 instance Bin VStmt where

@@ -35,6 +35,7 @@ import Id
 import Pragma(PProp(..))
 import DefProp(defPropsIsLocalParam)
 import ASyntax
+import Prim(PrimOp(PrimIf))
 import ASyntaxUtil
 import Verilog
 import VPrims(vPriEnc,vMux,vPriMux,verilogInstancePrefix)
@@ -164,7 +165,9 @@ aVerilog' errh flags pps aspack ffmap defaultSizeMap =
         vco = (flagsToVco flags)
                 { vco_ffmap = ffmap
                 , vco_def_widths =
-                    M.fromList [ (i, aSize t) | ADef i t _ _ <- aspkg_values aspack ]
+                    M.fromList ([ (i, aSize t) | ADef i t _ _ <- aspkg_values aspack ] ++
+                                [ (i, aSize t) | gb <- aspkg_gen_blocks aspack
+                                               , (i, t) <- genBlockOutTypes gb ])
                 , vco_size_params = S.fromList sizeParamIds
                 , vco_const_defs = S.fromList
                     [ i | ADef i _ _ props <- aspkg_values aspack, defPropsIsLocalParam props ]
@@ -283,6 +286,8 @@ aVerilog' errh flags pps aspack ffmap defaultSizeMap =
                 if (isBB) then blast_def_group else [] ++
                 -- module defs
                 module_defs ++
+              -- generate blocks
+                gen_blocks_group ++
               -- blocks
                 inst_block_group ++
                 foreignfunc_block_group
@@ -299,7 +304,8 @@ aVerilog' errh flags pps aspack ffmap defaultSizeMap =
             rule_decls_group ++  -- includes method_rule_decls
             mux_decls_group ++
             foreign_decls_group ++
-            other_decls_group
+            other_decls_group ++
+            gen_decls_group
 
         module_defs =
             special_def_groups ++
@@ -460,12 +466,24 @@ aVerilog' errh flags pps aspack ffmap defaultSizeMap =
     --   * any Verilog blocks for submodules (such as for inlined Reg)
     --   * any not-always-enabled errors to report
 
-        -- provide foreign blocks, so that it knows which ports are used there
+        -- translate parameterized generate-for blocks into Verilog-2001
+        -- declarations (wires/arrays/genvars) and generate items
+        (gen_decls, gen_block_items) =
+            vGenBlocks vco ffmap (aspkg_gen_blocks aspack)
+        gen_decls_group =
+            vGroupWithComment False gen_decls
+                              ["generate block declarations"]
+        gen_blocks_group =
+            vGroupWithComment True gen_block_items
+                              ["generate blocks"]
+
+        -- provide foreign blocks and generate blocks, so genInstances knows
+        -- which submodule ports are used there
         (ds, inst_decl_groups, inst_def_groups,
          inst_inputs, inst_declared_signals, inst_blocks,
          inout_rewire_map,
          inlined_submod_comments)
-             = genInstances errh flags vco foreignfunc_blocks vDef aspack
+             = genInstances errh flags vco (foreignfunc_blocks ++ gen_block_items) vDef aspack
 
         -- currently, inst_blocks are only from inlined registers
         -- (the always blocks and initial blocks)
@@ -620,7 +638,194 @@ aVerilog' errh flags pps aspack ffmap defaultSizeMap =
         -- this looks for all the prim mux instances in the
         -- module and constructs the module definitions for them.
         -- to save work, just hand it the module_defs
-        prims = buildPrimModules flags module_defs
+        prims = buildPrimModules flags (module_defs ++ gen_block_items)
+
+-- ==============================
+-- Verilog-2001 generate-for emission for AGenBlock (PR 6)
+
+vGenBlocks :: VConvtOpts -> ForeignFuncMap -> [AGenBlock] -> ([VMItem], [VMItem])
+vGenBlocks vco ffmap gbs =
+    let (declss, itemss) = unzip (zipWith (vGenBlock vco ffmap) [(0 :: Int)..] gbs)
+    in  (concat declss, concat itemss)
+
+vGenBlock :: VConvtOpts -> ForeignFuncMap -> Int -> AGenBlock -> ([VMItem], [VMItem])
+vGenBlock vco ffmap idx gb =
+    let dummyOpId = mkVId ""
+        mkOp l op r = VEOp dummyOpId l op r
+        mkGvInfo gv =
+            let gvLoopId = mkVId ("gv_" ++ show idx ++ "_" ++ getIdBaseString gv)
+                gvDecl   = VMGenvar gvLoopId
+                gvLP     = VMDecl (VVLocalParam (Just (VEConst 63, VEConst 0))
+                                                (vId gv) (VEVar gvLoopId))
+                vco'     = vco { vco_gen_vars = S.insert gv (vco_gen_vars vco) }
+            in  (gvLoopId, gvDecl, gvLP, vco')
+        vLocalDef vco' d@(ADef i t _ _) =
+            let vdef = vDefMpd vco' d ffmap
+            in  case t of
+                  ATString Nothing -> vdef
+                  _ | aSize d == 0 -> []
+                  _                -> vdef
+        emitGenAssign vco' gv lvalTag lhs rhs = go (0 :: Int) rhs
+          where
+            constSet = S.insert gv (vco_size_params vco)
+            go n (APrim _ _ PrimIf [c, thn, els])
+              | isConstOrSizeParamExpr constSet c =
+                  [VMGenerateIf {
+                      vgi_cond       = vExpr vco' c,
+                      vgi_then_label = mkVId (lvalTag ++ "_t_" ++ show n),
+                      vgi_then_body  = go (2 * n + 1) thn,
+                      vgi_else_label = Just (mkVId (lvalTag ++ "_e_" ++ show n)),
+                      vgi_else_body  = go (2 * n + 2) els
+                  }]
+            go _ e = [VMAssign lhs (vExpr vco' e)]
+        mkSliceBase gv ew =
+            if ew == SizeConst 1
+            then VEVar (vId gv)
+            else mkOp (VEVar (vId gv)) VMul (sizeToVExpr ew)
+        redOpToVOp AGenRedAdd = VAdd
+        redOpToVOp AGenRedOr  = VOr
+        redOpToVOp AGenRedAnd = VAnd
+        redOpToVOp AGenRedXor = VXor
+    in  case gb of
+          AGenPack { agp_out = outId, agp_var = gv, agp_len = len,
+                     agp_elem_w = ew, agp_body = body, agp_local_defs = lds } ->
+              let (gvLoopId, gvDecl, gvLP, vco') = mkGvInfo gv
+                  totSz = normSizeExpr (len * ew)
+                  outDecl = VMDecl (VVDecl VDWire (Just (sizeToVRange totSz)) [VVar (vId outId)])
+                  lhs = if ew == SizeConst 1
+                        then VLSub (VLId (vId outId)) (VEVar (vId gv))
+                        else VLIndexedPartSelect (VLId (vId outId))
+                                                 (mkSliceBase gv ew)
+                                                 (sizeToVExpr ew)
+                  tag = "gen_" ++ show idx ++ "_" ++ getIdBaseString outId
+                  localItems = concatMap (vLocalDef vco') lds
+                  assignItems = emitGenAssign vco' gv tag lhs body
+                  gfor = VMGenerateFor {
+                      vgf_var   = gvLoopId,
+                      vgf_lo    = VEConst 0,
+                      vgf_hi    = sizeToVExpr len,
+                      vgf_label = mkVId tag,
+                      vgf_body  = gvLP : localItems ++ assignItems
+                  }
+              in  ([outDecl, gvDecl], [gfor])
+
+          AGenReduce { agr_out = outId, agr_var = gv, agr_len = len,
+                       agr_elem_w = ew, agr_op = rop, agr_init = mIni,
+                       agr_body = body, agr_local_defs = lds } ->
+              let (gvLoopId, gvDecl, gvLP, vco') = mkGvInfo gv
+                  accId = mkVId (getIdBaseString outId ++ "_acc")
+                  wRange = vSize (ATBit ew)
+                  outDecl = VMDecl (VVDecl VDWire wRange [VVar (vId outId)])
+                  tag = "gen_" ++ show idx ++ "_" ++ getIdBaseString outId
+                  localItems = concatMap (vLocalDef vco') lds
+                  vop = redOpToVOp rop
+                  gvE = VEVar (vId gv)
+                  emitStep lhsFn rhs = go (0 :: Int) rhs
+                    where
+                      constSet = S.insert gv (vco_size_params vco)
+                      go n (APrim _ _ PrimIf [c, thn, els])
+                        | isConstOrSizeParamExpr constSet c =
+                            [VMGenerateIf {
+                                vgi_cond       = vExpr vco' c,
+                                vgi_then_label = mkVId (tag ++ "_t_" ++ show n),
+                                vgi_then_body  = go (2 * n + 1) thn,
+                                vgi_else_label = Just (mkVId (tag ++ "_e_" ++ show n)),
+                                vgi_else_body  = go (2 * n + 2) els
+                            }]
+                      go _ e = [lhsFn (vExpr vco' e)]
+              in  case mIni of
+                    Just iniE ->
+                        let arrDecl = VMDecl (VVDecl VDWire wRange [VArray (VEConst 0, sizeToVExpr len) accId])
+                            initAssign = VMAssign (VLSub (VLId accId) (VEConst 0)) (vExpr vco iniE)
+                            stepAssign rhsV =
+                                VMAssign (VLSub (VLId accId) (mkOp gvE VAdd (VEConst 1)))
+                                         (mkOp (VEIndex accId gvE) vop rhsV)
+                            gfor = VMGenerateFor {
+                                vgf_var   = gvLoopId,
+                                vgf_lo    = VEConst 0,
+                                vgf_hi    = sizeToVExpr len,
+                                vgf_label = mkVId tag,
+                                vgf_body  = gvLP : localItems ++ emitStep stepAssign body
+                            }
+                            outAssign = VMAssign (VLId (vId outId)) (VEIndex accId (sizeToVExpr len))
+                        in  ([outDecl, arrDecl, gvDecl], [initAssign, gfor, outAssign])
+                    Nothing ->
+                        let hiSz = normSizeExpr (len - SizeConst 1)
+                            arrDecl = VMDecl (VVDecl VDWire wRange [VArray (VEConst 0, sizeToVExpr hiSz) accId])
+                            baseAssign rhsV = VMAssign (VLSub (VLId accId) (VEConst 0)) rhsV
+                            stepAssign rhsV =
+                                VMAssign (VLSub (VLId accId) gvE)
+                                         (mkOp (VEIndex accId (mkOp gvE VSub (VEConst 1))) vop rhsV)
+                            gif = VMGenerateIf {
+                                vgi_cond       = mkOp gvE VEQ (VEConst 0),
+                                vgi_then_label = mkVId (tag ++ "_init"),
+                                vgi_then_body  = emitStep baseAssign body,
+                                vgi_else_label = Just (mkVId (tag ++ "_step")),
+                                vgi_else_body  = emitStep stepAssign body
+                            }
+                            gfor = VMGenerateFor {
+                                vgf_var   = gvLoopId,
+                                vgf_lo    = VEConst 0,
+                                vgf_hi    = sizeToVExpr len,
+                                vgf_label = mkVId tag,
+                                vgf_body  = gvLP : localItems ++ [gif]
+                            }
+                            outAssign = VMAssign (VLId (vId outId)) (VEIndex accId (sizeToVExpr hiSz))
+                        in  ([outDecl, arrDecl, gvDecl], [gfor, outAssign])
+
+          AGenStateArray { ags_name = nm, ags_kind = kind, ags_var = gv,
+                           ags_len = len, ags_elem_w = ew, ags_init = mIni,
+                           ags_clk = clk, ags_rst = mRst, ags_q_out = qo,
+                           ags_d_in = di, ags_lane_en = le, ags_en = en,
+                           ags_local_defs = lds } ->
+              let (gvLoopId, gvDecl, gvLP, vco') = mkGvInfo gv
+                  totSz = normSizeExpr (len * ew)
+                  qOutDecl = VMDecl (VVDecl VDWire (Just (sizeToVRange totSz)) [VVar (vId qo)])
+                  tag = "gen_" ++ show idx ++ "_" ++ getIdBaseString nm
+                  localItems = concatMap (vLocalDef vco') lds
+                  mkLaneSlice wireId =
+                      if ew == SizeConst 1
+                      then VESelect1 (VEVar (vId wireId)) (VEVar (vId gv))
+                      else VEIndexedPartSelect (VEVar (vId wireId))
+                                               (mkSliceBase gv ew)
+                                               (sizeToVExpr ew)
+                  dInSlice  = mkLaneSlice di
+                  qOutSlice = mkLaneSlice qo
+                  laneEnBit = if len == SizeConst 1
+                              then VEVar (vId le)
+                              else VESelect1 (VEVar (vId le)) (VEVar (vId gv))
+                  enExpr = mkOp (VEVar (vId en)) VLAnd laneEnBit
+                  params =
+                      (mkVId "width", Just (sizeToVExpr ew)) :
+                      case (kind, mIni) of
+                        (AGenRegUN, _) -> []
+                        (_, Just iniE) -> [(mkVId "init", Just (vExpr vco' iniE))]
+                        (_, Nothing)   -> [(mkVId "init", Just (vWConst (mkVId "0") ew 2 0))]
+                  ports =
+                      [ (mkVId "CLK", Just (vExpr vco clk)) ] ++
+                      (case (kind, mRst) of
+                         (AGenRegUN, _) -> []
+                         (_, Just rstE) -> [(mkVId "RST", Just (vExpr vco rstE))]
+                         (_, Nothing)   -> []) ++
+                      [ (mkVId "D_IN",  Just dInSlice)
+                      , (mkVId "EN",    Just enExpr)
+                      , (mkVId "Q_OUT", Just qOutSlice) ]
+                  regInst = VMInst {
+                      vi_module_name = mkVId (genRegKindModName kind),
+                      vi_inst_name   = mkVId (getIdBaseString nm ++ "_u"),
+                      vi_inst_params = params,
+                      vi_inst_ports  = ports
+                  }
+                  gfor = VMGenerateFor {
+                      vgf_var   = gvLoopId,
+                      vgf_lo    = VEConst 0,
+                      vgf_hi    = sizeToVExpr len,
+                      vgf_label = mkVId tag,
+                      vgf_body  = gvLP : localItems ++ [regInst]
+                  }
+              in  ([qOutDecl, gvDecl], [gfor])
+
+          AGenRule {} -> ([], [])
 
 
 -- ==============================
@@ -1641,6 +1846,8 @@ isConstVE ps (VEOp _ e1 _ e2) = isConstVE ps e1 && isConstVE ps e2
 isConstVE ps (VESelect e1 e2 e3) = isConstVE ps e1 &&
                                    isConstVE ps e2 && isConstVE ps e3
 isConstVE ps (VESelect1 e1 e2) = isConstVE ps e1 && isConstVE ps e2
+isConstVE ps (VEIndexedPartSelect e1 e2 e3) = isConstVE ps e1 &&
+                                              isConstVE ps e2 && isConstVE ps e3
 isConstVE ps (VEIf e1 e2 e3) = isConstVE ps e1 &&
                                isConstVE ps e2 && isConstVE ps e3
 -- consider references to Ids to be not constant, unless otherwise told
@@ -1719,6 +1926,9 @@ getInsts s (VMInst (VId s' _ _) _ _ _) = match s s'
         match _ _ = []
 getInsts s (VMComment _ i) = getInsts s i
 getInsts s (VMGroup _ iss) = concatMap (concatMap (getInsts s)) iss
+getInsts s (VMGenerateFor { vgf_body = bs }) = concatMap (getInsts s) bs
+getInsts s (VMGenerateIf { vgi_then_body = tb, vgi_else_body = eb }) =
+    concatMap (getInsts s) tb ++ concatMap (getInsts s) eb
 getInsts _ _ = []
 
 
@@ -2035,6 +2245,12 @@ instance VUse VMItem where
     vuses (VMAssign l e) = vuses l ++ vuses e
     vuses (VMInst _ _ ps as) = vuses ps ++ vuses as
     vuses (VMGroup _ ll) = concatMap vuses (concat ll)
+    vuses (VMComment _ it) = vuses it
+    vuses (VMRegGroup _ _ _ it) = vuses it
+    vuses (VMGenerateFor { vgf_lo = lo, vgf_hi = hi, vgf_body = bs }) =
+        vuses lo ++ vuses hi ++ concatMap vuses bs
+    vuses (VMGenerateIf { vgi_cond = c, vgi_then_body = tb, vgi_else_body = eb }) =
+        vuses c ++ concatMap vuses tb ++ concatMap vuses eb
     vuses _ = []
 
 instance VUse VStmt where
@@ -2057,6 +2273,7 @@ instance VUse VLValue where
     vuses (VLId i) = [i]
     vuses (VLConcat ls) = vuses ls
     vuses (VLSub l e) = vuses l ++ vuses e
+    vuses (VLIndexedPartSelect l b w) = vuses l ++ vuses b ++ vuses w
 
 instance VUse VCaseArm where
     vuses (VCaseArm es s) = vuses es ++ vuses s
@@ -2090,6 +2307,7 @@ instance VUse VExpr where
     vuses (VEIndex i e) = i : vuses e
     vuses (VESelect e1 e2 e3) = vuses e1 ++ vuses e2 ++ vuses e3
     vuses (VESelect1 e1 e2) = vuses e1 ++ vuses e2
+    vuses (VEIndexedPartSelect e1 e2 e3) = vuses e1 ++ vuses e2 ++ vuses e3
     vuses (VERepeat e e') = vuses e ++ vuses e'
     vuses (VEIf e1 e2 e3) = vuses e1 ++ vuses e2 ++ vuses e3
     vuses (VEFctCall _ es) = vuses es
@@ -2276,6 +2494,12 @@ vModuleDeclVIds vmod =
     go (VMGroup _ itss)      = concatMap (concatMap go) itss
     go (VMFunction (VFunction n _ decls _)) = n : concatMap declVIds decls
     go (VMDPI (VDPI n _ _ _ args)) = n : [ a | (a, _, _) <- args ]
+    go (VMGenvar v)          = [v]
+    go (VMGenerateFor { vgf_var = v, vgf_label = lbl, vgf_body = bs }) =
+        v : lbl : concatMap go bs
+    go (VMGenerateIf { vgi_then_label = tl, vgi_then_body = tb,
+                       vgi_else_label = el, vgi_else_body = eb }) =
+        tl : maybe [] (:[]) el ++ concatMap go tb ++ concatMap go eb
     declVIds :: VVDecl -> [VId]
     declVIds (VVDecl _ _ vs)      = map vvName vs
     declVIds (VVDWire _ v _)      = [vvName v]
@@ -2297,6 +2521,15 @@ mapRenameableVIds f items = map go items
     go (VMComment c it)      = VMComment c (go it)
     go (VMRegGroup a b c it) = VMRegGroup (f a) b c (go it)
     go (VMGroup t bss)       = VMGroup t (map (map go) bss)
+    go (VMGenvar v)          = VMGenvar (f v)
+    go gf@(VMGenerateFor { vgf_var = v, vgf_lo = lo, vgf_hi = hi,
+                           vgf_label = lbl, vgf_body = bs }) =
+        gf { vgf_var = f v, vgf_lo = gen lo, vgf_hi = gen hi,
+             vgf_label = f lbl, vgf_body = map go bs }
+    go gi@(VMGenerateIf { vgi_cond = c, vgi_then_label = tl, vgi_then_body = tb,
+                          vgi_else_label = el, vgi_else_body = eb }) =
+        gi { vgi_cond = gen c, vgi_then_label = f tl, vgi_then_body = map go tb,
+             vgi_else_label = fmap f el, vgi_else_body = map go eb }
     go item                  = gen item
     gen :: Generic.Data a => a -> a
     gen = Generic.everywhere (Generic.mkT f)
@@ -2314,6 +2547,13 @@ collectRenameableVIds items = concatMap go items
     go (VMComment _ it)      = go it
     go (VMRegGroup a _ _ it) = a : go it
     go (VMGroup _ bss)       = concatMap (concatMap go) bss
+    go (VMGenvar v)          = [v]
+    go (VMGenerateFor { vgf_var = v, vgf_lo = lo, vgf_hi = hi,
+                        vgf_label = lbl, vgf_body = bs }) =
+        v : lbl : vids lo ++ vids hi ++ concatMap go bs
+    go (VMGenerateIf { vgi_cond = c, vgi_then_label = tl, vgi_then_body = tb,
+                       vgi_else_label = el, vgi_else_body = eb }) =
+        tl : maybe [] (:[]) el ++ vids c ++ concatMap go tb ++ concatMap go eb
     go item                  = vids item
     vids :: Generic.Data a => a -> [VId]
     vids = Generic.listify vidAny

@@ -13,10 +13,16 @@ import SCC(tsort)
 import Util(separate, makePairs)
 import Data.Bits(shiftR)
 import Data.List(nub, genericIndex, genericDrop)
-import Data.Maybe(mapMaybe, fromMaybe)
-import Id(Id)
+import Data.Maybe(mapMaybe, fromMaybe, maybeToList)
+import Id(Id, mkId, getIdPosition, getIdBaseString)
 import Control.Monad(liftM)
-import PreIds(idInout_)
+import FStringCompat(mkFString)
+import Position(noPosition)
+import PreIds(idInout_, idVReg)
+import VModInfo(VName(..), VArgInfo(..), VFieldInfo(..),
+                VClockInfo(..), VResetInfo(..), VPathInfo(..),
+                VeriPortProp(..), mkVModInfo)
+import SchedInfo(SchedInfo(..), MethodConflictInfo(..))
 
 -- ---------------
 
@@ -228,6 +234,17 @@ instance AVars ADef where
 
 instance AVars AVInst where
     aVars inst = aVars (avi_iargs inst)
+
+instance AVars AGenBlock where
+    aVars (AGenPack { agp_var = v, agp_body = b, agp_local_defs = ds }) =
+        filter (/= v) (aVars b ++ aVars ds)
+    aVars (AGenReduce { agr_var = v, agr_init = ini, agr_body = b, agr_local_defs = ds }) =
+        filter (/= v) (maybe [] aVars ini ++ aVars b ++ aVars ds)
+    aVars (AGenStateArray { ags_var = v, ags_init = ini, ags_clk = c, ags_rst = mr,
+                            ags_d_in = di, ags_lane_en = le, ags_en = en, ags_local_defs = ds }) =
+        di : le : en : filter (/= v) (maybe [] aVars ini ++ aVars c ++ maybe [] aVars mr ++ aVars ds)
+    aVars (AGenRule { agrl_var = v, agrl_guard = g, agrl_val = val }) =
+        filter (/= v) (aVars g ++ aVars val)
 
 
 -- ---------------
@@ -477,19 +494,37 @@ instance ATypes AVInst where
         concat [ concatMap (concatMap f) ins ++ maybe [] f men ++ concatMap f outs
                | (ins, men, outs) <- avi_meth_types avi ]
 
+instance ATypes AGenBlock where
+    mapATypes f gb@(AGenPack { agp_local_defs = ds }) =
+        gb { agp_local_defs = mapATypes f ds }
+    mapATypes f gb@(AGenReduce { agr_local_defs = ds }) =
+        gb { agr_local_defs = mapATypes f ds }
+    mapATypes f gb@(AGenStateArray { ags_local_defs = ds }) =
+        gb { ags_local_defs = mapATypes f ds }
+    mapATypes _ gb@(AGenRule {}) = gb
+    findATypes f (AGenPack { agp_len = l, agp_elem_w = w, agp_local_defs = ds }) =
+        f (ATBit (normSizeExpr (l * w))) ++ f (ATBit w) ++ findATypes f ds
+    findATypes f (AGenReduce { agr_elem_w = w, agr_local_defs = ds }) =
+        f (ATBit w) ++ findATypes f ds
+    findATypes f (AGenStateArray { ags_len = l, ags_elem_w = w, ags_local_defs = ds }) =
+        f (ATBit (normSizeExpr (l * w))) ++ f (ATBit w) ++ findATypes f ds
+    findATypes _ (AGenRule {}) = []
+
 instance ATypes APackage where
     mapATypes f pack =
         pack { apkg_inputs          = mapATypes f (apkg_inputs pack)
              , apkg_state_instances = mapATypes f (apkg_state_instances pack)
              , apkg_local_defs      = mapATypes f (apkg_local_defs pack)
              , apkg_rules           = mapATypes f (apkg_rules pack)
-             , apkg_interface       = mapATypes f (apkg_interface pack) }
+             , apkg_interface       = mapATypes f (apkg_interface pack)
+             , apkg_gen_blocks      = mapATypes f (apkg_gen_blocks pack) }
     findATypes f pack =
         findATypes f (apkg_inputs pack) ++
         findATypes f (apkg_state_instances pack) ++
         findATypes f (apkg_local_defs pack) ++
         findATypes f (apkg_rules pack) ++
-        findATypes f (apkg_interface pack)
+        findATypes f (apkg_interface pack) ++
+        findATypes f (apkg_gen_blocks pack)
 
 substATypeSizes :: M.Map Id ASize -> AType -> AType
 substATypeSizes m = go
@@ -678,61 +713,114 @@ instance AExprs AVInst where
     -- find
     findAExprs f inst = findAExprs f (avi_iargs inst)
 
+instance AExprs AGenBlock where
+    mapAExprs f gb@(AGenPack { agp_body = b, agp_local_defs = ds }) =
+        gb { agp_body = mapAExprs f b, agp_local_defs = mapAExprs f ds }
+    mapAExprs f gb@(AGenReduce { agr_init = ini, agr_body = b, agr_local_defs = ds }) =
+        gb { agr_init = fmap (mapAExprs f) ini
+           , agr_body = mapAExprs f b
+           , agr_local_defs = mapAExprs f ds }
+    mapAExprs f gb@(AGenStateArray { ags_init = ini, ags_clk = c, ags_rst = mr, ags_local_defs = ds }) =
+        gb { ags_init = fmap (mapAExprs f) ini
+           , ags_clk = mapAExprs f c
+           , ags_rst = fmap (mapAExprs f) mr
+           , ags_local_defs = mapAExprs f ds }
+    mapAExprs f gb@(AGenRule { agrl_guard = g, agrl_val = val }) =
+        gb { agrl_guard = mapAExprs f g, agrl_val = mapAExprs f val }
+    mapMAExprs f gb@(AGenPack { agp_body = b, agp_local_defs = ds }) = do
+        b' <- mapMAExprs f b
+        ds' <- mapMAExprs f ds
+        return (gb { agp_body = b', agp_local_defs = ds' })
+    mapMAExprs f gb@(AGenReduce { agr_init = ini, agr_body = b, agr_local_defs = ds }) = do
+        ini' <- mapM (mapMAExprs f) ini
+        b' <- mapMAExprs f b
+        ds' <- mapMAExprs f ds
+        return (gb { agr_init = ini', agr_body = b', agr_local_defs = ds' })
+    mapMAExprs f gb@(AGenStateArray { ags_init = ini, ags_clk = c, ags_rst = mr, ags_local_defs = ds }) = do
+        ini' <- mapM (mapMAExprs f) ini
+        c' <- mapMAExprs f c
+        mr' <- mapM (mapMAExprs f) mr
+        ds' <- mapMAExprs f ds
+        return (gb { ags_init = ini', ags_clk = c', ags_rst = mr', ags_local_defs = ds' })
+    mapMAExprs f gb@(AGenRule { agrl_guard = g, agrl_val = val }) = do
+        g' <- mapMAExprs f g
+        val' <- mapMAExprs f val
+        return (gb { agrl_guard = g', agrl_val = val' })
+    findAExprs f (AGenPack { agp_body = b, agp_local_defs = ds }) =
+        findAExprs f b ++ findAExprs f ds
+    findAExprs f (AGenReduce { agr_init = ini, agr_body = b, agr_local_defs = ds }) =
+        maybe [] (findAExprs f) ini ++ findAExprs f b ++ findAExprs f ds
+    findAExprs f (AGenStateArray { ags_init = ini, ags_clk = c, ags_rst = mr, ags_local_defs = ds }) =
+        maybe [] (findAExprs f) ini ++ findAExprs f c ++ maybe [] (findAExprs f) mr ++ findAExprs f ds
+    findAExprs f (AGenRule { agrl_guard = g, agrl_val = val }) =
+        findAExprs f g ++ findAExprs f val
+
 instance AExprs ASPackage where
     mapAExprs f pkg@(ASPackage { aspkg_state_instances = vs,
                                 aspkg_values = defs,
                                 aspkg_inout_values = iodefs,
-                                aspkg_foreign_calls = fs })
+                                aspkg_foreign_calls = fs,
+                                aspkg_gen_blocks = gbs })
         = pkg { aspkg_state_instances = (mapAExprs f vs),
                 aspkg_values = (mapAExprs f defs),
                 aspkg_inout_values = (mapAExprs f iodefs),
-                aspkg_foreign_calls = (mapAExprs f fs) }
+                aspkg_foreign_calls = (mapAExprs f fs),
+                aspkg_gen_blocks = (mapAExprs f gbs) }
     -- monadic
     mapMAExprs f pkg@(ASPackage { aspkg_state_instances = vs,
                                   aspkg_values = defs,
                                   aspkg_inout_values = iodefs,
-                                  aspkg_foreign_calls = fs })
+                                  aspkg_foreign_calls = fs,
+                                  aspkg_gen_blocks = gbs })
         = do vs' <- mapMAExprs f vs
              defs' <- mapMAExprs f defs
              iodefs' <- mapMAExprs f iodefs
              fs' <- mapMAExprs f fs
+             gbs' <- mapMAExprs f gbs
              return (pkg { aspkg_state_instances = vs',
                            aspkg_values = defs',
                            aspkg_inout_values = iodefs',
-                           aspkg_foreign_calls = fs' })
+                           aspkg_foreign_calls = fs',
+                           aspkg_gen_blocks = gbs' })
     -- find
     findAExprs f pkg@(ASPackage { aspkg_state_instances = vs,
                                 aspkg_values = defs,
                                 aspkg_inout_values = iodefs,
-                                aspkg_foreign_calls = fs })
+                                aspkg_foreign_calls = fs,
+                                aspkg_gen_blocks = gbs })
         = findAExprs f vs ++ findAExprs f defs ++
-          findAExprs f iodefs ++ findAExprs f fs
+          findAExprs f iodefs ++ findAExprs f fs ++ findAExprs f gbs
 
 instance AExprs APackage where
     mapAExprs f pack = pack {
         apkg_interface = mapAExprs f (apkg_interface pack),
         apkg_rules = mapAExprs f (apkg_rules pack),
         apkg_state_instances = mapAExprs f (apkg_state_instances pack),
-        apkg_local_defs = mapAExprs f (apkg_local_defs pack) }
+        apkg_local_defs = mapAExprs f (apkg_local_defs pack),
+        apkg_gen_blocks = mapAExprs f (apkg_gen_blocks pack) }
     -- monadic
     mapMAExprs f pack@(APackage { apkg_interface = ifc,
                                   apkg_rules = rs,
                                   apkg_state_instances = insts,
-                                  apkg_local_defs = defs })
+                                  apkg_local_defs = defs,
+                                  apkg_gen_blocks = gbs })
         = do ifc' <- mapMAExprs f ifc
              rs' <- mapMAExprs f rs
              insts' <- mapMAExprs f insts
              defs' <- mapMAExprs f defs
+             gbs' <- mapMAExprs f gbs
              return (pack { apkg_interface = ifc',
                             apkg_rules = rs',
                             apkg_state_instances = insts',
-                            apkg_local_defs = defs' })
+                            apkg_local_defs = defs',
+                            apkg_gen_blocks = gbs' })
     -- find
     findAExprs f pack =
         findAExprs f (apkg_interface pack) ++
         findAExprs f (apkg_rules pack) ++
         findAExprs f (apkg_state_instances pack) ++
-        findAExprs f (apkg_local_defs pack)
+        findAExprs f (apkg_local_defs pack) ++
+        findAExprs f (apkg_gen_blocks pack)
 
 
 -- ---------------
@@ -1058,3 +1146,162 @@ aOrsLabel aid es = if any isTrue es then aTrue else aOrs' (nub (filter (not . is
   where aOrs' []  = aFalse
         aOrs' [e] = e
         aOrs' es  = APrim aid aTBool PrimBOr es
+
+-- ==============================
+-- Generate-for block helpers (PR 6)
+
+-- Input wire IDs driven by the surrounding module into an AGenStateArray.
+genStateInputIds :: AGenBlock -> [AId]
+genStateInputIds (AGenStateArray { ags_d_in = di, ags_lane_en = le, ags_en = en }) =
+    [di, le, en]
+genStateInputIds _ = []
+
+-- Synthetic ADef summarizing the expression dependencies of AGenPack/AGenReduce
+-- for dependency-walking passes (AUses, APaths). Wrapped in PrimConcat so
+-- AUses.andUseCond never expands a generate-loop body into a rule UseCond.
+genBlockSyntheticDefs :: AGenBlock -> [ADef]
+genBlockSyntheticDefs (AGenPack { agp_out = o, agp_len = l, agp_elem_w = w,
+                                  agp_body = b, agp_local_defs = lds }) =
+    let ty = ATBit (normSizeExpr (l * w))
+    in  lds ++ [ADef o ty (APrim o ty PrimConcat (b : map adef_expr lds)) []]
+genBlockSyntheticDefs (AGenReduce { agr_out = o, agr_elem_w = w, agr_init = mIni,
+                                    agr_body = b, agr_local_defs = lds }) =
+    let ty = ATBit (normSizeExpr w)
+    in  lds ++ [ADef o ty (APrim o ty PrimConcat (b : maybeToList mIni ++ map adef_expr lds)) []]
+genBlockSyntheticDefs _ = []
+
+-- Opaque terminal ADefs for AGenPack/AGenReduce outputs so SMT passes
+-- (DisjointTest / optAndOrDefs) and lookup-based AOpt passes never fail on
+-- missing defs or leak loop genvars into the SMT solver.
+genBlockOpaqueDefs :: AGenBlock -> [ADef]
+genBlockOpaqueDefs (AGenPack { agp_out = o, agp_len = l, agp_elem_w = w }) =
+    let ty = ATBit (normSizeExpr (l * w))
+    in  [ADef o ty (ASPort ty o) []]
+genBlockOpaqueDefs (AGenReduce { agr_out = o, agr_elem_w = w }) =
+    let ty = ATBit (normSizeExpr w)
+    in  [ADef o ty (ASPort ty o) []]
+genBlockOpaqueDefs _ = []
+
+-- Construct the synthetic aggregate Reg-like AVInst representing an
+-- AGenStateArray for AUses, ASchedule, APaths, AState, and ARenameIO:
+--   read CF read, read SB write, write C write;
+--   read  -> Q_OUT (Bit (n*w))
+--   write -> D_IN (Bit (n*w)), LANE_EN (Bit n), EN (Bit 1).
+genStateArrayVInst :: AGenBlock -> Maybe AVInst
+genStateArrayVInst (AGenStateArray { ags_name = nm, ags_kind = kind,
+                                     ags_len = len, ags_elem_w = ew,
+                                     ags_clk = clk, ags_rst = mRst }) =
+    let pos     = getIdPosition nm
+        totSz   = normSizeExpr (len * ew)
+        readId  = mkId pos (mkFString "read")
+        writeId = mkId pos (mkFString "write")
+        idCLK   = mkId noPosition (mkFString "_clk__1")
+        idRST   = mkId noPosition (mkFString "RST")
+        hasRst  = kind /= AGenRegUN
+        vClk    = ClockInfo [(idCLK, Just (VName "CLK", Left False))] [] [] []
+        vRst    = if hasRst
+                  then ResetInfo [(idRST, (Just (VName "RST"), Just idCLK))] []
+                  else ResetInfo [] []
+        vargs   = ClockArg idCLK : [ ResetArg idRST | hasRst ]
+        iargs   = clk : maybeToList mRst
+        fRead   = Method { vf_name    = readId
+                         , vf_clock   = Just idCLK
+                         , vf_reset   = Nothing
+                         , vf_mult    = 1
+                         , vf_inputs  = []
+                         , vf_outputs = [(VName "Q_OUT", [VPreg])]
+                         , vf_enable  = Nothing }
+        fWrite  = Method { vf_name    = writeId
+                         , vf_clock   = Just idCLK
+                         , vf_reset   = Nothing
+                         , vf_mult    = 1
+                         , vf_inputs  = [[(VName "D_IN", [VPreg])], [(VName "LANE_EN", [])]]
+                         , vf_outputs = []
+                         , vf_enable  = Just (VName "EN", []) }
+        mci     = MethodConflictInfo { sCF  = [(readId, readId)]
+                                     , sSB  = [(readId, writeId)]
+                                     , sME  = []
+                                     , sP   = []
+                                     , sSBR = []
+                                     , sC   = [(writeId, writeId)]
+                                     , sEXT = [] }
+        sched   = SchedInfo { methodConflictInfo   = mci
+                            , rulesBetweenMethods  = []
+                            , rulesBeforeMethods   = []
+                            , clockCrossingMethods = [] }
+        vmi     = mkVModInfo (VName (genRegKindAggModName kind))
+                             vClk vRst vargs [fRead, fWrite] sched (VPathInfo [])
+        mTypes  = [ ([], Nothing, [ATBit totSz])
+                  , ([[ATBit totSz], [ATBit len]], Just aTBool, []) ]
+    in  Just (AVInst { avi_vname       = nm
+                     , avi_type        = ATAbstract idVReg []
+                     , avi_user_import = False
+                     , avi_meth_types  = mTypes
+                     , avi_port_types  = M.empty
+                     , avi_vmi         = vmi
+                     , avi_iargs       = iargs
+                     , avi_size_args   = []
+                     , avi_iarray      = [] })
+genStateArrayVInst _ = Nothing
+
+-- Construct one concrete RegN/RegUN/RegA AVInst when unrolling an
+-- AGenStateArray lane `k` in SimExpand.
+mkConcreteRegVInst :: AId -> AGenRegKind -> Integer -> Integer
+                   -> Maybe AExpr -> AExpr -> Maybe AExpr -> AVInst
+mkConcreteRegVInst baseNm kind k w mInit clk mRst =
+    let pos     = getIdPosition baseNm
+        instNm  = mkId pos (mkFString (getIdBaseString baseNm ++ "_" ++ show k))
+        readId  = mkId pos (mkFString "read")
+        writeId = mkId pos (mkFString "write")
+        idCLK   = mkId noPosition (mkFString "_clk__1")
+        idRST   = mkId noPosition (mkFString "RST")
+        hasRst  = kind /= AGenRegUN
+        vClk    = ClockInfo [(idCLK, Just (VName "CLK", Left False))] [] [] []
+        vRst    = if hasRst
+                  then ResetInfo [(idRST, (Just (VName "RST"), Just idCLK))] []
+                  else ResetInfo [] []
+        initE   = fromMaybe (ASInt defaultAId (ATBit (SizeConst w)) (ilSizedDec w 0)) mInit
+        (vargs, iargs) =
+            if hasRst
+            then ( [Param (VName "width"), Param (VName "init"), ClockArg idCLK, ResetArg idRST]
+                 , [aNat w, initE, clk] ++ maybeToList mRst )
+            else ( [Param (VName "width"), ClockArg idCLK]
+                 , [aNat w, clk] )
+        fRead   = Method { vf_name    = readId
+                         , vf_clock   = Just idCLK
+                         , vf_reset   = Nothing
+                         , vf_mult    = 1
+                         , vf_inputs  = []
+                         , vf_outputs = [(VName "Q_OUT", [VPreg])]
+                         , vf_enable  = Nothing }
+        fWrite  = Method { vf_name    = writeId
+                         , vf_clock   = Just idCLK
+                         , vf_reset   = Nothing
+                         , vf_mult    = 1
+                         , vf_inputs  = [[(VName "D_IN", [VPreg])]]
+                         , vf_outputs = []
+                         , vf_enable  = Just (VName "EN", []) }
+        mci     = MethodConflictInfo { sCF  = [(readId, readId)]
+                                     , sSB  = [(readId, writeId)]
+                                     , sME  = []
+                                     , sP   = []
+                                     , sSBR = [(writeId, writeId)]
+                                     , sC   = []
+                                     , sEXT = [] }
+        sched   = SchedInfo { methodConflictInfo   = mci
+                            , rulesBetweenMethods  = []
+                            , rulesBeforeMethods   = []
+                            , clockCrossingMethods = [] }
+        vmi     = mkVModInfo (VName (genRegKindModName kind))
+                             vClk vRst vargs [fRead, fWrite] sched (VPathInfo [])
+        mTypes  = [ ([], Nothing, [ATBit (SizeConst w)])
+                  , ([[ATBit (SizeConst w)]], Just aTBool, []) ]
+    in  AVInst { avi_vname       = instNm
+               , avi_type        = ATAbstract idVReg []
+               , avi_user_import = False
+               , avi_meth_types  = mTypes
+               , avi_port_types  = M.empty
+               , avi_vmi         = vmi
+               , avi_iargs       = iargs
+               , avi_size_args   = []
+               , avi_iarray      = [] }

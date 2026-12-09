@@ -148,10 +148,50 @@ aVeriQuirks flags pkg =
                 is' <- mapM (\ avi -> aQInst (isInlinedRegInst flags avi) avi)
                             (aspkg_state_instances pkg)
                 fs' <- mapM aQForeignBlock (aspkg_foreign_calls pkg)
+                gbs' <- mapM aQGenBlock (aspkg_gen_blocks pkg)
                 ds' <- gets defs
                 return (pkg { aspkg_values = (reverse ds'),
                               aspkg_state_instances = is',
-                              aspkg_foreign_calls = fs' })
+                              aspkg_foreign_calls = fs',
+                              aspkg_gen_blocks = gbs' })
+
+-- Legalize Verilog quirks inside a generate-for block while keeping any
+-- newly hoisted helper definitions (which may reference the loop genvar)
+-- scoped to the block's `*_local_defs` instead of module-level `defs`.
+aQGenBlock :: AGenBlock -> QQState AGenBlock
+aQGenBlock gb = do
+    let gv = genBlockGenVar gb
+        runScoped inParam act = do
+            st0 <- get
+            put st0 { qs_sizeParams = S.insert gv (qs_sizeParams st0)
+                    , qs_inParam    = inParam }
+            res <- act
+            st1 <- get
+            let nNew = length (defs st1) - length (defs st0)
+                localDs = reverse (take nNew (defs st1))
+            put st1 { qs_sizeParams = qs_sizeParams st0
+                    , qs_inParam    = qs_inParam st0
+                    , defs          = defs st0
+                    , rlookup       = rlookup st0 }
+            return (res, localDs)
+        runLocalDefs lds = do
+            mapM_ aQDef lds
+    case gb of
+      AGenPack { agp_body = b, agp_local_defs = lds } -> do
+          (b', newDs) <- runScoped False (runLocalDefs lds >> aQExp False b)
+          return (gb { agp_body = b', agp_local_defs = newDs })
+      AGenReduce { agr_init = mIni, agr_body = b, agr_local_defs = lds } -> do
+          mIni' <- mapM (aQExp False) mIni
+          (b', newDs) <- runScoped False (runLocalDefs lds >> aQExp False b)
+          return (gb { agr_init = mIni', agr_body = b', agr_local_defs = newDs })
+      AGenStateArray { ags_init = mIni, ags_clk = c, ags_rst = mRst, ags_local_defs = lds } -> do
+          c' <- aQExp False c
+          mRst' <- mapM (aQExp False) mRst
+          (mIni', newDs) <- runScoped True (runLocalDefs lds >> mapM (aQExp False) mIni)
+          return (gb { ags_init = mIni', ags_clk = c', ags_rst = mRst', ags_local_defs = newDs })
+      AGenRule { agrl_guard = g, agrl_val = v } -> do
+          ((g', v'), _) <- runScoped False ((,) <$> aQExp False g <*> aQExp False v)
+          return (gb { agrl_guard = g', agrl_val = v' })
 
 
 aQDef :: ADef -> QQState ()
@@ -432,12 +472,11 @@ aQExp top x@(APrim aid t p es) | p == PrimMul = do
                    return (APrim aid t p es')
            else internalError ("aQExp: PrimMul result size is ill-typed: " ++ (show x))
       else do
-          inP <- gets qs_inParam
-          if inP && eqSz (aSize t) (sum (map aSize es))
+          if eqSz (aSize t) (sum (map aSize es))
             then do es' <- mapM mkDefS es
                     i <- addExpr t (APrim aid t p es')
                     return (ASDef t i)
-            else internalError ("aQExp: PrimMul does not feed into a def: " ++ (show x))
+            else internalError ("aQExp: PrimMul result size is ill-typed: " ++ (show x))
 
 -- PrimQuot and PrimRem have the same width-context issue as PrimMul:
 -- when arguments are complex expressions (e.g. sign-magnitude negations),

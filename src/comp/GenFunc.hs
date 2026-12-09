@@ -26,7 +26,13 @@ module GenFunc (
     mkMaskedBitUpdateStatic,
     mkMaskedBitUpdateDyn,
     mkShiftInAt0Bits,
-    mkShiftInAtNBits
+    mkShiftInAtNBits,
+    -- Generate-for block lowering helpers (PR 6)
+    inlineGenVarRefs,
+    abstractGenVar,
+    mkGenStateArrayVModInfo,
+    mkOneHotMaskExpr,
+    extractOneHotIdx
 ) where
 
 #if defined(__GLASGOW_HASKELL__) && (__GLASGOW_HASKELL__ >= 804)
@@ -42,7 +48,7 @@ import qualified Data.Set as S
 import ASize
 import CType (TISort(..))
 import FStringCompat (mkFString)
-import Id (Id, mkId)
+import Id (Id, mkId, getIdBaseString, getIdPosition)
 import IExpandUtils (G, HExpr, HPred, HeapPointer, HeapCell(..),
                      getHeap, heapCellToHExpr)
 import IntLit (IntLit(..))
@@ -53,9 +59,11 @@ import LinForm (termsLF, constPartLF)
 import Position (Position)
 import PreIds (idBit, idTAdd, idTSub, idTMul, idTDiv, idTLog, idTExp, idTMax, idTMin)
 import Prim (PrimOp(..))
+import SchedInfo (SchedInfo(..), MethodConflictInfo(..))
 import SizeDomain (SizeDomain, CmpOp(..), decideCmp, decideCmpBounded,
                    expandMul, factorCommonFactor)
 import IntegerUtil (mask)
+import VModInfo (VModInfo(..), VName(..), VArgInfo(..), VFieldInfo(..))
 
 -- ==============================
 -- Bounded index reasoning and affine simplification
@@ -712,3 +720,194 @@ mkShiftInAtNBits pos sa_t saSz out_t segLen bs valHi =
         valOut   = mkZextToWidth pos sa_t out_t valHi
         valTop   = IAps icPrimSL [out_t, ITNum 32] [valOut, topOff32]
     in  IAps icPrimOr [out_t] [shifted, valTop]
+
+-- ==============================
+-- Generate-for block lowering helpers (PR 6)
+
+-- Expand any heap references inside `expr` whose definitions transitively
+-- mention `gvId`, ensuring no top-level IDef/ADef ever captures a loop genvar.
+inlineGenVarRefs :: Id -> HExpr -> G HExpr
+inlineGenVarRefs gvId = go S.empty
+  where
+    go vis e@(IRefT _ ptr _ ref)
+      | S.member ptr vis = return e
+      | otherwise = do
+          free <- exprFreeOfSizeVar gvId e
+          if free
+            then return e
+            else do
+              cell <- getHeap ref
+              go (S.insert ptr vis) (heapCellToHExpr cell)
+    go vis (IAps f ts es) = do
+        f' <- go vis f
+        es' <- mapM (go vis) es
+        return (IAps f' ts es')
+    go vis (ILam i t body) = ILam i t <$> go vis body
+    go vis (ILAM i k body) = ILAM i k <$> go vis body
+    go vis (ICon i ic@(ICUndet { imVal = Just v })) = do
+        v' <- go vis v
+        return (ICon i (ic { imVal = Just v' }))
+    go vis e@(ICon _ (ICValue { iValDef = d })) = do
+        free <- exprFreeOfSizeVar gvId d
+        if free then return e else go vis d
+    go vis e@(ICon _ (ICLazyPack { lzOrig = o, lzApplied = a })) = do
+        free <- exprFreeOfSizeVar gvId o
+        if free then return e else go vis a
+    go vis e@(ICon _ (ICLazyUnpack { lzOrig = o, lzApplied = a })) = do
+        free <- exprFreeOfSizeVar gvId o
+        if free then return e else go vis a
+    go _ e = return e
+
+-- Convert an ASize mentioning `gvId` into an `itInteger` IExpr using `IVar lamIv`.
+sizeToIntExpr :: Position -> Id -> Id -> ASize -> HExpr
+sizeToIntExpr pos gvId lamIv = go . normSizeExpr
+  where
+    mkBinOp nm op a b =
+        IAps (ICon (mkId pos (mkFString nm))
+                   (ICPrim (itInteger `itFun` itInteger `itFun` itInteger) op))
+             [] [a, b]
+    go s
+      | not (S.member gvId (freeSizeVars s)) =
+          case concreteSize s of
+            Just n  -> iMkLitAt pos itInteger n
+            Nothing -> ICon (mkSizeIdAt pos) (ICSize itInteger s)
+      | otherwise = case s of
+          SizeVar v | v == gvId -> IVar lamIv
+          SizeAdd a b -> mkBinOp "primIntegerAdd" PrimIntegerAdd (go a) (go b)
+          SizeSub a b -> mkBinOp "primIntegerSub" PrimIntegerSub (go a) (go b)
+          SizeMul a b -> mkBinOp "primIntegerMul" PrimIntegerMul (go a) (go b)
+          SizeIDiv IDiv a b  -> mkBinOp "primIntegerDiv"  PrimIntegerDiv  (go a) (go b)
+          SizeIDiv IMod a b  -> mkBinOp "primIntegerMod"  PrimIntegerMod  (go a) (go b)
+          SizeIDiv IQuot a b -> mkBinOp "primIntegerQuot" PrimIntegerQuot (go a) (go b)
+          SizeIDiv IRem a b  -> mkBinOp "primIntegerRem"  PrimIntegerRem  (go a) (go b)
+          SizeDiv a b ->
+              mkBinOp "primIntegerQuot" PrimIntegerQuot
+                      (go (normSizeExpr (a + b - SizeConst 1))) (go b)
+          _ -> ICon (mkSizeIdAt pos) (ICSize itInteger s)
+
+-- Replace any remaining `ICSize` occurrences mentioning `gvId` with expressions
+-- over `IVar lamIv` so a module-captured lane interface can be wrapped in an
+-- ICSymArray generating lambda `ILam lamIv itInteger laneIfc`.
+abstractGenVar :: Id -> Id -> HExpr -> G HExpr
+abstractGenVar gvId lamIv = go S.empty
+  where
+    go vis e@(IRefT _ ptr _ ref)
+      | S.member ptr vis = return e
+      | otherwise = do
+          free <- exprFreeOfSizeVar gvId e
+          if free
+            then return e
+            else do
+              cell <- getHeap ref
+              go (S.insert ptr vis) (heapCellToHExpr cell)
+    go _ e@(ICon ci (ICSize t sz))
+      | S.member gvId (freeSizeVars sz) =
+          let pos = getIdPosition ci
+              intE = sizeToIntExpr pos gvId lamIv sz
+          in  case t of
+                _ | t == itInteger -> return intE
+                ITAp (ITCon b _ _) wT | b == idBit ->
+                    return (IAps icPrimIntegerToBit [wT] [intE])
+                _ -> return e
+    go vis (IAps f ts es) = do
+        f' <- go vis f
+        es' <- mapM (go vis) es
+        return (IAps f' ts es')
+    go vis (ILam i t body)
+      | i == lamIv = return (ILam i t body)
+      | otherwise  = ILam i t <$> go vis body
+    go vis (ILAM i k body) = ILAM i k <$> go vis body
+    go vis (ICon i ic@(ICUndet { imVal = Just v })) = do
+        v' <- go vis v
+        return (ICon i (ic { imVal = Just v' }))
+    go vis e@(ICon _ (ICValue { iValDef = d })) = do
+        free <- exprFreeOfSizeVar gvId d
+        if free then return e else go vis d
+    go vis e@(ICon _ (ICLazyPack { lzOrig = o, lzApplied = a })) = do
+        free <- exprFreeOfSizeVar gvId o
+        if free then return e else go vis a
+    go vis e@(ICon _ (ICLazyUnpack { lzOrig = o, lzApplied = a })) = do
+        free <- exprFreeOfSizeVar gvId o
+        if free then return e else go vis a
+    go _ e = return e
+
+-- Transform a RegN/RegUN/RegA VModInfo into the aggregate Reg-array resource
+-- VModInfo used by ASchedule/AState:
+--   * read  CF read
+--   * read  SB write
+--   * write C  write   (conservative serialization of distinct writers)
+--   * write takes two inputs: D_IN (packed n*w) and LANE_EN (n-bit lane mask)
+mkGenStateArrayVModInfo :: String -> VModInfo -> VModInfo
+mkGenStateArrayVModInfo aggName vmi =
+    let mci  = methodConflictInfo (vSched vmi)
+        mci' = mci { sC = sC mci ++ sSBR mci, sSBR = [] }
+        sched' = (vSched vmi) { methodConflictInfo = mci' }
+        updField fld@(Method { vf_name = nm, vf_inputs = ins })
+          | getIdBaseString nm == "write" =
+              fld { vf_inputs = ins ++ [[(VName "LANE_EN", [])]] }
+        updField fld = fld
+        args' = Param (VName "len") : Param (VName "genvar") : vArgs vmi
+    in  vmi { vName   = VName aggName
+            , vArgs   = args'
+            , vFields = map updField (vFields vmi)
+            , vSched  = sched' }
+
+-- Build a 1-hot Bit#(len) lane enable mask `(zext(1'b1) :: Bit#(len)) << idx`.
+mkOneHotMaskExpr :: Position -> IType -> HExpr -> HExpr
+mkOneHotMaskExpr pos lenT idxIntE =
+    let oneLen = mkZextToWidth pos (ITNum 1) lenT (iMkLitAt pos itBit1 1)
+        idx32  = IAps icPrimIntegerToBit [ITNum 32] [idxIntE]
+    in  IAps icPrimSL [lenT, ITNum 32] [oneLen, idx32]
+
+-- Recognize a 1-hot lane mask produced by `mkOneHotMaskExpr` and recover
+-- the lane index `ASize` (static integer, symbolic size, or loop genvar).
+extractOneHotIdx :: HExpr -> G (Maybe ASize)
+extractOneHotIdx = go S.empty
+  where
+    peek vis e@(IRefT _ ptr _ ref)
+      | S.member ptr vis = return (e, vis)
+      | otherwise = do
+          cell <- getHeap ref
+          peek (S.insert ptr vis) (heapCellToHExpr cell)
+    peek vis (ICon _ (ICValue { iValDef = d })) = peek vis d
+    peek vis e = return (e, vis)
+
+    isZeroExpr vis e = do
+        (e', _) <- peek vis e
+        case e' of
+          ICon _ (ICInt { iVal = IntLit { ilValue = 0 } }) -> return True
+          _ -> return False
+
+    isOneExpr vis e = do
+        (e', vis') <- peek vis e
+        case e' of
+          ICon _ (ICInt { iVal = IntLit { ilValue = 1 } }) -> return True
+          IAps (ICon _ (ICPrim _ PrimSelect)) [_, ITNum 0, _] [inner] -> isOneExpr vis' inner
+          IAps (ICon _ (ICPrim _ PrimZeroExt)) _ [inner] -> isOneExpr vis' inner
+          IAps (ICon _ (ICPrim _ PrimConcat)) _ [hi, lo] -> do
+              z <- isZeroExpr vis' hi
+              if z then isOneExpr vis' lo else return False
+          IAps (ICon _ (ICPrim _ PrimExtract)) _ [inner, _, lo] -> do
+              (lo', _) <- peek vis' lo
+              case lo' of
+                ICon _ (ICInt { iVal = IntLit { ilValue = 0 } }) -> isOneExpr vis' inner
+                _ -> return False
+          _ -> return False
+
+    asIdxSz vis e = do
+        (e', _) <- peek vis e
+        case e' of
+          ICon _ (ICInt { iVal = IntLit { ilValue = k } }) -> return (Just (SizeConst k))
+          ICon _ (ICSize { iSizeVal = sz })                -> return (Just sz)
+          _                                                -> return Nothing
+
+    go vis e = do
+        (e', vis') <- peek vis e
+        case e' of
+          IAps (ICon _ (ICPrim _ PrimSL)) _ [baseE, shE] -> do
+              okBase <- isOneExpr vis' baseE
+              if okBase then asIdxSz vis' shE else return Nothing
+          -- Constant-folded shift by 0 (e.g. `1 << 0` -> `1`)
+          _ -> do
+              okOne <- isOneExpr vis' e'
+              return (if okOne then Just (SizeConst 0) else Nothing)

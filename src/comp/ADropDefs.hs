@@ -23,6 +23,8 @@ dVars = findAExprs dVarsE
 aDropDefs :: ASPackage -> ASPackage
 aDropDefs aspkg = aspkg { aspkg_values = defs' }
   where roots = dVars (aspkg_state_instances aspkg) ++
+                dVars (aspkg_gen_blocks aspkg) ++
+                concatMap genStateInputIds (aspkg_gen_blocks aspkg) ++
                 map fst (aspkg_outputs aspkg) ++
                 dVars (aspkg_foreign_calls aspkg) ++
                 aspkg_inlined_ports aspkg ++

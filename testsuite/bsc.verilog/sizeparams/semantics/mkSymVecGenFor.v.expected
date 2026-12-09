@@ -1,0 +1,1215 @@
+//
+//
+//
+// Ports:
+// Name                         I/O  size props
+// simdAdd                        O n * w
+// RDY_simdAdd                    O     1 const
+// mapInc                         O n * w
+// RDY_mapInc                     O     1 const
+// revVec                         O n * w
+// RDY_revVec                     O     1 const
+// genRamp                        O n * w
+// RDY_genRamp                    O     1 const
+// anyMatch                       O     1
+// RDY_anyMatch                   O     1 const
+// allNonZero                     O     1
+// RDY_allNonZero                 O     1 const
+// eqTransformed                  O     1
+// RDY_eqTransformed              O     1 const
+// redSum                         O     w
+// RDY_redSum                     O     1 const
+// redOr                          O     w
+// RDY_redOr                      O     1 const
+// redAnd                         O     w
+// RDY_redAnd                     O     1 const
+// redXor                         O     w
+// RDY_redXor                     O     1 const
+// redFoldl                       O     w
+// RDY_redFoldl                   O     1 const
+// redFoldr                       O     w
+// RDY_redFoldr                   O     1 const
+// redFoldl1                      O     w
+// RDY_redFoldl1                  O     1 const
+// redFoldr1                      O     w
+// RDY_redFoldr1                  O     1 const
+// redUSum                        O     w
+// RDY_redUSum                    O     1 const
+// redISum                        O     w
+// RDY_redISum                    O     1 const
+// redBoolOr                      O     1
+// RDY_redBoolOr                  O     1 const
+// redBoolAnd                     O     1
+// RDY_redBoolAnd                 O     1 const
+// RDY_writeAll                   O     1 const
+// RDY_writeLane                  O     1 const
+// RDY_writeLaneWide              O     1 const
+// readAll                        O n * w reg
+// RDY_readAll                    O     1 const
+// readInitRamp                   O n * w reg
+// RDY_readInitRamp               O     1 const
+// RDY_writeURegs                 O     1 const
+// readURegs                      O n * w reg
+// RDY_readURegs                  O     1 const
+// RDY_writeUninit                O     1 const
+// readUninit                     O n * w reg
+// RDY_readUninit                 O     1 const
+// RDY_writeAsync                 O     1 const
+// readAsync                      O n * w reg
+// RDY_readAsync                  O     1 const
+// RDY_shiftIn                    O     1 const
+// readShift                      O n * w reg
+// RDY_readShift                  O     1 const
+// RDY_loadCounters               O     1 const
+// readCounters                   O n * w reg
+// RDY_readCounters               O     1 const
+// CLK                            I     1 clock
+// RST_N                          I     1 reset
+// simdAdd_a                      I n * w
+// simdAdd_b                      I n * w
+// mapInc_a                       I n * w
+// revVec_a                       I n * w
+// genRamp_base                   I     w
+// anyMatch_a                     I n * w
+// anyMatch_target                I     w
+// allNonZero_a                   I n * w
+// eqTransformed_a                I n * w
+// eqTransformed_b                I n * w
+// redSum_a                       I n * w
+// redOr_a                        I n * w
+// redAnd_a                       I n * w
+// redXor_a                       I n * w
+// redFoldl_initv                 I     w
+// redFoldl_a                     I n * w
+// redFoldr_initv                 I     w
+// redFoldr_a                     I n * w
+// redFoldl1_a                    I n * w
+// redFoldr1_a                    I n * w
+// redUSum_a                      I n * w
+// redISum_a                      I n * w
+// redBoolOr_a                    I     n
+// redBoolAnd_a                   I     n
+// writeAll_v                     I n * w
+// writeLane_idx                  I     8
+// writeLane_v                    I     w
+// writeLaneWide_idx              I    70
+// writeLaneWide_v                I     w
+// writeURegs_v                   I n * w
+// writeUninit_v                  I n * w
+// writeAsync_v                   I n * w
+// shiftIn_din                    I     w
+// loadCounters_v                 I n * w
+// EN_writeAll                    I     1
+// EN_writeLane                   I     1
+// EN_writeLaneWide               I     1
+// EN_writeURegs                  I     1
+// EN_writeUninit                 I     1
+// EN_writeAsync                  I     1
+// EN_shiftIn                     I     1
+// EN_loadCounters                I     1
+//
+// Combinational paths from inputs to outputs:
+//   (simdAdd_a, simdAdd_b) -> simdAdd
+//   mapInc_a -> mapInc
+//   revVec_a -> revVec
+//   genRamp_base -> genRamp
+//   (anyMatch_a, anyMatch_target) -> anyMatch
+//   allNonZero_a -> allNonZero
+//   (eqTransformed_a, eqTransformed_b) -> eqTransformed
+//   redSum_a -> redSum
+//   redOr_a -> redOr
+//   redAnd_a -> redAnd
+//   redXor_a -> redXor
+//   (redFoldl_initv, redFoldl_a) -> redFoldl
+//   (redFoldr_initv, redFoldr_a) -> redFoldr
+//   redFoldl1_a -> redFoldl1
+//   redFoldr1_a -> redFoldr1
+//   redUSum_a -> redUSum
+//   redISum_a -> redISum
+//   redBoolOr_a -> redBoolOr
+//   redBoolAnd_a -> redBoolAnd
+//
+//
+// Size parameter requirements:
+//   TMin#(n - 1, w + w * (n - 2) - 4294967296) <= 0 (size expression must fit in Bit#(32))
+//   w <= 4294967295 (size expression must fit in Bit#(32))
+//   w * (n - 2) <= 4294967295 (size expression must fit in Bit#(32))
+//   n <= 4294967296 (size expression must fit in Bit#(32))
+//   w + w * (n - 1) <= 4294967296 (size expression must fit in Bit#(32))
+//   n >= 1 (required by module proviso)
+//   w >= TLog#(n) (size expression must fit in Bit#(w))
+//   w >= TLog#(n + 1) (size expression must fit in UInt#(w))
+//
+//
+
+`ifdef BSV_ASSIGNMENT_DELAY
+`else
+  `define BSV_ASSIGNMENT_DELAY
+`endif
+
+`ifdef BSV_POSITIVE_RESET
+  `define BSV_RESET_VALUE 1'b1
+  `define BSV_RESET_EDGE posedge
+`else
+  `define BSV_RESET_VALUE 1'b0
+  `define BSV_RESET_EDGE negedge
+`endif
+
+module mkSymVecGenFor(CLK,
+		      RST_N,
+
+		      simdAdd_a,
+		      simdAdd_b,
+		      simdAdd,
+		      RDY_simdAdd,
+
+		      mapInc_a,
+		      mapInc,
+		      RDY_mapInc,
+
+		      revVec_a,
+		      revVec,
+		      RDY_revVec,
+
+		      genRamp_base,
+		      genRamp,
+		      RDY_genRamp,
+
+		      anyMatch_a,
+		      anyMatch_target,
+		      anyMatch,
+		      RDY_anyMatch,
+
+		      allNonZero_a,
+		      allNonZero,
+		      RDY_allNonZero,
+
+		      eqTransformed_a,
+		      eqTransformed_b,
+		      eqTransformed,
+		      RDY_eqTransformed,
+
+		      redSum_a,
+		      redSum,
+		      RDY_redSum,
+
+		      redOr_a,
+		      redOr,
+		      RDY_redOr,
+
+		      redAnd_a,
+		      redAnd,
+		      RDY_redAnd,
+
+		      redXor_a,
+		      redXor,
+		      RDY_redXor,
+
+		      redFoldl_initv,
+		      redFoldl_a,
+		      redFoldl,
+		      RDY_redFoldl,
+
+		      redFoldr_initv,
+		      redFoldr_a,
+		      redFoldr,
+		      RDY_redFoldr,
+
+		      redFoldl1_a,
+		      redFoldl1,
+		      RDY_redFoldl1,
+
+		      redFoldr1_a,
+		      redFoldr1,
+		      RDY_redFoldr1,
+
+		      redUSum_a,
+		      redUSum,
+		      RDY_redUSum,
+
+		      redISum_a,
+		      redISum,
+		      RDY_redISum,
+
+		      redBoolOr_a,
+		      redBoolOr,
+		      RDY_redBoolOr,
+
+		      redBoolAnd_a,
+		      redBoolAnd,
+		      RDY_redBoolAnd,
+
+		      writeAll_v,
+		      EN_writeAll,
+		      RDY_writeAll,
+
+		      writeLane_idx,
+		      writeLane_v,
+		      EN_writeLane,
+		      RDY_writeLane,
+
+		      writeLaneWide_idx,
+		      writeLaneWide_v,
+		      EN_writeLaneWide,
+		      RDY_writeLaneWide,
+
+		      readAll,
+		      RDY_readAll,
+
+		      readInitRamp,
+		      RDY_readInitRamp,
+
+		      writeURegs_v,
+		      EN_writeURegs,
+		      RDY_writeURegs,
+
+		      readURegs,
+		      RDY_readURegs,
+
+		      writeUninit_v,
+		      EN_writeUninit,
+		      RDY_writeUninit,
+
+		      readUninit,
+		      RDY_readUninit,
+
+		      writeAsync_v,
+		      EN_writeAsync,
+		      RDY_writeAsync,
+
+		      readAsync,
+		      RDY_readAsync,
+
+		      shiftIn_din,
+		      EN_shiftIn,
+		      RDY_shiftIn,
+
+		      readShift,
+		      RDY_readShift,
+
+		      loadCounters_v,
+		      EN_loadCounters,
+		      RDY_loadCounters,
+
+		      readCounters,
+		      RDY_readCounters);
+  parameter [63 : 0] n = 1;
+  parameter [63 : 0] w = 1;
+  input  CLK;
+  input  RST_N;
+
+  // value method simdAdd
+  input  [n * w - 1 : 0] simdAdd_a;
+  input  [n * w - 1 : 0] simdAdd_b;
+  output [n * w - 1 : 0] simdAdd;
+  output RDY_simdAdd;
+
+  // value method mapInc
+  input  [n * w - 1 : 0] mapInc_a;
+  output [n * w - 1 : 0] mapInc;
+  output RDY_mapInc;
+
+  // value method revVec
+  input  [n * w - 1 : 0] revVec_a;
+  output [n * w - 1 : 0] revVec;
+  output RDY_revVec;
+
+  // value method genRamp
+  input  [w - 1 : 0] genRamp_base;
+  output [n * w - 1 : 0] genRamp;
+  output RDY_genRamp;
+
+  // value method anyMatch
+  input  [n * w - 1 : 0] anyMatch_a;
+  input  [w - 1 : 0] anyMatch_target;
+  output anyMatch;
+  output RDY_anyMatch;
+
+  // value method allNonZero
+  input  [n * w - 1 : 0] allNonZero_a;
+  output allNonZero;
+  output RDY_allNonZero;
+
+  // value method eqTransformed
+  input  [n * w - 1 : 0] eqTransformed_a;
+  input  [n * w - 1 : 0] eqTransformed_b;
+  output eqTransformed;
+  output RDY_eqTransformed;
+
+  // value method redSum
+  input  [n * w - 1 : 0] redSum_a;
+  output [w - 1 : 0] redSum;
+  output RDY_redSum;
+
+  // value method redOr
+  input  [n * w - 1 : 0] redOr_a;
+  output [w - 1 : 0] redOr;
+  output RDY_redOr;
+
+  // value method redAnd
+  input  [n * w - 1 : 0] redAnd_a;
+  output [w - 1 : 0] redAnd;
+  output RDY_redAnd;
+
+  // value method redXor
+  input  [n * w - 1 : 0] redXor_a;
+  output [w - 1 : 0] redXor;
+  output RDY_redXor;
+
+  // value method redFoldl
+  input  [w - 1 : 0] redFoldl_initv;
+  input  [n * w - 1 : 0] redFoldl_a;
+  output [w - 1 : 0] redFoldl;
+  output RDY_redFoldl;
+
+  // value method redFoldr
+  input  [w - 1 : 0] redFoldr_initv;
+  input  [n * w - 1 : 0] redFoldr_a;
+  output [w - 1 : 0] redFoldr;
+  output RDY_redFoldr;
+
+  // value method redFoldl1
+  input  [n * w - 1 : 0] redFoldl1_a;
+  output [w - 1 : 0] redFoldl1;
+  output RDY_redFoldl1;
+
+  // value method redFoldr1
+  input  [n * w - 1 : 0] redFoldr1_a;
+  output [w - 1 : 0] redFoldr1;
+  output RDY_redFoldr1;
+
+  // value method redUSum
+  input  [n * w - 1 : 0] redUSum_a;
+  output [w - 1 : 0] redUSum;
+  output RDY_redUSum;
+
+  // value method redISum
+  input  [n * w - 1 : 0] redISum_a;
+  output [w - 1 : 0] redISum;
+  output RDY_redISum;
+
+  // value method redBoolOr
+  input  [n - 1 : 0] redBoolOr_a;
+  output redBoolOr;
+  output RDY_redBoolOr;
+
+  // value method redBoolAnd
+  input  [n - 1 : 0] redBoolAnd_a;
+  output redBoolAnd;
+  output RDY_redBoolAnd;
+
+  // action method writeAll
+  input  [n * w - 1 : 0] writeAll_v;
+  input  EN_writeAll;
+  output RDY_writeAll;
+
+  // action method writeLane
+  input  [7 : 0] writeLane_idx;
+  input  [w - 1 : 0] writeLane_v;
+  input  EN_writeLane;
+  output RDY_writeLane;
+
+  // action method writeLaneWide
+  input  [69 : 0] writeLaneWide_idx;
+  input  [w - 1 : 0] writeLaneWide_v;
+  input  EN_writeLaneWide;
+  output RDY_writeLaneWide;
+
+  // value method readAll
+  output [n * w - 1 : 0] readAll;
+  output RDY_readAll;
+
+  // value method readInitRamp
+  output [n * w - 1 : 0] readInitRamp;
+  output RDY_readInitRamp;
+
+  // action method writeURegs
+  input  [n * w - 1 : 0] writeURegs_v;
+  input  EN_writeURegs;
+  output RDY_writeURegs;
+
+  // value method readURegs
+  output [n * w - 1 : 0] readURegs;
+  output RDY_readURegs;
+
+  // action method writeUninit
+  input  [n * w - 1 : 0] writeUninit_v;
+  input  EN_writeUninit;
+  output RDY_writeUninit;
+
+  // value method readUninit
+  output [n * w - 1 : 0] readUninit;
+  output RDY_readUninit;
+
+  // action method writeAsync
+  input  [n * w - 1 : 0] writeAsync_v;
+  input  EN_writeAsync;
+  output RDY_writeAsync;
+
+  // value method readAsync
+  output [n * w - 1 : 0] readAsync;
+  output RDY_readAsync;
+
+  // action method shiftIn
+  input  [w - 1 : 0] shiftIn_din;
+  input  EN_shiftIn;
+  output RDY_shiftIn;
+
+  // value method readShift
+  output [n * w - 1 : 0] readShift;
+  output RDY_readShift;
+
+  // action method loadCounters
+  input  [n * w - 1 : 0] loadCounters_v;
+  input  EN_loadCounters;
+  output RDY_loadCounters;
+
+  // value method readCounters
+  output [n * w - 1 : 0] readCounters;
+  output RDY_readCounters;
+
+  // signals for module outputs
+  wire [w - 1 : 0] redAnd,
+		   redFoldl,
+		   redFoldl1,
+		   redFoldr,
+		   redFoldr1,
+		   redISum,
+		   redOr,
+		   redSum,
+		   redUSum,
+		   redXor;
+  wire [n * w - 1 : 0] genRamp,
+		       mapInc,
+		       readAll,
+		       readAsync,
+		       readCounters,
+		       readInitRamp,
+		       readShift,
+		       readURegs,
+		       readUninit,
+		       revVec,
+		       simdAdd;
+  wire RDY_allNonZero,
+       RDY_anyMatch,
+       RDY_eqTransformed,
+       RDY_genRamp,
+       RDY_loadCounters,
+       RDY_mapInc,
+       RDY_readAll,
+       RDY_readAsync,
+       RDY_readCounters,
+       RDY_readInitRamp,
+       RDY_readShift,
+       RDY_readURegs,
+       RDY_readUninit,
+       RDY_redAnd,
+       RDY_redBoolAnd,
+       RDY_redBoolOr,
+       RDY_redFoldl,
+       RDY_redFoldl1,
+       RDY_redFoldr,
+       RDY_redFoldr1,
+       RDY_redISum,
+       RDY_redOr,
+       RDY_redSum,
+       RDY_redUSum,
+       RDY_redXor,
+       RDY_revVec,
+       RDY_shiftIn,
+       RDY_simdAdd,
+       RDY_writeAll,
+       RDY_writeAsync,
+       RDY_writeLane,
+       RDY_writeLaneWide,
+       RDY_writeURegs,
+       RDY_writeUninit,
+       allNonZero,
+       anyMatch,
+       eqTransformed,
+       redBoolAnd,
+       redBoolOr;
+
+  // inputs to muxes for submodule ports
+  wire [n - 1 : 0] MUX_regs$write_2__VAL_1, MUX_regs$write_2__VAL_2;
+  wire [n * w - 1 : 0] MUX_regs$write_1__VAL_1, MUX_regs$write_1__VAL_2;
+  wire MUX_regs$write_1__SEL_1, MUX_regs$write_1__SEL_2;
+
+  // remaining internal signals
+  reg [n - 1 : 0] regs$LANE_EN;
+  reg [n * w - 1 : 0] regs$D_IN;
+  wire [n : 0] _0_CONCAT_1__q6;
+  wire [n - 1 : 0] asyncR$LANE_EN,
+		   cnts$LANE_EN,
+		   ramp$LANE_EN,
+		   shreg$LANE_EN,
+		   uninit$LANE_EN,
+		   uregs$LANE_EN;
+  wire [w + n * w - 1 : 0] _0_CONCAT_shiftIn_din__q7,
+			   _0_CONCAT_writeLaneWide_v__q5,
+			   _0_CONCAT_writeLane_v__q4;
+  wire [n * w - 1 : 0] asyncR$D_IN,
+		       cnts$D_IN,
+		       ramp$D_IN,
+		       shreg$D_IN,
+		       uninit$D_IN,
+		       uregs$D_IN;
+  wire [63 : 0] _0_CONCAT_writeLane_idx_5_MUL_w_BITS_31_TO_0_6___d37,
+		writeLaneWide_idx_BITS_31_TO_0_8_MUL_w_BITS_31_ETC___d49;
+  wire [31 : 0] _0_CONCAT_writeLane_idx__q3,
+		w_BITS_31_TO_0__q2,
+		writeLaneWide_idx_BITS_31_TO_0__q1;
+  wire _0_CONCAT_writeLaneWide_idx_3_ULT_n_4___d45,
+       _0_CONCAT_writeLane_idx_0_ULT_n_1___d32,
+       asyncR$EN,
+       cnts$EN,
+       ramp$EN,
+       regs$EN,
+       shreg$EN,
+       uninit$EN,
+       uregs$EN;
+
+  // generate block declarations
+  wire [n * w - 1 : 0] regs$Q_OUT;
+  genvar gv_0_gi_0;
+  wire [n * w - 1 : 0] ramp$Q_OUT;
+  genvar gv_1_gi_1;
+  wire [n * w - 1 : 0] uregs$Q_OUT;
+  genvar gv_2_gi_2;
+  wire [n * w - 1 : 0] uninit$Q_OUT;
+  genvar gv_3_gi_3;
+  wire [n * w - 1 : 0] asyncR$Q_OUT;
+  genvar gv_4_gi_4;
+  wire [n * w - 1 : 0] shreg$Q_OUT;
+  genvar gv_5_gi_5;
+  wire [n * w - 1 : 0] cnts$Q_OUT;
+  genvar gv_6_gi_6;
+  wire [n - 1 : 0] gen_pack__d1;
+  genvar gv_7_gi_7;
+  wire [n * w - 1 : 0] gen_pack__d4;
+  genvar gv_8_gi_7;
+  wire [n - 1 : 0] gen_pack__d5;
+  genvar gv_9_gi_7;
+  wire [n * w - 1 : 0] gen_pack__d9;
+  genvar gv_10_gi_9;
+  wire [n * w - 1 : 0] gen_pack__d10;
+  genvar gv_11_gi_11;
+  wire [n * w - 1 : 0] gen_pack__d11;
+  genvar gv_12_gi_13;
+  wire [n * w - 1 : 0] gen_pack__d13;
+  genvar gv_13_gi_15;
+  wire [n - 1 : 0] gen_pack__d14;
+  genvar gv_14_gi_17;
+  wire [n - 1 : 0] gen_pack__d16;
+  genvar gv_15_gi_19;
+  wire [n - 1 : 0] gen_pack__d17;
+  genvar gv_16_gi_21;
+  wire [w - 1 : 0] gen_red__d18;
+  wire [w - 1 : 0] gen_red__d18_acc[0 : n - 1];
+  genvar gv_17_gi_22;
+  wire [w - 1 : 0] gen_red__d19;
+  wire [w - 1 : 0] gen_red__d19_acc[0 : n - 1];
+  genvar gv_18_gi_23;
+  wire [w - 1 : 0] gen_red__d20;
+  wire [w - 1 : 0] gen_red__d20_acc[0 : n - 1];
+  genvar gv_19_gi_24;
+  wire [w - 1 : 0] gen_red__d21;
+  wire [w - 1 : 0] gen_red__d21_acc[0 : n - 1];
+  genvar gv_20_gi_25;
+  wire [w - 1 : 0] gen_red__d22;
+  wire [w - 1 : 0] gen_red__d22_acc[0 : n];
+  genvar gv_21_gi_26;
+  wire [w - 1 : 0] gen_red__d23;
+  wire [w - 1 : 0] gen_red__d23_acc[0 : n];
+  genvar gv_22_gi_27;
+  wire [w - 1 : 0] gen_red__d24;
+  wire [w - 1 : 0] gen_red__d24_acc[0 : n - 1];
+  genvar gv_23_gi_28;
+  wire [w - 1 : 0] gen_red__d25;
+  wire [w - 1 : 0] gen_red__d25_acc[0 : n - 1];
+  genvar gv_24_gi_29;
+  wire [w - 1 : 0] gen_red__d26;
+  wire [w - 1 : 0] gen_red__d26_acc[0 : n - 1];
+  genvar gv_25_gi_30;
+  wire [w - 1 : 0] gen_red__d27;
+  wire [w - 1 : 0] gen_red__d27_acc[0 : n - 1];
+  genvar gv_26_gi_31;
+  wire gen_red__d28;
+  wire gen_red__d28_acc[0 : n - 1];
+  genvar gv_27_gi_32;
+  wire gen_red__d29;
+  wire gen_red__d29_acc[0 : n - 1];
+  genvar gv_28_gi_33;
+
+  // value method simdAdd
+  assign simdAdd = gen_pack__d9 ;
+  assign RDY_simdAdd = 1'd1 ;
+
+  // value method mapInc
+  assign mapInc = gen_pack__d10 ;
+  assign RDY_mapInc = 1'd1 ;
+
+  // value method revVec
+  assign revVec = gen_pack__d11 ;
+  assign RDY_revVec = 1'd1 ;
+
+  // value method genRamp
+  assign genRamp = gen_pack__d13 ;
+  assign RDY_genRamp = 1'd1 ;
+
+  // value method anyMatch
+  assign anyMatch = gen_pack__d14 != {n{1'b0}} ;
+  assign RDY_anyMatch = 1'd1 ;
+
+  // value method allNonZero
+  assign allNonZero = gen_pack__d16 == {n{1'b1}} ;
+  assign RDY_allNonZero = 1'd1 ;
+
+  // value method eqTransformed
+  assign eqTransformed = gen_pack__d17 == {n{1'b1}} ;
+  assign RDY_eqTransformed = 1'd1 ;
+
+  // value method redSum
+  assign redSum = gen_red__d18 ;
+  assign RDY_redSum = 1'd1 ;
+
+  // value method redOr
+  assign redOr = gen_red__d19 ;
+  assign RDY_redOr = 1'd1 ;
+
+  // value method redAnd
+  assign redAnd = gen_red__d20 ;
+  assign RDY_redAnd = 1'd1 ;
+
+  // value method redXor
+  assign redXor = gen_red__d21 ;
+  assign RDY_redXor = 1'd1 ;
+
+  // value method redFoldl
+  assign redFoldl = gen_red__d22 ;
+  assign RDY_redFoldl = 1'd1 ;
+
+  // value method redFoldr
+  assign redFoldr = gen_red__d23 ;
+  assign RDY_redFoldr = 1'd1 ;
+
+  // value method redFoldl1
+  assign redFoldl1 = gen_red__d24 ;
+  assign RDY_redFoldl1 = 1'd1 ;
+
+  // value method redFoldr1
+  assign redFoldr1 = gen_red__d25 ;
+  assign RDY_redFoldr1 = 1'd1 ;
+
+  // value method redUSum
+  assign redUSum = gen_red__d26 ;
+  assign RDY_redUSum = 1'd1 ;
+
+  // value method redISum
+  assign redISum = gen_red__d27 ;
+  assign RDY_redISum = 1'd1 ;
+
+  // value method redBoolOr
+  assign redBoolOr = gen_red__d28 ;
+  assign RDY_redBoolOr = 1'd1 ;
+
+  // value method redBoolAnd
+  assign redBoolAnd = gen_red__d29 ;
+  assign RDY_redBoolAnd = 1'd1 ;
+
+  // action method writeAll
+  assign RDY_writeAll = 1'd1 ;
+
+  // action method writeLane
+  assign RDY_writeLane = 1'd1 ;
+
+  // action method writeLaneWide
+  assign RDY_writeLaneWide = 1'd1 ;
+
+  // value method readAll
+  assign readAll = regs$Q_OUT ;
+  assign RDY_readAll = 1'd1 ;
+
+  // value method readInitRamp
+  assign readInitRamp = ramp$Q_OUT ;
+  assign RDY_readInitRamp = 1'd1 ;
+
+  // action method writeURegs
+  assign RDY_writeURegs = 1'd1 ;
+
+  // value method readURegs
+  assign readURegs = uregs$Q_OUT ;
+  assign RDY_readURegs = 1'd1 ;
+
+  // action method writeUninit
+  assign RDY_writeUninit = 1'd1 ;
+
+  // value method readUninit
+  assign readUninit = uninit$Q_OUT ;
+  assign RDY_readUninit = 1'd1 ;
+
+  // action method writeAsync
+  assign RDY_writeAsync = 1'd1 ;
+
+  // value method readAsync
+  assign readAsync = asyncR$Q_OUT ;
+  assign RDY_readAsync = 1'd1 ;
+
+  // action method shiftIn
+  assign RDY_shiftIn = 1'd1 ;
+
+  // value method readShift
+  assign readShift = shreg$Q_OUT ;
+  assign RDY_readShift = 1'd1 ;
+
+  // action method loadCounters
+  assign RDY_loadCounters = 1'd1 ;
+
+  // value method readCounters
+  assign readCounters = cnts$Q_OUT ;
+  assign RDY_readCounters = 1'd1 ;
+
+  // inputs to muxes for submodule ports
+  assign MUX_regs$write_1__SEL_1 =
+	     EN_writeLane && _0_CONCAT_writeLane_idx_0_ULT_n_1___d32 ;
+  assign MUX_regs$write_1__SEL_2 =
+	     EN_writeLaneWide && _0_CONCAT_writeLaneWide_idx_3_ULT_n_4___d45 ;
+  assign MUX_regs$write_1__VAL_1 =
+	     _0_CONCAT_writeLane_v__q4[n * w - 1:0] <<
+	     _0_CONCAT_writeLane_idx_5_MUL_w_BITS_31_TO_0_6___d37[31:0] ;
+  assign MUX_regs$write_1__VAL_2 =
+	     _0_CONCAT_writeLaneWide_v__q5[n * w - 1:0] <<
+	     writeLaneWide_idx_BITS_31_TO_0_8_MUL_w_BITS_31_ETC___d49[31:0] ;
+  assign MUX_regs$write_2__VAL_1 = _0_CONCAT_1__q6[n - 1:0] << writeLane_idx ;
+  assign MUX_regs$write_2__VAL_2 =
+	     _0_CONCAT_1__q6[n - 1:0] << writeLaneWide_idx[31:0] ;
+
+  // remaining internal signals
+  assign _0_CONCAT_1__q6 = { {n{1'b0}}, 1'd1 } ;
+  assign _0_CONCAT_shiftIn_din__q7 = { {(n * w){1'b0}}, shiftIn_din } ;
+  assign _0_CONCAT_writeLaneWide_idx_3_ULT_n_4___d45 =
+	     { 64'd0, writeLaneWide_idx } < { 70'd0, n } ;
+  assign _0_CONCAT_writeLaneWide_v__q5 =
+	     { {(n * w){1'b0}}, writeLaneWide_v } ;
+  assign _0_CONCAT_writeLane_idx_0_ULT_n_1___d32 =
+	     { 64'd0, writeLane_idx } < { 8'd0, n } ;
+  assign _0_CONCAT_writeLane_idx_5_MUL_w_BITS_31_TO_0_6___d37 =
+	     _0_CONCAT_writeLane_idx__q3 * w_BITS_31_TO_0__q2 ;
+  assign _0_CONCAT_writeLane_idx__q3 = { 24'd0, writeLane_idx } ;
+  assign _0_CONCAT_writeLane_v__q4 = { {(n * w){1'b0}}, writeLane_v } ;
+  assign asyncR$D_IN = writeAsync_v ;
+  assign asyncR$EN = EN_writeAsync ;
+  assign asyncR$LANE_EN = {n{1'b1}} ;
+  assign cnts$D_IN = EN_loadCounters ? loadCounters_v : gen_pack__d4 ;
+  assign cnts$EN =
+	     EN_loadCounters ||
+	     gen_pack__d1 != {n{1'b0}} && !EN_loadCounters ;
+  assign cnts$LANE_EN = EN_loadCounters ? {n{1'b1}} : gen_pack__d5 ;
+  assign ramp$D_IN = {(n * w){1'b0}} ;
+  assign ramp$EN = 1'b0 ;
+  assign ramp$LANE_EN = {n{1'b0}} ;
+  assign regs$EN =
+	     EN_writeLane && _0_CONCAT_writeLane_idx_0_ULT_n_1___d32 ||
+	     EN_writeLaneWide &&
+	     _0_CONCAT_writeLaneWide_idx_3_ULT_n_4___d45 ||
+	     EN_writeAll ;
+  assign shreg$D_IN =
+	     shreg$Q_OUT << w[31:0] | _0_CONCAT_shiftIn_din__q7[n * w - 1:0] ;
+  assign shreg$EN = EN_shiftIn ;
+  assign shreg$LANE_EN = {n{1'b1}} ;
+  assign uninit$D_IN = writeUninit_v ;
+  assign uninit$EN = EN_writeUninit ;
+  assign uninit$LANE_EN = {n{1'b1}} ;
+  assign uregs$D_IN = writeURegs_v ;
+  assign uregs$EN = EN_writeURegs ;
+  assign uregs$LANE_EN = {n{1'b1}} ;
+  assign w_BITS_31_TO_0__q2 = w[31:0] ;
+  assign writeLaneWide_idx_BITS_31_TO_0_8_MUL_w_BITS_31_ETC___d49 =
+	     writeLaneWide_idx_BITS_31_TO_0__q1 * w_BITS_31_TO_0__q2 ;
+  assign writeLaneWide_idx_BITS_31_TO_0__q1 = writeLaneWide_idx[31:0] ;
+  always@(MUX_regs$write_1__SEL_1 or
+	  MUX_regs$write_1__VAL_1 or
+	  MUX_regs$write_1__SEL_2 or
+	  MUX_regs$write_1__VAL_2 or EN_writeAll or writeAll_v)
+  begin
+    case (1'b1) // synopsys parallel_case
+      MUX_regs$write_1__SEL_1: regs$D_IN = MUX_regs$write_1__VAL_1;
+      MUX_regs$write_1__SEL_2: regs$D_IN = MUX_regs$write_1__VAL_2;
+      EN_writeAll: regs$D_IN = writeAll_v;
+      default: regs$D_IN =
+		   { {(n * w % 2){1'b0}},
+		     {(n * w / 2){2'b10}} } /* unspecified value */ ;
+    endcase
+  end
+  always@(MUX_regs$write_1__SEL_1 or
+	  MUX_regs$write_2__VAL_1 or
+	  MUX_regs$write_1__SEL_2 or MUX_regs$write_2__VAL_2 or EN_writeAll)
+  begin
+    case (1'b1) // synopsys parallel_case
+      MUX_regs$write_1__SEL_1: regs$LANE_EN = MUX_regs$write_2__VAL_1;
+      MUX_regs$write_1__SEL_2: regs$LANE_EN = MUX_regs$write_2__VAL_2;
+      EN_writeAll: regs$LANE_EN = {n{1'b1}};
+      default: regs$LANE_EN =
+		   { {(n % 2){1'b0}},
+		     {(n / 2){2'b10}} } /* unspecified value */ ;
+    endcase
+  end
+
+  // generate blocks
+
+  generate
+    for (gv_0_gi_0 = 0; gv_0_gi_0 < n; gv_0_gi_0 = gv_0_gi_0 + 1) begin : gen_0_regs
+      localparam [63 : 0] gi_0 = gv_0_gi_0;
+      RegN #(.width(w), .init({w{1'b0}})) regs_u(.CLK(CLK),
+						 .RST(RST_N),
+						 .D_IN(regs$D_IN[gi_0 *
+								 w +: w]),
+						 .EN(regs$EN &&
+						     regs$LANE_EN[gi_0]),
+						 .Q_OUT(regs$Q_OUT[gi_0 *
+								   w +: w]));
+    end
+  endgenerate
+
+  generate
+    for (gv_1_gi_1 = 0; gv_1_gi_1 < n; gv_1_gi_1 = gv_1_gi_1 + 1) begin : gen_1_ramp
+      localparam [63 : 0] gi_1 = gv_1_gi_1;
+      localparam [w + 63 : 0] gi_1___d6 = { {w{1'b0}}, gi_1 };
+      RegN #(.width(w), .init(gi_1___d6[w - 1:0])) ramp_u(.CLK(CLK),
+							  .RST(RST_N),
+							  .D_IN(ramp$D_IN[gi_1 *
+									  w +: w]),
+							  .EN(ramp$EN &&
+							      ramp$LANE_EN[gi_1]),
+							  .Q_OUT(ramp$Q_OUT[gi_1 *
+									    w +: w]));
+    end
+  endgenerate
+
+  generate
+    for (gv_2_gi_2 = 0; gv_2_gi_2 < n; gv_2_gi_2 = gv_2_gi_2 + 1) begin : gen_2_uregs
+      localparam [63 : 0] gi_2 = gv_2_gi_2;
+      localparam [w + 63 : 0] gi_2___d7 = { {w{1'b0}}, gi_2 };
+      localparam [w - 1 : 0] gi_2_BITS_w_MINUS_1_TO_0___d8 =
+	  gi_2___d7[w - 1:0];
+      RegN #(.width(w),
+	     .init(gi_2_BITS_w_MINUS_1_TO_0___d8 +
+		   { {(w - 1){1'b0}}, 1'b1 })) uregs_u(.CLK(CLK),
+						       .RST(RST_N),
+						       .D_IN(uregs$D_IN[gi_2 *
+									w +: w]),
+						       .EN(uregs$EN &&
+							   uregs$LANE_EN[gi_2]),
+						       .Q_OUT(uregs$Q_OUT[gi_2 *
+									  w +: w]));
+    end
+  endgenerate
+
+  generate
+    for (gv_3_gi_3 = 0; gv_3_gi_3 < n; gv_3_gi_3 = gv_3_gi_3 + 1) begin : gen_3_uninit
+      localparam [63 : 0] gi_3 = gv_3_gi_3;
+      RegUN #(.width(w)) uninit_u(.CLK(CLK),
+				  .D_IN(uninit$D_IN[gi_3 * w +: w]),
+				  .EN(uninit$EN && uninit$LANE_EN[gi_3]),
+				  .Q_OUT(uninit$Q_OUT[gi_3 * w +: w]));
+    end
+  endgenerate
+
+  generate
+    for (gv_4_gi_4 = 0; gv_4_gi_4 < n; gv_4_gi_4 = gv_4_gi_4 + 1) begin : gen_4_asyncR
+      localparam [63 : 0] gi_4 = gv_4_gi_4;
+      RegA #(.width(w), .init({w{1'b0}})) asyncR_u(.CLK(CLK),
+						   .RST(RST_N),
+						   .D_IN(asyncR$D_IN[gi_4 *
+								     w +: w]),
+						   .EN(asyncR$EN &&
+						       asyncR$LANE_EN[gi_4]),
+						   .Q_OUT(asyncR$Q_OUT[gi_4 *
+								       w +: w]));
+    end
+  endgenerate
+
+  generate
+    for (gv_5_gi_5 = 0; gv_5_gi_5 < n; gv_5_gi_5 = gv_5_gi_5 + 1) begin : gen_5_shreg
+      localparam [63 : 0] gi_5 = gv_5_gi_5;
+      RegN #(.width(w), .init({w{1'b0}})) shreg_u(.CLK(CLK),
+						  .RST(RST_N),
+						  .D_IN(shreg$D_IN[gi_5 *
+								   w +: w]),
+						  .EN(shreg$EN &&
+						      shreg$LANE_EN[gi_5]),
+						  .Q_OUT(shreg$Q_OUT[gi_5 *
+								     w +: w]));
+    end
+  endgenerate
+
+  generate
+    for (gv_6_gi_6 = 0; gv_6_gi_6 < n; gv_6_gi_6 = gv_6_gi_6 + 1) begin : gen_6_cnts
+      localparam [63 : 0] gi_6 = gv_6_gi_6;
+      RegN #(.width(w), .init({w{1'b0}})) cnts_u(.CLK(CLK),
+						 .RST(RST_N),
+						 .D_IN(cnts$D_IN[gi_6 *
+								 w +: w]),
+						 .EN(cnts$EN &&
+						     cnts$LANE_EN[gi_6]),
+						 .Q_OUT(cnts$Q_OUT[gi_6 *
+								   w +: w]));
+    end
+  endgenerate
+
+  generate
+    for (gv_7_gi_7 = 0; gv_7_gi_7 < n; gv_7_gi_7 = gv_7_gi_7 + 1) begin : gen_7_gen_pack__d1
+      localparam [63 : 0] gi_7 = gv_7_gi_7;
+      assign gen_pack__d1[gi_7] = cnts$Q_OUT[gi_7 * w +: w] != {w{1'b0}} ;
+    end
+  endgenerate
+
+  generate
+    for (gv_8_gi_7 = 0; gv_8_gi_7 < n; gv_8_gi_7 = gv_8_gi_7 + 1) begin : gen_8_gen_pack__d4
+      localparam [63 : 0] gi_7 = gv_8_gi_7;
+      assign gen_pack__d4[gi_7 * w +: w] =
+		 cnts$Q_OUT[gi_7 * w +: w] - { {(w - 1){1'b0}}, 1'b1 } ;
+    end
+  endgenerate
+
+  generate
+    for (gv_9_gi_7 = 0; gv_9_gi_7 < n; gv_9_gi_7 = gv_9_gi_7 + 1) begin : gen_9_gen_pack__d5
+      localparam [63 : 0] gi_7 = gv_9_gi_7;
+      assign gen_pack__d5[gi_7] = cnts$Q_OUT[gi_7 * w +: w] != {w{1'b0}} ;
+    end
+  endgenerate
+
+  generate
+    for (gv_10_gi_9 = 0; gv_10_gi_9 < n; gv_10_gi_9 = gv_10_gi_9 + 1) begin : gen_10_gen_pack__d9
+      localparam [63 : 0] gi_9 = gv_10_gi_9;
+      assign gen_pack__d9[gi_9 * w +: w] =
+		 simdAdd_a[gi_9 * w +: w] + simdAdd_b[gi_9 * w +: w] ;
+    end
+  endgenerate
+
+  generate
+    for (gv_11_gi_11 = 0; gv_11_gi_11 < n; gv_11_gi_11 = gv_11_gi_11 + 1) begin : gen_11_gen_pack__d10
+      localparam [63 : 0] gi_11 = gv_11_gi_11;
+      assign gen_pack__d10[gi_11 * w +: w] =
+		 mapInc_a[gi_11 * w +: w] + { {(w - 1){1'b0}}, 1'b1 } ;
+    end
+  endgenerate
+
+  generate
+    for (gv_12_gi_13 = 0; gv_12_gi_13 < n; gv_12_gi_13 = gv_12_gi_13 + 1) begin : gen_12_gen_pack__d11
+      localparam [63 : 0] gi_13 = gv_12_gi_13;
+      assign gen_pack__d11[gi_13 * w +: w] =
+		 revVec_a[w * (n - (gi_13 + 64'd1)) +: w] ;
+    end
+  endgenerate
+
+  generate
+    for (gv_13_gi_15 = 0; gv_13_gi_15 < n; gv_13_gi_15 = gv_13_gi_15 + 1) begin : gen_13_gen_pack__d13
+      localparam [63 : 0] gi_15 = gv_13_gi_15;
+      localparam [w + 63 : 0] gi_15___d12 = { {w{1'b0}}, gi_15 };
+      assign gen_pack__d13[gi_15 * w +: w] =
+		 genRamp_base + gi_15___d12[w - 1:0] ;
+    end
+  endgenerate
+
+  generate
+    for (gv_14_gi_17 = 0; gv_14_gi_17 < n; gv_14_gi_17 = gv_14_gi_17 + 1) begin : gen_14_gen_pack__d14
+      localparam [63 : 0] gi_17 = gv_14_gi_17;
+      assign gen_pack__d14[gi_17] =
+		 anyMatch_target ==
+		 anyMatch_a[gi_17 * w +: w] + { {(w - 1){1'b0}}, 1'b1 } ;
+    end
+  endgenerate
+
+  generate
+    for (gv_15_gi_19 = 0; gv_15_gi_19 < n; gv_15_gi_19 = gv_15_gi_19 + 1) begin : gen_15_gen_pack__d16
+      localparam [63 : 0] gi_19 = gv_15_gi_19;
+      assign gen_pack__d16[gi_19] =
+		 allNonZero_a[gi_19 * w +: w] + { {(w - 1){1'b0}}, 1'b1 } !=
+		 {w{1'b0}} ;
+    end
+  endgenerate
+
+  generate
+    for (gv_16_gi_21 = 0; gv_16_gi_21 < n; gv_16_gi_21 = gv_16_gi_21 + 1) begin : gen_16_gen_pack__d17
+      localparam [63 : 0] gi_21 = gv_16_gi_21;
+      assign gen_pack__d17[gi_21] =
+		 eqTransformed_a[gi_21 * w +: w] +
+		 { {(w - 1){1'b0}}, 1'b1 } ==
+		 eqTransformed_b[w * (n - (gi_21 + 64'd1)) +: w] ;
+    end
+  endgenerate
+
+  generate
+    for (gv_17_gi_22 = 0; gv_17_gi_22 < n; gv_17_gi_22 = gv_17_gi_22 + 1) begin : gen_17_gen_red__d18
+      localparam [63 : 0] gi_22 = gv_17_gi_22;
+      if (gi_22 == 0) begin : gen_17_gen_red__d18_init
+	assign gen_red__d18_acc[0] = redSum_a[gi_22 * w +: w] ;
+      end
+      else begin : gen_17_gen_red__d18_step
+	assign gen_red__d18_acc[gi_22] =
+		   gen_red__d18_acc[gi_22 - 1] + redSum_a[gi_22 * w +: w] ;
+      end
+    end
+  endgenerate
+
+  assign gen_red__d18 = gen_red__d18_acc[n - 1] ;
+
+  generate
+    for (gv_18_gi_23 = 0; gv_18_gi_23 < n; gv_18_gi_23 = gv_18_gi_23 + 1) begin : gen_18_gen_red__d19
+      localparam [63 : 0] gi_23 = gv_18_gi_23;
+      if (gi_23 == 0) begin : gen_18_gen_red__d19_init
+	assign gen_red__d19_acc[0] = redOr_a[gi_23 * w +: w] ;
+      end
+      else begin : gen_18_gen_red__d19_step
+	assign gen_red__d19_acc[gi_23] =
+		   gen_red__d19_acc[gi_23 - 1] | redOr_a[gi_23 * w +: w] ;
+      end
+    end
+  endgenerate
+
+  assign gen_red__d19 = gen_red__d19_acc[n - 1] ;
+
+  generate
+    for (gv_19_gi_24 = 0; gv_19_gi_24 < n; gv_19_gi_24 = gv_19_gi_24 + 1) begin : gen_19_gen_red__d20
+      localparam [63 : 0] gi_24 = gv_19_gi_24;
+      if (gi_24 == 0) begin : gen_19_gen_red__d20_init
+	assign gen_red__d20_acc[0] = redAnd_a[gi_24 * w +: w] ;
+      end
+      else begin : gen_19_gen_red__d20_step
+	assign gen_red__d20_acc[gi_24] =
+		   gen_red__d20_acc[gi_24 - 1] & redAnd_a[gi_24 * w +: w] ;
+      end
+    end
+  endgenerate
+
+  assign gen_red__d20 = gen_red__d20_acc[n - 1] ;
+
+  generate
+    for (gv_20_gi_25 = 0; gv_20_gi_25 < n; gv_20_gi_25 = gv_20_gi_25 + 1) begin : gen_20_gen_red__d21
+      localparam [63 : 0] gi_25 = gv_20_gi_25;
+      if (gi_25 == 0) begin : gen_20_gen_red__d21_init
+	assign gen_red__d21_acc[0] = redXor_a[gi_25 * w +: w] ;
+      end
+      else begin : gen_20_gen_red__d21_step
+	assign gen_red__d21_acc[gi_25] =
+		   gen_red__d21_acc[gi_25 - 1] ^ redXor_a[gi_25 * w +: w] ;
+      end
+    end
+  endgenerate
+
+  assign gen_red__d21 = gen_red__d21_acc[n - 1] ;
+  assign gen_red__d22_acc[0] = redFoldl_initv ;
+
+  generate
+    for (gv_21_gi_26 = 0; gv_21_gi_26 < n; gv_21_gi_26 = gv_21_gi_26 + 1) begin : gen_21_gen_red__d22
+      localparam [63 : 0] gi_26 = gv_21_gi_26;
+      assign gen_red__d22_acc[gi_26 + 1] =
+		 gen_red__d22_acc[gi_26] + redFoldl_a[gi_26 * w +: w] ;
+    end
+  endgenerate
+
+  assign gen_red__d22 = gen_red__d22_acc[n] ;
+  assign gen_red__d23_acc[0] = redFoldr_initv ;
+
+  generate
+    for (gv_22_gi_27 = 0; gv_22_gi_27 < n; gv_22_gi_27 = gv_22_gi_27 + 1) begin : gen_22_gen_red__d23
+      localparam [63 : 0] gi_27 = gv_22_gi_27;
+      assign gen_red__d23_acc[gi_27 + 1] =
+		 gen_red__d23_acc[gi_27] + redFoldr_a[gi_27 * w +: w] ;
+    end
+  endgenerate
+
+  assign gen_red__d23 = gen_red__d23_acc[n] ;
+
+  generate
+    for (gv_23_gi_28 = 0; gv_23_gi_28 < n; gv_23_gi_28 = gv_23_gi_28 + 1) begin : gen_23_gen_red__d24
+      localparam [63 : 0] gi_28 = gv_23_gi_28;
+      if (gi_28 == 0) begin : gen_23_gen_red__d24_init
+	assign gen_red__d24_acc[0] = redFoldl1_a[gi_28 * w +: w] ;
+      end
+      else begin : gen_23_gen_red__d24_step
+	assign gen_red__d24_acc[gi_28] =
+		   gen_red__d24_acc[gi_28 - 1] ^ redFoldl1_a[gi_28 * w +: w] ;
+      end
+    end
+  endgenerate
+
+  assign gen_red__d24 = gen_red__d24_acc[n - 1] ;
+
+  generate
+    for (gv_24_gi_29 = 0; gv_24_gi_29 < n; gv_24_gi_29 = gv_24_gi_29 + 1) begin : gen_24_gen_red__d25
+      localparam [63 : 0] gi_29 = gv_24_gi_29;
+      if (gi_29 == 0) begin : gen_24_gen_red__d25_init
+	assign gen_red__d25_acc[0] = redFoldr1_a[gi_29 * w +: w] ;
+      end
+      else begin : gen_24_gen_red__d25_step
+	assign gen_red__d25_acc[gi_29] =
+		   gen_red__d25_acc[gi_29 - 1] ^ redFoldr1_a[gi_29 * w +: w] ;
+      end
+    end
+  endgenerate
+
+  assign gen_red__d25 = gen_red__d25_acc[n - 1] ;
+
+  generate
+    for (gv_25_gi_30 = 0; gv_25_gi_30 < n; gv_25_gi_30 = gv_25_gi_30 + 1) begin : gen_25_gen_red__d26
+      localparam [63 : 0] gi_30 = gv_25_gi_30;
+      if (gi_30 == 0) begin : gen_25_gen_red__d26_init
+	assign gen_red__d26_acc[0] = redUSum_a[gi_30 * w +: w] ;
+      end
+      else begin : gen_25_gen_red__d26_step
+	assign gen_red__d26_acc[gi_30] =
+		   gen_red__d26_acc[gi_30 - 1] + redUSum_a[gi_30 * w +: w] ;
+      end
+    end
+  endgenerate
+
+  assign gen_red__d26 = gen_red__d26_acc[n - 1] ;
+
+  generate
+    for (gv_26_gi_31 = 0; gv_26_gi_31 < n; gv_26_gi_31 = gv_26_gi_31 + 1) begin : gen_26_gen_red__d27
+      localparam [63 : 0] gi_31 = gv_26_gi_31;
+      if (gi_31 == 0) begin : gen_26_gen_red__d27_init
+	assign gen_red__d27_acc[0] = redISum_a[gi_31 * w +: w] ;
+      end
+      else begin : gen_26_gen_red__d27_step
+	assign gen_red__d27_acc[gi_31] =
+		   gen_red__d27_acc[gi_31 - 1] + redISum_a[gi_31 * w +: w] ;
+      end
+    end
+  endgenerate
+
+  assign gen_red__d27 = gen_red__d27_acc[n - 1] ;
+
+  generate
+    for (gv_27_gi_32 = 0; gv_27_gi_32 < n; gv_27_gi_32 = gv_27_gi_32 + 1) begin : gen_27_gen_red__d28
+      localparam [63 : 0] gi_32 = gv_27_gi_32;
+      if (gi_32 == 0) begin : gen_27_gen_red__d28_init
+	assign gen_red__d28_acc[0] = redBoolOr_a[gi_32] ;
+      end
+      else begin : gen_27_gen_red__d28_step
+	assign gen_red__d28_acc[gi_32] =
+		   gen_red__d28_acc[gi_32 - 1] | redBoolOr_a[gi_32] ;
+      end
+    end
+  endgenerate
+
+  assign gen_red__d28 = gen_red__d28_acc[n - 1] ;
+
+  generate
+    for (gv_28_gi_33 = 0; gv_28_gi_33 < n; gv_28_gi_33 = gv_28_gi_33 + 1) begin : gen_28_gen_red__d29
+      localparam [63 : 0] gi_33 = gv_28_gi_33;
+      if (gi_33 == 0) begin : gen_28_gen_red__d29_init
+	assign gen_red__d29_acc[0] = redBoolAnd_a[gi_33] ;
+      end
+      else begin : gen_28_gen_red__d29_step
+	assign gen_red__d29_acc[gi_33] =
+		   gen_red__d29_acc[gi_33 - 1] & redBoolAnd_a[gi_33] ;
+      end
+    end
+  endgenerate
+
+  assign gen_red__d29 = gen_red__d29_acc[n - 1] ;
+endmodule  // mkSymVecGenFor
+

@@ -3,9 +3,11 @@ module AProofs (aCheckProofs) where
 
 import Control.Monad.State
 
+import Data.Maybe(mapMaybe)
 import Error(ErrorHandle)
 import Flags
 import ASyntax
+import ASyntaxUtil(genBlockOpaqueDefs, genStateArrayVInst)
 import ProofObligation
 import SAT(SATState, initSATState, checkEq, checkNotEq)
 import SizeDomain(mkReqDomain)
@@ -17,8 +19,9 @@ import PPrint
 aCheckProofs :: ErrorHandle -> Flags -> APackage -> IO (APackage, Bool)
 aCheckProofs errh flags amod = do
     let obs = apkg_proof_obligations amod
-        ds = apkg_local_defs amod
-        ss = apkg_state_instances amod
+        gbs = apkg_gen_blocks amod
+        ds = apkg_local_defs amod ++ concatMap genBlockOpaqueDefs gbs
+        ss = apkg_state_instances amod ++ mapMaybe genStateArrayVInst gbs
     let str = "aproofs_" ++ ppString (apkg_name amod)
         sd = mkReqDomain (apkg_size_params amod) (apkg_size_reqs amod)
     sat_state <- initSATState str errh flags True sd ds ss

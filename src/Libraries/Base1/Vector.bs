@@ -908,11 +908,16 @@ transposeLN l =
 --@    provisos (Monad#(m));
 --@ \end{libverbatim}
 mapM :: (Monad m) => (a -> m b) -> Vector n a -> m (Vector n b)
-mapM f (V v) = do
-    _velements :: List b
-    {-# hide #-}
-    _velements <- List.mapM f (Array.arrayToList v)
-    return (V (Array.listToArray _velements))
+mapM f (V v) =
+    if isStaticInteger (valueOf n)
+    then do _velements :: List b
+            {-# hide #-}
+            _velements <- List.mapM f (Array.arrayToList v)
+            return (V (Array.listToArray _velements))
+    else do _arr :: Array b
+            {-# hide #-}
+            _arr <- primArrayMapM f v
+            return (V _arr)
 
 --@
 --X@ Like {\te{mapM}} but throws away the resulting vector.
@@ -944,10 +949,16 @@ mapM_ f xs = do _ <- mapM f xs
 --@   provisos (Monad#(m));
 --@ \end{libverbatim}
 zipWithM :: (Monad m) => (a -> b -> m c) -> Vector n a -> Vector n b -> m (Vector n c)
-zipWithM f (V v1) (V v2) = do
-    {-# hide #-}
-    _velements <- List.zipWithM f (Array.arrayToList v1) (Array.arrayToList v2)
-    return (V (Array.listToArray _velements))
+zipWithM f (V v1) (V v2) =
+    if isStaticInteger (valueOf n)
+    then do {-# hide #-}
+            _velements <- List.zipWithM f (Array.arrayToList v1) (Array.arrayToList v2)
+            return (V (Array.listToArray _velements))
+    else do let gv :: Vector n Integer
+                gv = genVector
+            {-# hide #-}
+            _arr <- primArrayMapM (\i -> f (primArraySelect v1 i) (primArraySelect v2 i)) (flatten gv)
+            return (V _arr)
 
 --X@ Like {\te{zipWithM}} but throws away the resulting vector
 --@ \index{zipWithM\US@\te{zipWithM\US} (\te{Vector} function)}
@@ -1202,7 +1213,11 @@ vectorToArray (V arr) = arr
 --@ function Action joinActions (Vector#(vsize,Action) vactions);
 --@ \end{libverbatim}
 joinActions :: Vector n Action -> Action
-joinActions (V v) = List.joinActions (Array.arrayToList v)
+joinActions vec@(V v) =
+    if isStaticInteger (valueOf n)
+    then List.joinActions (Array.arrayToList v)
+    else case map toPrimAction vec of
+           V pa -> fromPrimAction (primArrayJoinActions pa)
 
 
 --@ Join a number of rules together.
@@ -1211,7 +1226,10 @@ joinActions (V v) = List.joinActions (Array.arrayToList v)
 --@ function Rules joinRules (Vector#(vsize,Rules) vrules);
 --@ \end{libverbatim}
 joinRules :: Vector n Rules -> Rules
-joinRules (V v) = List.joinRules (Array.arrayToList v)
+joinRules (V v) =
+    if isStaticInteger (valueOf n)
+    then List.joinRules (Array.arrayToList v)
+    else primArrayJoinRules v
 
 --@ Map a function, but pass an accumulator from head to tail.
 --@ \index{mapAccumL@\te{mapAccumL} (\te{Vector} function)}

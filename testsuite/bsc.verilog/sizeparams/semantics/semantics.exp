@@ -449,3 +449,37 @@ test_c_veri_bsv_modules SymVecReasoningReviewBSV {mkNegIndepCond mkNarrowTagUpd 
 foreach m {mkNegIndepCond mkNarrowTagUpd mkEmptyBoolFifo} {
     elaborate_verilog_defaults_pass $m
 }
+
+# =========================================================================
+# 20. Verilog generate-for lowering and Bluesim unrolling over symbolic-length
+#     Vectors (BSV + Classic BH, AGenPack, AGenReduce, AGenStateArray,
+#     lane-local rules, n = 1/4/5, w = 8/12/70, STP & -no-inline-reg)
+# =========================================================================
+
+test_c_veri_bsv_modules SymVecGenForBSV {mkSymVecGenFor}
+compare_compile_output SymVecGenForBSV.bsv
+compare_verilog_modules {mkSymVecGenFor sysSymVecGenForBSV}
+compare_bluesim_link_output sysSymVecGenForBSV
+elaborate_verilog_defaults_pass mkSymVecGenFor
+if { $vtest == 1 } {
+    find_regexp mkSymVecGenFor.v {  generate}
+    find_regexp mkSymVecGenFor.v {    for \(}
+}
+
+# Verify STP and -no-inline-reg also compile and elaborate cleanly.
+erase SymVecGenForBSV.bo
+compile_verilog_pass SymVecGenForBSV.bsv "" "-sat-stp"
+elaborate_verilog_defaults_pass mkSymVecGenFor
+erase SymVecGenForBSV.bo
+compile_verilog_pass SymVecGenForBSV.bsv "" "-no-inline-reg"
+elaborate_verilog_defaults_pass mkSymVecGenFor
+
+test_c_veri_bs_modules SymVecGenForBH {mkSymVecGenForBH}
+compare_compile_output SymVecGenForBH.bs
+compare_verilog_modules {mkSymVecGenForBH sysSymVecGenForBH}
+compare_bluesim_link_output sysSymVecGenForBH
+elaborate_verilog_defaults_pass mkSymVecGenForBH
+if { $vtest == 1 } {
+    find_regexp mkSymVecGenForBH.v {  generate}
+    find_regexp mkSymVecGenForBH.v {    for \(}
+}

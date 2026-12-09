@@ -107,7 +107,7 @@ import ErrorMonad(ErrorMonad(..), convErrorMonadToIO)
 import PFPrint
 import Flags(Flags)
 import ASyntax
-import ASyntaxUtil(argInputPorts)
+import ASyntaxUtil(argInputPorts, genStateArrayVInst, genBlockSyntheticDefs)
 import Error(internalError, EMsg, ErrMsg(..), ErrorHandle)
 import VModInfo(vPath, vFields, vArgs,
                 VPathInfo(..), VName(..), VFieldInfo(..),
@@ -117,7 +117,7 @@ import VModInfo(vPath, vFields, vArgs,
                 mkNamedEnable, mkNamedOutputs)
 import Pragma
 import Control.Monad(when)
-import Data.Maybe(isJust, isNothing, fromJust)
+import Data.Maybe(isJust, isNothing, fromJust, mapMaybe)
 import Data.List(partition, genericIndex, genericLength)
 import Id(unQualId, getIdBaseString)
 import Eval
@@ -376,8 +376,9 @@ aPathsPreSched errh flags apkg = do
       wi = apkg_external_wires apkg
       clks = concatMap snd (apkg_clock_domains apkg)
       rsts = map snd (apkg_reset_list apkg)
-      vs = apkg_state_instances apkg
-      ds = apkg_local_defs apkg
+      genBlocks = apkg_gen_blocks apkg
+      vs = apkg_state_instances apkg ++ mapMaybe genStateArrayVInst genBlocks
+      ds = apkg_local_defs apkg ++ concatMap genBlockSyntheticDefs genBlocks
       ors = apkg_rules apkg
       -- rt = apkg_schedule_pragmas apkg
       ifc = apkg_interface apkg
@@ -693,8 +694,9 @@ aPathsPreSched errh flags apkg = do
 
   -- add ifc_env elements one-by-one,
   -- bailing with an error if we ever need to combine
-  let env = foldr (uncurry (M.insertWith overlap_error)) def_map
-                  [ (i, [n]) | (i, n) <- ifc_env ]
+  let env0 = foldr (uncurry (M.insertWith overlap_error)) def_map
+                   [ (i, [n]) | (i, n) <- ifc_env ]
+      env  = M.union env0 (M.fromList [ (gv, []) | gv <- map genBlockGenVar genBlocks ])
 
   when trace_apaths $
     traceM ("env = " ++ ppReadable (M.toList env))

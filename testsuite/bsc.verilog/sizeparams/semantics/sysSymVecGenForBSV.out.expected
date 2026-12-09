@@ -1,0 +1,17 @@
+d4 simdAdd=44332211 mapInc=41312111 rev=10203040 ramp=53525150
+d4 predsT any=1 all=1 eq=1
+d4 reds sum=a0 or=70 and=00 xor=40 fl=a5 fr=a5 fl1=40 fr1=40 usum=10 isum=12 bor=1 band=0
+d4 init ramp=03020100 uregs=04030201
+d1 map=78 redSum=77 redFl=7a bor=1 band=1
+d4 predsF any=0 all=0 eq=0 bor=1 band=1
+step1 d4 regs=40302010 uregs=04030201 uninit=04030201 async=40302010 shift=000000aa cnts=02000301
+step1 d1 regs=77 shift=55 cnts=02
+step1 d70 regs=0300000000000000013fb72ea61d950c840123456789abcdef012
+step2 d4 regs=40fe2010 shift=0000aabb cnts=01000200
+step2 d1 cnts=01
+step2 d70 regs=0300000000000000013fb72ea61d950c840123456789abcdef012
+step3 d4 regs=40fe2010 shift=00aabbcc cnts=00000100
+step3 d1 cnts=00
+step3 d70 regs=0300000000000000010aaaaaeeef3333777523456789abcdef012
+d5 redSum=01f redOr=01f
+step4 d4 cnts=00000000

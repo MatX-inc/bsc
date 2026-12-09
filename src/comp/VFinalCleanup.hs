@@ -70,6 +70,9 @@ removeUnusedInsts flags package =
           os = aspkg_outputs package
           ios = aspkg_inouts package
           fs = aspkg_foreign_calls package
+          gbs = aspkg_gen_blocks package
+          genOutSet = S.fromList (concatMap genBlockOutIds gbs)
+          genRoots = aVars gbs ++ concatMap genStateInputIds gbs
 
           (cdefs,cinsts) = -- traces("conn outputs is: " ++ ppReadable markedConn) $
                            -- traces("conn package: " ++ ppReadable package ) $
@@ -86,6 +89,7 @@ removeUnusedInsts flags package =
                  then filter isPortOfConnectedInst sos
                  else sos
           isPortOfConnectedInst (i,_) =
+              S.member i genOutSet ||
               -- XXX This uses a hack (getRootName) to get the instance name
               (getRootName i) `S.member` (S.map (getIdString) cinsts)
 
@@ -95,7 +99,7 @@ removeUnusedInsts flags package =
           markedConn :: [AId]
           markedConn = (map fst os) ++ (map fst ios) ++
                        fires ++ instconn ++
-                       aVars fs ++ avdefs ++
+                       aVars fs ++ avdefs ++ genRoots ++
                        inlinedports ++ keepEvenUnused
           instconn   = if (removeUnusedMods flags)
                        then []

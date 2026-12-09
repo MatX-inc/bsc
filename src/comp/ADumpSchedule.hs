@@ -18,11 +18,12 @@ import Prelude hiding ((<>))
 
 import Control.Monad(unless, when, foldM)
 import System.IO(IOMode(..), hPutChar, hClose, stdout, hFlush)
-import Data.Maybe(fromMaybe)
+import Data.Maybe(fromMaybe, mapMaybe)
 import Data.List(delete, find)
 import qualified Data.Set as S
 
 import ASyntax
+import ASyntaxUtil(genBlockOpaqueDefs, genStateArrayVInst)
 import Error(internalError, showWarningList, getErrMsgTag, ErrMsg(..),
              ErrorHandle, bsWarning, emptyContext)
 import Id
@@ -130,8 +131,10 @@ aDumpSchedule errh flags pps prefix pkg aschedinfo = do
 
        ifc = apkg_interface pkg
        rs = apkg_rules pkg
+       gbs = apkg_gen_blocks pkg
        ds = apkg_local_defs pkg
-       ss = apkg_state_instances pkg
+       satDs = ds ++ concatMap genBlockOpaqueDefs gbs
+       ss = apkg_state_instances pkg ++ mapMaybe genStateArrayVInst gbs
 
    let methodDumpMap = genMethodDumpMap vSchedInfo ifc
        rulePredMap  = [(rid, p) | (ARule { arule_id = rid,
@@ -150,7 +153,7 @@ aDumpSchedule errh flags pps prefix pkg aschedinfo = do
    --
    let str = "dumpsched_" ++ ppString (apkg_name pkg)
        sd = mkReqDomain (apkg_size_params pkg) (apkg_size_reqs pkg)
-   sat_state0 <- initSATState str errh flags True sd ds ss
+   sat_state0 <- initSATState str errh flags True sd satDs ss
 
    -- function to fold over a list of pairs of a rule/method Id and
    -- its condition, returning a list of the bad Ids, threading the state
@@ -258,7 +261,7 @@ doShowSchedule errh flags prefix pkg
                               res -> res
               Nothing -> Nothing
 
-    let ds = apkg_local_defs pkg
+    let ds = apkg_local_defs pkg ++ concatMap genBlockOpaqueDefs (apkg_gen_blocks pkg)
 
     let modstr = getIdBaseString (apkg_name pkg)
     let schedName :: String

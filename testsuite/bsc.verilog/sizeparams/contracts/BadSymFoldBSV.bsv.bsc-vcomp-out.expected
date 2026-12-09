@@ -1,0 +1,14 @@
+checking package dependencies
+compiling BadSymFoldBSV.bsv
+code generation for mkBadSymFold starts
+Error: "Array.bsv", line 102, column 12: (G0143)
+  Folding a symbolic-length Vector with an unsupported reduction operator is
+  currently not supported with synthesized size parameters `n', `w'.
+  
+  Symbolic-length folds currently support associative additive/bitwise
+  reductions ((+), (|), (&), (^), (||), (&&)), or remove the synthesize
+  attribute so the module is specialized per call site.
+  During elaboration of the interface method `subFold' at "BadSymFoldBSV.bsv",
+  line 9, column 8.
+  During elaboration of `mkBadSymFold' at "BadSymFoldBSV.bsv", line 9, column
+  8.
