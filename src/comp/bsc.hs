@@ -83,7 +83,9 @@ import VModInfo(VPathInfo, VPort, VWireInfo(..), VArgInfo(..), VName(..))
 import Deriving(derive)
 import SymTab
 import MakeSymTab(mkSymTab, mkSymTabWithWarnings, cConvInst,
-                  getPackagesUsedInTypes)
+                  getPackagesUsedInTypes, convCQType)
+import Pred(Qual(..))
+import Subst(tv)
 import TypeCheck(cCtxReduceIO, cCtxReduceWrapperIO, cTypeCheck, cTypeCheckWrapper, mergeCATFCaches)
 import PoisonUtils(mkPoisonedCDefn)
 import GenSign(genUserSign, genEverythingSign)
@@ -100,7 +102,7 @@ import ISyntaxCheck(tCheckIPackage, tCheckIModule)
 import ISimplify(iSimplify)
 import BinUtil(BinMap, HashMap, readImports, replaceImportedSignatures)
 import GenBin(genBinFile)
-import GenWrap(genWrap, WrapInfo(..))
+import GenWrap(genWrap, checkGenWrapPostDerive, WrapInfo(..))
 import GenFuncWrap(genFuncWrap, addFuncWrap)
 import GenForeign(genForeign)
 import IExpand(iExpand)
@@ -412,6 +414,7 @@ compilePackage
     start flags DFsympostderiving
     symt11 <- mkSymTab errh mder
     t <- dump errh flags t DFsympostderiving dumpnames symt11
+    when generating $ checkGenWrapPostDerive errh flags symt11 gens
 
     -- Extract packages used in type constructors from the parsed package
     -- (before any transformations that might expand synonyms or change types)
@@ -740,7 +743,11 @@ genModule
 
     -- "run" it
     start flags DFexpanded
-    imod0 <- iExpand errh flags symt alldefs atf_cache fwrapper pps def
+    let orig_size_order =
+            case convCQType symt (orig_cqt wi) of
+              Right (_ :=> orig_t) -> [ v | TyVar v _ KNum <- tv orig_t ]
+              Left _               -> []
+    imod0 <- iExpand errh flags symt alldefs atf_cache fwrapper pps orig_size_order def
     iMCheck flags symt imod0 "expanded"
     t <- dump errh flags t DFexpanded dumpnames imod0
     when (showIESyntax flags) (putStrLnF (show imod0))
@@ -815,8 +822,7 @@ genModule
     start flags DFATS
     amod <- aConv errh pps flags imod_drop
     aCheck flags amod "ATS"
-    let (spErrs, spWarns) = chkSizeParamSupport flags pps amod
-    when (not (null spWarns)) $ bsWarning errh spWarns
+    let spErrs = chkSizeParamSupport flags pps amod
     when (not (null spErrs)) $ bsError errh spErrs
     t <- dump errh flags t DFATS dumpnames amod
     amod == amod `seq` return ()

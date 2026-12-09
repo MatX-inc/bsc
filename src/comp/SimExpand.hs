@@ -40,7 +40,9 @@ import Pragma(PProp(..), isAlwaysEn, isEnWhenRdy, RulePragma(..),
               getDefaultClockArg, getDefaultResetArg)
 import APrims(evalPrim, getOpSizes)
 import ASyntax
-import ASyntaxUtil(aSubst, aType, findAExprs, exprFold,
+import ASyntaxUtil(aSubst, aType, findAExprs, mapAExprs, exprFold,
+                   findATypes, mapATypes, substATypeSizes,
+                   aExprSubExprs, mapAExprWithType,
                    isCanonicalBitLit, maskToWidth, mkSizedLit)
 import AScheduleInfo
 import AUses(MethodId(..), UniqueUse(..), UseCond(..), RuleUses(..))
@@ -2565,11 +2567,9 @@ instantiateTemplates errh topname hiermap instmap filemap modinfos_used_by_name
                                           then if not (null (avi_size_args orig_avi))
                                                then let extra_errs =
                                                             [ (instPos,
-                                                               ESizeRequirementViolated child_name
-                                                                   (pname ++ " (unexpected size parameter)")
+                                                               ESizeParamMismatch child_name
                                                                    "extra size parameter argument (stale .ba file?)"
-                                                                   ("Module `" ++ child_name ++ "' does not declare size parameter `" ++ pname ++ "'.")
-                                                                   noPosition)
+                                                                   ("Module `" ++ child_name ++ "' does not declare size parameter `" ++ pname ++ "'."))
                                                             | (VName pname, _) <- avi_size_args orig_avi ]
                                                     in  ((addErrs extra_errs st_acc, work_acc), spec_avi)
                                                else if child_name `M.member` is_mods st_acc
@@ -2625,20 +2625,16 @@ instantiateTemplates errh topname hiermap instmap filemap modinfos_used_by_name
                       in  case M.lookup pname size_arg_map of
                             Nothing ->
                                 Left (instPos,
-                                      ESizeRequirementViolated child_name
-                                          (pname ++ " >= 0")
+                                      ESizeParamMismatch child_name
                                           "missing size parameter argument (stale .ba file?)"
-                                          ("Instantiation does not provide size parameter `" ++ pname ++ "'.")
-                                          (getPosition p))
+                                          ("Instantiation does not provide size parameter `" ++ pname ++ "'."))
                             Just sz ->
                                 case evalSizeConcrete parent_env sz of
                                   Left evalErr ->
                                       Left (instPos,
-                                            ESizeRequirementViolated child_name
-                                                (pname ++ " >= 0")
-                                                "size argument evaluation failed"
-                                                (formatSizeEvalError evalErr)
-                                                (getPosition p))
+                                            ESizeParamMismatch child_name
+                                                ("could not evaluate size parameter `" ++ pname ++ "'")
+                                                (formatSizeEvalError evalErr))
                                   Right v
                                     | v < 0 ->
                                         Left (instPos,
@@ -2652,11 +2648,9 @@ instantiateTemplates errh topname hiermap instmap filemap modinfos_used_by_name
                   pnames_set = S.fromList (map getIdBaseString ps)
                   extra_errs =
                       [ (instPos,
-                         ESizeRequirementViolated child_name
-                             (pname ++ " (unexpected size parameter)")
+                         ESizeParamMismatch child_name
                              "extra size parameter argument (stale .ba file?)"
-                             ("Module `" ++ child_name ++ "' does not declare size parameter `" ++ pname ++ "'.")
-                             noPosition)
+                             ("Module `" ++ child_name ++ "' does not declare size parameter `" ++ pname ++ "'."))
                       | pname <- M.keys size_arg_map
                       , not (S.member pname pnames_set) ]
 
@@ -2783,7 +2777,15 @@ classifyDefect instPos childName _ (SDNonPosLog defPos) =
 -- literals, or $clog2(0) calls reach Bluesim C++ code generation.
 validateSpecialized :: S.Set AId -> APackage -> [SpecDefect]
 validateSpecialized sizeParamSet apkg =
-    checkPkgTypes ++ checkPkgExprs
+    findATypes checkType apkg ++
+    concat [ checkSize sz | AAI_Inout _ sz <- apkg_inputs apkg ] ++
+    findAExprs walkExpr (apkg_interface apkg) ++
+    findAExprs walkExpr (apkg_rules apkg) ++
+    findAExprs walkExpr (apkg_local_defs apkg) ++
+    concatMap walkExpr nonSizeInstExprs ++
+    concatMap walkExpr proofExprs ++
+    concatMap walkExpr clkExprs ++
+    concatMap walkExpr rstExprs
   where
     checkSize (SizeConst n)
       | n < 0     = [SDNegativeWidth n]
@@ -2792,32 +2794,7 @@ validateSpecialized sizeParamSet apkg =
 
     checkType ty = concatMap checkSize (aTypeSizes ty)
 
-    checkAbsInput (AAI_Port (_, ty)) = checkType ty
-    checkAbsInput (AAI_Inout _ sz)   = checkSize sz
-    checkAbsInput _                  = []
-
-    checkInstTypes avi =
-        checkType (avi_type avi) ++
-        concat [ concatMap (concatMap checkType) ins ++
-                 maybe [] checkType men ++
-                 concatMap checkType outs
-               | (ins, men, outs) <- avi_meth_types avi ]
-
-    checkIFaceTypes ifc@(AIDef {}) =
-        concatMap (concatMap (checkType . snd)) (aif_inputs ifc) ++
-        checkType (adef_type (aif_value ifc))
-    checkIFaceTypes ifc@(AIAction {}) =
-        concatMap (concatMap (checkType . snd)) (aif_inputs ifc)
-    checkIFaceTypes ifc@(AIActionValue {}) =
-        concatMap (concatMap (checkType . snd)) (aif_inputs ifc) ++
-        checkType (adef_type (aif_value ifc))
-    checkIFaceTypes _ = []
-
-    checkPkgTypes =
-        concatMap checkAbsInput (apkg_inputs apkg) ++
-        concatMap checkInstTypes (apkg_state_instances apkg) ++
-        concatMap (checkType . adef_type) (apkg_local_defs apkg) ++
-        concatMap checkIFaceTypes (apkg_interface apkg)
+    walkExpr e = checkExpr e ++ concatMap walkExpr (aExprSubExprs e)
 
     checkExpr e =
         checkType (aType e) ++
@@ -2840,8 +2817,6 @@ validateSpecialized sizeParamSet apkg =
             | fn == clog2FunName && maskToWidth w1 (ilValue l1) == 0 -> [SDNonPosLog (getPosition oid)]
           _ -> []
 
-    walkExpr = exprFold (\e acc -> checkExpr e ++ acc) []
-
     -- Skip SizeParam entries in avi_iargs: those belong to grandchild templates
     -- and will be evaluated and stripped when the worklist visits this module.
     nonSizeInstExprs =
@@ -2851,9 +2826,7 @@ validateSpecialized sizeParamSet apkg =
         , not (isSizeParam vai) ]
 
     proofExprs =
-        concat [ case po of
-                   ProveEq e1 e2    -> [e1, e2]
-                   ProveNotEq e1 e2 -> [e1, e2]
+        concat [ case po of { ProveEq e1 e2 -> [e1, e2]; ProveNotEq e1 e2 -> [e1, e2] }
                | (po, _) <- apkg_proof_obligations apkg ]
 
     clkExprs =
@@ -2861,15 +2834,6 @@ validateSpecialized sizeParamSet apkg =
                | (_, clks) <- apkg_clock_domains apkg, c <- clks ]
 
     rstExprs = [ areset_wire r | (_, r) <- apkg_reset_list apkg ]
-
-    checkPkgExprs =
-        findAExprs walkExpr (apkg_interface apkg) ++
-        findAExprs walkExpr (apkg_rules apkg) ++
-        findAExprs walkExpr (apkg_local_defs apkg) ++
-        concatMap walkExpr nonSizeInstExprs ++
-        concatMap walkExpr proofExprs ++
-        concatMap walkExpr clkExprs ++
-        concatMap walkExpr rstExprs
 
 specializeABinModInfo :: String -> [AId] -> [Integer] -> ABinModInfo -> ABinModInfo
 specializeABinModInfo spec_name ps vals abi =
@@ -2923,12 +2887,7 @@ specializeAPackageWith spec_name ps vals apkg =
     nameEnv = M.fromList (zip (map getIdBaseString ps) vals)
 
     specType :: AType -> AType
-    specType (ATBit sz)         = ATBit (substSizeExpr sizeMap sz)
-    specType (ATString msz)     = ATString (fmap (substSizeExpr sizeMap) msz)
-    specType ATReal             = ATReal
-    specType (ATArray len ety)  = ATArray (substSizeExpr sizeMap len) (specType ety)
-    specType (ATTuple tys)      = ATTuple (map specType tys)
-    specType (ATAbstract i szs) = ATAbstract i (map (substSizeExpr sizeMap) szs)
+    specType = substATypeSizes sizeMap
 
     specIType :: M.Map String Integer -> IType -> IType
     specIType env = go
@@ -3092,141 +3051,58 @@ specializeAPackageWith spec_name ps vals apkg =
               _ -> expr'
 
     specExpr :: AExpr -> AExpr
-    specExpr (APrim oid ty op args) =
-        foldSpecPrim oid (specType ty) op (map specExpr args)
-    specExpr (AMethCall ty oid mid args) =
-        AMethCall (specType ty) oid mid (map specExpr args)
-    specExpr (AMethValue ty oid mid) =
-        AMethValue (specType ty) oid mid
-    specExpr (ATuple ty elems) =
-        ATuple (specType ty) (map specExpr elems)
-    specExpr (ATupleSel ty e idx) =
-        ATupleSel (specType ty) (specExpr e) idx
-    specExpr (ANoInlineFunCall ty oid fun args) =
-        ANoInlineFunCall (specType ty) oid fun (map specExpr args)
-    specExpr (AFunCall ty oid fname isC args) =
-        let ty'   = specType ty
-            args' = map specExpr args
-        in  case (fname, ty', map resolveConst args') of
-              (fn, ATBit (SizeConst w), [ASInt _ (ATBit (SizeConst w1)) l1]) | fn == clog2FunName ->
-                  let u = maskToWidth w1 (ilValue l1)
-                  in  if u > 0
-                      then mkSizedLit oid w (log2 u)
-                      else AFunCall ty' oid fname isC args'
-              _ -> AFunCall ty' oid fname isC args'
-    specExpr (ATaskValue ty oid fname isC cookie) =
-        ATaskValue (specType ty) oid fname isC cookie
-    specExpr (ASPort ty oid) =
-        ASPort (specType ty) oid
-    specExpr (ASParam ty oid) =
-        let ty' = specType ty
-        in  case M.lookup oid valMap of
+    specExpr = mapAExprWithType specType specNode
+      where
+        specNode (APrim oid ty' op args') = foldSpecPrim oid ty' op args'
+        specNode e@(AFunCall (ATBit (SizeConst w)) oid fname _ args')
+          | fname == clog2FunName
+          , [ASInt _ (ATBit (SizeConst w1)) l1] <- map resolveConst args'
+          , let u = maskToWidth w1 (ilValue l1)
+          , u > 0 = mkSizedLit oid w (log2 u)
+          | otherwise = e
+        specNode (ASParam ty' oid) =
+            case M.lookup oid valMap of
               Just val ->
                   case ty' of
-                    ATBit (SizeConst w) ->
-                        -- Leave any out-of-range narrowed size parameter unmasked
-                        -- so validateSpecialized catches it instead of silently truncating.
-                        ASInt defaultAId ty' (ilSizedDec w val)
-                    _ -> ASInt defaultAId ty' (ilDec val)
+                    -- Leave any out-of-range narrowed size parameter unmasked
+                    -- so validateSpecialized catches it instead of silently truncating.
+                    ATBit (SizeConst w) -> ASInt defaultAId ty' (ilSizedDec w val)
+                    _                   -> ASInt defaultAId ty' (ilDec val)
               Nothing -> ASParam ty' oid
-    specExpr (ASDef ty oid) =
-        ASDef (specType ty) oid
-    specExpr (ASInt oid ty lit) =
-        let ty' = specType ty
-        in  case ty' of
-              ATBit (SizeConst w) | ilValue lit < 0 ->
-                  -- Compiler-generated modular constant (e.g. aAllOnes = -1);
-                  -- canonicalize to unsigned [0, 2^w - 1].
-                  ASInt oid ty' (ilSizedHex w (maskToWidth w (ilValue lit)))
-              _ -> ASInt oid ty' lit
-    specExpr (ASReal oid ty rval) =
-        ASReal oid (specType ty) rval
-    specExpr (ASStr oid ty sval) =
-        ASStr oid (specType ty) sval
-    specExpr (ASAny ty mval) =
-        let ty' = specType ty
-        in  case (apkg_unspec_to apkg, ty', mval) of
-              (Just "A", ATBit (SizeConst w), Nothing) ->
-                  ASInt defaultAId ty' (ilSizedHex w (aaaa w))
-              (Just "0", ATBit (SizeConst w), Nothing) ->
-                  ASInt defaultAId ty' (ilSizedHex w 0)
-              (Just "1", ATBit (SizeConst w), Nothing) ->
-                  ASInt defaultAId ty' (ilSizedHex w ((2 ^ w) - 1))
-              _ -> ASAny ty' (fmap specExpr mval)
-    specExpr (ASClock ty clk) =
-        ASClock (specType ty) (specClock clk)
-    specExpr (ASReset ty rst) =
-        ASReset (specType ty) (specReset rst)
-    specExpr (ASInout ty iot) =
-        ASInout (specType ty) (specInout iot)
-    specExpr (AMGate ty oid clkid) =
-        AMGate (specType ty) oid clkid
+        specNode (ASInt oid ty'@(ATBit (SizeConst w)) lit)
+          | ilValue lit < 0 =
+              -- Compiler-generated modular constant (e.g. aAllOnes = -1);
+              -- canonicalize to unsigned [0, 2^w - 1].
+              ASInt oid ty' (ilSizedHex w (maskToWidth w (ilValue lit)))
+        specNode e@(ASAny ty'@(ATBit (SizeConst w)) Nothing) =
+            case apkg_unspec_to apkg of
+              Just "A" -> ASInt defaultAId ty' (ilSizedHex w (aaaa w))
+              Just "0" -> ASInt defaultAId ty' (ilSizedHex w 0)
+              Just "1" -> ASInt defaultAId ty' (ilSizedHex w ((2 ^ w) - 1))
+              _        -> e
+        specNode e = e
 
     specClock (AClock osc gate) = AClock (specExpr osc) (specExpr gate)
     specReset (AReset w)        = AReset (specExpr w)
     specInout (AInout w)        = AInout (specExpr w)
 
-    specAbsInput (AAI_Port (i, ty)) = AAI_Port (i, specType ty)
-    specAbsInput (AAI_Inout i sz)   = AAI_Inout i (substSizeExpr sizeMap sz)
-    specAbsInput ai                 = ai
+    specAbsInput (AAI_Inout i sz) = AAI_Inout i (substSizeExpr sizeMap sz)
+    specAbsInput ai               = mapATypes specType ai
 
     specInst avi =
-        avi { avi_type       = specType (avi_type avi)
-            , avi_meth_types = [ ( map (map specType) ins
-                                 , fmap specType men
-                                 , map specType outs
-                                 )
-                               | (ins, men, outs) <- avi_meth_types avi ]
-            , avi_port_types = M.map (specIType nameEnv) (avi_port_types avi)
+        (mapATypes specType avi)
+            { avi_port_types = M.map (specIType nameEnv) (avi_port_types avi)
             , avi_iargs      = map (resolveConst . specExpr) (avi_iargs avi)
             , avi_size_args  = [ (vn, substSizeExpr sizeMap sz)
                                | (vn, sz) <- avi_size_args avi ]
             }
 
-    specDef (ADef i ty e props) =
-        ADef i (specType ty) (specExpr e) props
+    specAction = mapATypes specType . mapAExprs specExpr
 
-    specAssump (AAssumption prop acts) =
-        AAssumption (specExpr prop) (map specAction acts)
-
-    specAction (ACall oid mid args) =
-        ACall oid mid (map specExpr args)
-    specAction (AFCall oid fun isC args assump) =
-        AFCall oid fun isC (map specExpr args) assump
-    specAction (ATaskAction oid fun isC cookie args temp vtyp assump) =
-        ATaskAction oid fun isC cookie (map specExpr args) temp (specType vtyp) assump
-
-    specRule r =
-        r { arule_pred    = specExpr (arule_pred r)
-          , arule_actions = map specAction (arule_actions r)
-          , arule_assumps = map specAssump (arule_assumps r)
-          }
-
-    specMethodInput = map (\(i, t) -> (i, specType t))
-
-    specIFace ifc@(AIDef {}) =
-        ifc { aif_inputs  = map specMethodInput (aif_inputs ifc)
-            , aif_pred    = specExpr (aif_pred ifc)
-            , aif_value   = specDef (aif_value ifc)
-            , aif_assumps = map specAssump (aif_assumps ifc)
-            }
-    specIFace ifc@(AIAction {}) =
-        ifc { aif_inputs = map specMethodInput (aif_inputs ifc)
-            , aif_pred   = specExpr (aif_pred ifc)
-            , aif_body   = map specRule (aif_body ifc)
-            }
-    specIFace ifc@(AIActionValue {}) =
-        ifc { aif_inputs = map specMethodInput (aif_inputs ifc)
-            , aif_pred   = specExpr (aif_pred ifc)
-            , aif_body   = map specRule (aif_body ifc)
-            , aif_value  = specDef (aif_value ifc)
-            }
-    specIFace ifc@(AIClock {}) =
-        ifc { aif_clock = specClock (aif_clock ifc) }
-    specIFace ifc@(AIReset {}) =
-        ifc { aif_reset = specReset (aif_reset ifc) }
-    specIFace ifc@(AIInout {}) =
-        ifc { aif_inout = specInout (aif_inout ifc) }
+    specIFace ifc@(AIClock {}) = ifc { aif_clock = specClock (aif_clock ifc) }
+    specIFace ifc@(AIReset {}) = ifc { aif_reset = specReset (aif_reset ifc) }
+    specIFace ifc@(AIInout {}) = ifc { aif_inout = specInout (aif_inout ifc) }
+    specIFace ifc              = mapATypes specType (mapAExprs specExpr ifc)
 
     specProofObl (ProveEq e1 e2, mf)    = (ProveEq (specExpr e1) (specExpr e2), mf)
     specProofObl (ProveNotEq e1 e2, mf) = (ProveNotEq (specExpr e1) (specExpr e2), mf)
@@ -3244,7 +3120,7 @@ specializeAPackageWith spec_name ps vals apkg =
                                               | (rid, r) <- apkg_reset_list apkg ]
                  , apkg_state_instances     = map specInst (apkg_state_instances apkg)
                  , apkg_local_defs          = spec_defs
-                 , apkg_rules               = map specRule (apkg_rules apkg)
+                 , apkg_rules               = map (mapATypes specType . mapAExprs specExpr) (apkg_rules apkg)
                  , apkg_interface           = map specIFace (apkg_interface apkg)
                  , apkg_proof_obligations   = map specProofObl (apkg_proof_obligations apkg)
                  }

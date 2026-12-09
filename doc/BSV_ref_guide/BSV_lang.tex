@@ -3230,36 +3230,46 @@ parameters are all numeric types can be synthesized \emph{as is}:
 
 \begin{verbatim}
    (* synthesize *)
-   module mkGCD (ArithIO#(Bit#(size_t)));
+   module mkGCD (ArithIO#(Bit#(size_t)))
+       provisos (Add#(1, _s, size_t));
    ...
    endmodule
 \end{verbatim}
 
+(Standard library state constructors such as \te{mkReg}, \te{mkRegU}, and
+\te{mkFIFO} test \te{valueOf(n) == 0} during elaboration to elide zero-width
+hardware; adding \te{Add\#(1, \_s, size\_t)} tells the compiler that
+\te{size\_t} is non-zero.  Compound types whose packed width is already
+structurally positive, such as \te{Bit\#(TAdd\#(w, 1))} or
+\te{Maybe\#(Bit\#(w))}, do not need an extra proviso.)
+
 The compiler generates a single {\veri} module \texttt{mkGCD}.  Each
-numeric type parameter becomes a {\veri} parameter with the same name
-(we call these \emph{size parameters}), and the widths of ports,
+independent numeric type parameter becomes a 64-bit {\veri} parameter with
+the same name (we call these \emph{size parameters}; parameters equated by
+\te{NumEq} fold into a single {\veri} parameter), and the widths of ports,
 registers and wires are expressions over the size parameters:
 
 \begin{verbatim}
    // Size parameter requirements:
-   //   size_t >= 1 (hardware primitive width must be at least 1 bit)
+   //   size_t <= 4294967295 (size expression must fit in Bit#(32))
+   //   size_t >= 1 (TSub operand must be in domain)
    module mkGCD(CLK,
                 RST_N,
 
-                start_num1,
-                start_num2,
+                start_x,
+                start_y,
                 EN_start,
                 RDY_start,
 
                 result,
                 RDY_result);
-     parameter size_t = 1;
+     parameter [63 : 0] size_t = 1;
      input  CLK;
      input  RST_N;
 
      // action method start
-     input  [size_t - 1 : 0] start_num1;
-     input  [size_t - 1 : 0] start_num2;
+     input  [size_t - 1 : 0] start_x;
+     input  [size_t - 1 : 0] start_y;
      input  EN_start;
      output RDY_start;
 
@@ -3272,14 +3282,16 @@ registers and wires are expressions over the size parameters:
 When another synthesized module instantiates \texttt{mkGCD}, the compiler
 supplies the sizes in the instantiation.  For example, an instance that
 provides \texttt{ArithIO\#(Bit\#(32))} is generated as
-\verb|mkGCD #(.size_t(32'd32)) the_gcd(...)|.  If the instantiating
+\verb|mkGCD #(.size_t(64'd32)) the_gcd(...)|.  If the instantiating
 module is itself size-parameterized, the value is an expression over its
 own size parameters, such as \verb|mkLeaf #(.n(a * b))|.  Each size
 parameter's default value in the generated {\veri} is chosen to satisfy
 the module's recorded numeric requirements (for example \texttt{1} when
 only $w \ge 1$ is required, or larger when literals or bit slices demand a
 wider minimum); when the module is instantiated from hand-written {\veri},
-an explicit value should always be given for every size parameter.
+an explicit value should always be given for every size parameter.  Note
+that modules whose widths or expressions use \te{TLog} emit \te{\$clog2}
+in {\veri}, which requires a Verilog-2005 (IEEE 1364-2005) or later tool.
 
 A value parameter (Section \ref{sec-module-decl}) may have a type that
 depends on a size parameter: \verb|parameter Bit#(w) init| becomes the
@@ -3299,14 +3311,19 @@ The following can be used in a size-parameterized synthesized module:
   parameters;
 \item the numeric type functions \te{TAdd}, \te{TSub}, \te{TMul},
   \te{TDiv}, \te{TLog}, \te{TExp}, \te{TMax} and \te{TMin} applied to the
-  size parameters, both in types and in \te{valueOf};
+  size parameters, both in types and in \te{valueOf}.  When a pointer
+  width uses \te{TLog\#(n)} and must support $n = 1$, write
+  \te{Bit\#(TMax\#(1, TLog\#(n)))} so the port or register width stays at
+  least 1 bit (otherwise \te{TLog\#(n) >= 1} records $n \ge 2$);
 \item the numeric provisos \te{Add}, \te{Mul}, \te{Div}, \te{Log},
   \te{Max}, \te{Min} and \te{NumEq}.  A proviso may introduce another
   numeric type variable only if the size parameters determine its value;
   for example \te{k} in \te{Add\#(1, k, w)} is \te{w - 1};
 \item expressions that use the value of a size parameter, such as
-  \te{fromInteger(valueOf(w))}, in arithmetic, constants and register
-  initial values;
+  \te{fromInteger(valueOf(w))}, in ring arithmetic (\te{+}, \te{-},
+  \te{*}), constants and register initial values.  To compare a size
+  parameter at run time in hardware, convert it to a bit vector first,
+  for example \te{Bit\#(32) wv = fromInteger(valueOf(w));};
 \item rule and method conditions that compare values of symbolic width;
 \item instantiating other size-parameterized synthesized modules at sizes
   that are expressions over the size parameters.
@@ -3333,15 +3350,22 @@ The following are currently not supported for synthesized
 size-parameterized modules:
 \begin{itemize}
 \item type parameters that are not numeric, provisos other than the
-  numeric provisos listed above, and interface methods whose types are
-  themselves polymorphic (error T0043);
+  numeric provisos listed above (for example \te{Bits\#(Req\#(w), sz)};
+  compute the packed size via \te{SizeOf\#(Req\#(w))} or numeric provisos
+  instead), phantom numeric parameters that do not determine any port or
+  interface width, \te{Vector\#(n, Sub)} subinterfaces of non-constant
+  length, and interface methods whose types are themselves polymorphic
+  (error T0043);
 \item numeric type variables in provisos whose values the size
   parameters do not determine (error T0079), such as \te{k1} and
   \te{k2} in \te{Add\#(k1, k2, w)};
-\item elaboration-time decisions that depend on the value of a size
-  parameter (error G0142): for example an \te{if} or \te{case} on
-  \te{valueOf(w)} that chooses which state elements or rules to create,
-  a static \te{for} loop whose bound depends on \te{valueOf(w)}, or a
+\item elaboration-time expressions and decisions that depend on the value
+  of a size parameter unless determined by the module's provisos (error
+  G0142): any \te{Integer} comparison (\te{==}, \te{<}, \te{<=}, etc.) on
+  \te{valueOf(w)}, runtime \te{Integer} \te{div}/\te{mod}/\te{quot}/\te{rem}
+  over \te{valueOf(w)} (use \te{valueOf(TDiv\#(...))} or convert to
+  \te{Bit\#(k)} first), \te{String} formatting of \te{valueOf(w)}, a
+  static \te{for} loop whose bound depends on \te{valueOf(w)}, or a
   \te{Vector\#(w, Reg\#(t))} of state.  As with the \te{parameter}
   keyword (Section \ref{sec-module-decl}), such structural decisions are
   currently taken by {\bsc} during elaboration and cannot be postponed
@@ -3351,11 +3375,11 @@ size-parameterized modules:
   top-level wrapper module that fixes its sizes;
 \item calling a polymorphic \te{import "BDPI"} function at a symbolic
   width with \te{-use-dpi} (omit \te{-use-dpi} or wrap with fixed widths),
-  classic \te{foreign} {\veri} functions at symbolic widths, dynamic
-  indexing into an array with a symbolic index width, the
-  \te{bit\_blast} attribute, and the \te{-synthesize} pass (error G0143);
-  the \te{-ddumpLambdaCalculus} and \te{-ddumpSAL} dumps emit warning
-  G0144 and are skipped;
+  classic \te{foreign} {\veri} functions with a port list at symbolic
+  widths, dynamic indexing into a \te{Vector} with a symbolic index width
+  or symbolic length, the \te{bit\_blast} attribute, and the
+  \te{-synthesize} pass (error G0143); the \te{-ddumpLambdaCalculus} and
+  \te{-ddumpSAL} dumps emit warning G0144 and are skipped;
 \item name clashes between a size parameter and a module parameter, port,
   or internal net (errors P0183, P0184, G0107, G0027), or a Bluesim
   specialization name \texttt{<mod>\_s\_<sizes>} colliding with an

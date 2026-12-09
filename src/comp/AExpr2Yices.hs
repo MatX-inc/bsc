@@ -15,7 +15,6 @@ module AExpr2Yices(
 import Control.Monad(when)
 import Control.Monad.State(StateT, runStateT, liftIO,
                            gets, get, put, modify)
-import Data.Bits(shiftL)
 import qualified Data.Map as M
 import qualified Yices as Y
 import Data.Word(Word32)
@@ -33,9 +32,9 @@ import PFPrint
 import Util(itos, map_insertMany, makePairs)
 import TopUtils(withElapsed)
 import AExpr2Util(getSingleMethodOutputPort, getMethodOutputPortAt,
-                  satSymMaxTerms,
-                  satSymWidthAndCap, satLitFitsCap, satNegLitLowerBound,
-                  satPrimIsStructural, isConcreteAType)
+                  SymSatState, initSymSatState, symSatValid, symSatWidthAndCap,
+                  satLookupOrCreate, satConvIntLit, satBitSize, satConcreteWidth,
+                  satArrayMaxIdx, satPrimUsesConcreteOrStructural)
 
 import Debug.Trace(traceM)
 import IOUtil(progArgs)
@@ -59,8 +58,7 @@ initYState str flags doHardFail sd ds avis rs = do
   return (YState { context = ctx,
                    --flags = flags,
                    hardFail = doHardFail,
-                   sizeDomain = sd,
-                   symWidths = M.empty,
+                   symState = initSymSatState sd,
 
                    defMap = M.fromList [(i,d) | d@(ADef i _ _ _) <- ds],
                    ruleMap = M.fromList [(i,r) | r@(i,_,_) <- rs],
@@ -70,12 +68,8 @@ initYState str flags doHardFail sd ds avis rs = do
 
                    anyId = 0,
                    unknownId = 0,
-                   portId = 0,
-                   paramId = 0,
 
                    defYExprMap = M.empty,
-                   portYExprMap = M.empty,
-                   paramYExprMap = M.empty,
                    expYExprMap = M.empty
                  })
 
@@ -339,8 +333,7 @@ data YState =
                context       :: Y.Context,
                --flags         :: Flags,
                hardFail      :: Bool,
-               sizeDomain    :: ReqDomain,
-               symWidths     :: M.Map ASize (Integer, Integer),
+               symState      :: SymSatState Y.Expr YType,
 
                defMap        :: M.Map AId ADef,
                ruleMap       :: M.Map ARuleId RuleTriple,
@@ -349,12 +342,8 @@ data YState =
 
                anyId         :: Integer,
                unknownId     :: Integer,
-               portId        :: Integer,
-               paramId       :: Integer,
 
                defYExprMap   :: M.Map AId (Y.Expr, YType),
-               portYExprMap  :: M.Map (AId, ASize) (Y.Expr, YType),
-               paramYExprMap :: M.Map (AId, ASize) (Y.Expr, YType),
                -- for expressions which we treat as variables
                expYExprMap   :: M.Map AExpr (Y.Expr, YType)
               }
@@ -393,24 +382,14 @@ addToDefMap d res = do
         dmap' = M.insert d res dmap
     put (s { defYExprMap = dmap' })
 
-addToPortMap :: (AId, ASize) -> (Y.Expr, YType) -> YM ()
-addToPortMap p res = do
-    s <- get
-    let pmap = portYExprMap s
-        pmap' = M.insert p res pmap
-    put (s { portYExprMap = pmap' })
+getSymY :: YM (SymSatState Y.Expr YType)
+getSymY = gets symState
 
-addToParamMap :: (AId, ASize) -> (Y.Expr, YType) -> YM ()
-addToParamMap p res = do
-    s <- get
-    let pmap = paramYExprMap s
-        pmap' = M.insert p res pmap
-    put (s { paramYExprMap = pmap' })
+putSymY :: SymSatState Y.Expr YType -> YM ()
+putSymY ss = modify (\st -> st { symState = ss })
 
 symCompressionValid :: YM Bool
-symCompressionValid = gets $ \s ->
-    M.null (symWidths s) ||
-    (portId s + paramId s + unknownId s + anyId s) <= satSymMaxTerms
+symCompressionValid = gets $ \s -> symSatValid (anyId s) (unknownId s) (symState s)
 
 addToProofMap :: AExpr -> AExpr -> Y.Status -> YM()
 addToProofMap e1 e2 res = do
@@ -442,22 +421,6 @@ getUnknownName = do
     let n = unknownId s
     let str = "__unknown_" ++ itos n
     put (s { unknownId = n + 1})
-    return str
-
-getPortName :: YM String
-getPortName = do
-    s <- get
-    let n = portId s
-    let str = "__port_" ++ itos n
-    put (s { portId = n + 1 })
-    return str
-
-getParamName :: YM String
-getParamName = do
-    s <- get
-    let n = paramId s
-    let str = "__param_" ++ itos n
-    put (s { paramId = n + 1 })
     return str
 
 {-
@@ -543,17 +506,12 @@ toBits :: (Y.Expr, YType) -> YM (Y.Expr, YType)
 toBits res@(_, YBits _) = return res
 toBits res = convType (Just (YBits 1)) res
 
-solverWidthAndCap :: ASize -> YM (Maybe Integer, Integer)
-solverWidthAndCap (SizeConst n) = return (Nothing, n)
-solverWidthAndCap sz = do
-    sd <- gets sizeDomain
-    wmap <- gets symWidths
-    let (cap, sw, wmap') = satSymWidthAndCap sd wmap sz
-    modify (\st -> st { symWidths = wmap' })
-    return (Just cap, sw)
-
 solverWidth :: ASize -> YM Integer
-solverWidth sz = snd <$> solverWidthAndCap sz
+solverWidth sz = do
+    s0 <- getSymY
+    let ((_, w), s1) = symSatWidthAndCap sz s0
+    putSymY s1
+    return w
 
 -- This is needed because we pass an expected type that includes the width,
 -- rather than just saying whether we expect Bits or Bool (with no size)
@@ -577,30 +535,19 @@ convAExpr2YExpr (Just YBool) (ASInt _ (ATBit (SizeConst 1)) (IntLit _ _ ilValue)
                                              ppReadable ilValue)
     return (ye, YBool)
 convAExpr2YExpr _ (ASInt _ (ATBit width_sz) (IntLit _ _ ilValue)) = do
-    (mcap, width) <- solverWidthAndCap width_sz
     when traceConv $ traceM("conv IntLit " ++ itos ilValue)
-    case mcap of
-      Nothing -> do
-        ye <- liftIO $ Y.mkBVConstantFromInteger width ilValue
-        return (ye, YBits width)
-      Just cap
-        | satLitFitsCap cap ilValue -> do
-            ye <- liftIO $ Y.mkBVConstantFromInteger width ilValue
-            return (ye, YBits width)
-        | otherwise -> do
-            let key = ASInt defaultAId (ATBit (normSizeExpr width_sz)) (ilDec ilValue)
-            emap <- gets expYExprMap
-            let isNew = M.notMember key emap
-            res@(ye, _) <- addUnknownExpr Nothing key width
-            when isNew $
-                case satNegLitLowerBound cap ilValue of
-                  Just lb | lb > 0 -> do
-                    ctx <- gets context
-                    ylb <- liftIO $ Y.mkBVConstantFromInteger width lb
-                    yge <- liftIO $ Y.mkBVLe ylb ye
-                    liftIO $ Y.assert ctx yge
-                  _ -> return ()
-            return res
+    satConvIntLit width_sz ilValue getSymY putSymY
+      (\w v -> do { ye <- liftIO $ Y.mkBVConstantFromInteger w v; return (ye, YBits w) })
+      (\key w -> do
+          emap <- gets expYExprMap
+          let isNew = M.notMember key emap
+          res <- addUnknownExpr Nothing key w
+          return (isNew, res))
+      (\w lb ye -> do
+          ctx <- gets context
+          ylb <- liftIO $ Y.mkBVConstantFromInteger w lb
+          yge <- liftIO $ Y.mkBVLe ylb ye
+          liftIO $ Y.assert ctx yge)
 
 convAExpr2YExpr mty e@(ASDef (ATBit width_sz) aid) = do
     width <- solverWidth width_sz
@@ -636,39 +583,12 @@ convAExpr2YExpr mty e@(ASDef (ATBit width_sz) aid) = do
               else addUnknownExpr mty e width
 
 convAExpr2YExpr mty (ASPort (ATBit width_sz) aid) = do
-    width <- solverWidth width_sz
-    let key = (aid, normSizeExpr width_sz)
     when traceConv $ traceM("conv port " ++ ppReadable aid)
-    ymap <- gets portYExprMap
-    case (M.lookup key ymap) of
-      Just res -> do when traceConv $ traceM("   reusing.")
-                     return res
-      Nothing -> do
-        when traceConv $ traceM("   making new var.")
-        str <- getPortName
-        -- Go ahead and give it the current context
-        -- XXX This is just a heuristic
-        res <- makeDeclAndVar mty str width
-        addToPortMap key res
-        return res
+    satLookupOrCreate False (aid, width_sz) getSymY putSymY (makeDeclAndVar mty)
 
 convAExpr2YExpr mty (ASParam (ATBit width_sz) aid) = do
-    width <- solverWidth width_sz
-    let key = (aid, normSizeExpr width_sz)
     when traceConv $ traceM("conv param " ++ ppReadable aid)
-    -- Key by (aid, normalized bit width) so the same size parameter appearing
-    -- at different concrete widths (e.g. 32-bit and 64-bit) gets distinct
-    -- width-matched solver variables (a sound over-approximation).
-    ymap <- gets paramYExprMap
-    case (M.lookup key ymap) of
-      Just res -> do when traceConv $ traceM("   reusing.")
-                     return res
-      Nothing -> do
-        when traceConv $ traceM("   making new var.")
-        str <- getParamName
-        res <- makeDeclAndVar mty str width
-        addToParamMap key res
-        return res
+    satLookupOrCreate True (aid, width_sz) getSymY putSymY (makeDeclAndVar mty)
 
 -- For ASAny, create an independent variable.
 -- If it has a tagged value, don't use it!  That's not part of the formal
@@ -681,8 +601,7 @@ convAExpr2YExpr mty (ASAny (ATBit width_sz) _) = do
 
 convAExpr2YExpr mty orig@(APrim i res_ty@(ATBit width_sz) p args) = do
     when traceConv $ traceM("conv prim " ++ ppString p)
-    let allConcrete = isConcreteSize width_sz && all (isConcreteAType . ae_type) args
-    if allConcrete || satPrimIsStructural p res_ty args
+    if satPrimUsesConcreteOrStructural p res_ty args
       then convPrim2YExpr mty p i res_ty args
       else do
         width <- solverWidth width_sz
@@ -790,9 +709,7 @@ convPrim2YExpr mty PrimArrayDynSelect i res_ty args =
                   in  APrim i res_ty PrimIf [c, e, res]
               -- number of arms is the min of the elems and the max index
               idx_ty = ae_type idx
-              max_idx = case idx_ty of
-                          ATBit (SizeConst sz) -> (1 `shiftL` fromInteger (min sz 64)) - 1
-                          _ -> internalError ("AExpr2Yices.convPrim2YExpr: non-concrete idx_ty: " ++ ppReadable idx_ty)
+              max_idx = satArrayMaxIdx "AExpr2Yices.convPrim2YExpr" idx_ty
               arms = zip [0..max_idx] es
               -- default (even if it's not reachable)
               dflt = ASAny res_ty Nothing
@@ -1017,15 +934,10 @@ extractWord32 e = internalError ("extractWord32: unexpected pattern: " ++ show e
 -- -----
 
 getBitSize :: AType -> ASize
-getBitSize (ATBit w) = w
-getBitSize t = internalError ("AExpr2Yices.getBitSize: " ++ ppReadable t)
+getBitSize = satBitSize "AExpr2Yices.getBitSize"
 
 getWidth :: AType -> Integer
-getWidth (ATBit w) =
-    case concreteSize w of
-      Just n  -> n
-      Nothing -> internalError ("AExpr2Yices.getWidth: unexpected symbolic width: " ++ ppReadable w)
-getWidth t = internalError ("AExpr2Yices.getWidth: " ++ ppReadable t)
+getWidth = satConcreteWidth "AExpr2Yices.getWidth"
 
 -- copied from similar function in AOpt
 aZeroExtend :: Integer -> AExpr -> AExpr

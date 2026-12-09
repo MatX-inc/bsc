@@ -154,9 +154,10 @@ aQDef (ADef i t e p) = do
 -- whose parameters become expressions in the module body.
 aQInst :: Bool -> AVInst -> QQState AVInst
 aQInst inlinedReg avi = do
+  spset <- gets qs_sizeParams
   let aQArg (ai, e)
         | isSizeParam ai = return e
-        | isParam ai && not inlinedReg = do
+        | isParam ai && (not inlinedReg || isConstOrSizeParamExpr spset e) = do
             prev <- gets qs_inParam
             st <- get
             put st { qs_inParam = True }

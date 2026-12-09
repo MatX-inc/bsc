@@ -42,6 +42,7 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import qualified Data.Generics as Generic
 
+import Classic (isClassic)
 import Eval (NFData(..), rnf2, rnf4)
 import ErrorUtil (internalError)
 import Id (Id, cmpIdDet)
@@ -145,11 +146,21 @@ instance PPrint ASize where
     pPrint d p (SizeAdd a b) = pparen (p > 6) (pPrint d 6 a <+> text "+" <+> pPrint d 7 b)
     pPrint d p (SizeSub a b) = pparen (p > 6) (pPrint d 6 a <+> text "-" <+> pPrint d 7 b)
     pPrint d p (SizeMul a b) = pparen (p > 7) (pPrint d 7 a <+> text "*" <+> pPrint d 8 b)
-    pPrint d _ (SizeDiv a b) = text "TDiv#(" <> pPrint d 0 a <> text ", " <> pPrint d 0 b <> text ")"
-    pPrint d _ (SizeLog2 a)  = text "TLog#(" <> pPrint d 0 a <> text ")"
-    pPrint d _ (SizeExp2 a)  = text "TExp#(" <> pPrint d 0 a <> text ")"
-    pPrint d _ (SizeMax a b) = text "TMax#(" <> pPrint d 0 a <> text ", " <> pPrint d 0 b <> text ")"
-    pPrint d _ (SizeMin a b) = text "TMin#(" <> pPrint d 0 a <> text ", " <> pPrint d 0 b <> text ")"
+    pPrint d p (SizeDiv a b)
+        | isClassic() = pparen (p > 9) (text "TDiv" <+> pPrint d 10 a <+> pPrint d 10 b)
+        | otherwise   = text "TDiv#(" <> pPrint d 0 a <> text ", " <> pPrint d 0 b <> text ")"
+    pPrint d p (SizeLog2 a)
+        | isClassic() = pparen (p > 9) (text "TLog" <+> pPrint d 10 a)
+        | otherwise   = text "TLog#(" <> pPrint d 0 a <> text ")"
+    pPrint d p (SizeExp2 a)
+        | isClassic() = pparen (p > 9) (text "TExp" <+> pPrint d 10 a)
+        | otherwise   = text "TExp#(" <> pPrint d 0 a <> text ")"
+    pPrint d p (SizeMax a b)
+        | isClassic() = pparen (p > 9) (text "TMax" <+> pPrint d 10 a <+> pPrint d 10 b)
+        | otherwise   = text "TMax#(" <> pPrint d 0 a <> text ", " <> pPrint d 0 b <> text ")"
+    pPrint d p (SizeMin a b)
+        | isClassic() = pparen (p > 9) (text "TMin" <+> pPrint d 10 a <+> pPrint d 10 b)
+        | otherwise   = text "TMin#(" <> pPrint d 0 a <> text ", " <> pPrint d 0 b <> text ")"
 
 -- ----------
 -- Total size queries and post-instantiation assertions
@@ -486,14 +497,21 @@ ppSizeReason (SRNonZeroWidth what) = what ++ " must be at least 1 bit"
 ppSizeReason (SRLiteralFit lk v)   =
     "literal " ++ itos v ++ " must fit in " ++ litKindName lk
 ppSizeReason (SRNarrowing lk w)    =
-    "size expression must fit in " ++ litKindName lk ++ "#(" ++ itos w ++ ")"
+    "size expression must fit in " ++ fmtLitType lk (itos w)
 ppSizeReason (SRSymFit lk s)       =
-    "size expression must fit in " ++ litKindName lk ++ "#(" ++ ppString s ++ ")"
+    "size expression must fit in " ++ fmtLitType lk (ppString s)
 ppSizeReason (SRIntermWidth w)     =
     "intermediate integer subexpression must fit in " ++ itos w ++ " bits"
 ppSizeReason (SRTypeOp op)         = op ++ " operand must be in domain"
 ppSizeReason SRExtractBounds       = "bit-slice bounds must be valid"
 ppSizeReason (SRChildReq m r)      = "required by submodule " ++ m ++ " (" ++ ppSizeReason r ++ ")"
+
+fmtLitType :: LitKind -> String -> String
+fmtLitType lk widthStr
+    | isClassic() =
+        let arg = if ' ' `elem` widthStr then "(" ++ widthStr ++ ")" else widthStr
+        in  litKindName lk ++ " " ++ arg
+    | otherwise = litKindName lk ++ "#(" ++ widthStr ++ ")"
 
 instance PPrint SizeReq where
     pPrint d _ req = ppSizeReqCond d req <+> parens (text (ppSizeReason (sr_reason req)))

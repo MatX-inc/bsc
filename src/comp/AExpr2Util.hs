@@ -4,16 +4,19 @@ module AExpr2Util(
   getMethodOutputPorts,
   getSingleMethodOutputPort,
   getMethodOutputPortAt,
-  satSymSpareBits,
-  satSymMaxTerms,
-  satSymWidthAndCap,
-  satLitFitsCap,
-  satNegLitLowerBound,
-  satPrimIsStructural,
-  sameSymClass,
-  isConcreteAType
+  SymSatState(..),
+  initSymSatState,
+  symSatValid,
+  symSatWidthAndCap,
+  satLookupOrCreate,
+  satConvIntLit,
+  satBitSize,
+  satConcreteWidth,
+  satArrayMaxIdx,
+  satPrimUsesConcreteOrStructural
 ) where
 
+import Control.Monad (when)
 import Data.Bits (shiftL)
 import qualified Data.Map as M
 import Data.List(find, genericIndex)
@@ -21,10 +24,11 @@ import Data.List(find, genericIndex)
 import ErrorUtil(internalError)
 import PPrint
 import Id(qualEq)
+import IntLit(ilDec)
 import ASyntax
 import Prim (PrimOp(..))
 import SizeDomain (ReqDomain, reqLowerBound)
-import Util (makePairs)
+import Util (itos, makePairs)
 import VModInfo(VModInfo(..), VFieldInfo(..), vName_to_id)
 
 
@@ -83,6 +87,25 @@ getMethodOutputPortAt stateMap modId methId selIdx =
 -- -------------------------
 -- Sound bounded-width SAT abstraction helpers (shared by AExpr2Yices and AExpr2STP)
 
+data SymSatState expr ty = SymSatState {
+    sss_domain   :: ReqDomain,
+    sss_widths   :: M.Map ASize (Integer, Integer),
+    sss_port_id  :: Integer,
+    sss_param_id :: Integer,
+    sss_ports    :: M.Map (AId, ASize) (expr, ty),
+    sss_params   :: M.Map (AId, ASize) (expr, ty)
+}
+
+initSymSatState :: ReqDomain -> SymSatState expr ty
+initSymSatState sd = SymSatState {
+    sss_domain   = sd,
+    sss_widths   = M.empty,
+    sss_port_id  = 0,
+    sss_param_id = 0,
+    sss_ports    = M.empty,
+    sss_params   = M.empty
+}
+
 -- Spare bits added above cap for order-preserving width compression.
 -- Above [0 .. 2^cap - 1], the solver domain [0 .. 2^(cap + spare) - 1]
 -- provides 2^cap * (2^spare - 1) >= 2^spare - 1 distinct slots for
@@ -93,46 +116,97 @@ satSymSpareBits = 32
 -- Maximum number of distinct solver leaf variables (ports, params, unknowns,
 -- anys) for which order-preserving width compression into cap + satSymSpareBits
 -- bits is guaranteed injective for every legal concrete width w >= minW.
--- If a query involving symbolic widths ever exceeds this bound, the solver
--- must treat the query as conservatively unknown rather than trusting UNSAT.
 satSymMaxTerms :: Integer
 satSymMaxTerms = (1 `shiftL` fromInteger satSymSpareBits) - 1
 
--- Compute (cap, solverWidth) for a symbolic ASize under ReqDomain:
---   minW = reqLowerBound sd s
---   cap  = min minW 64
---   solverW = cap + satSymSpareBits
--- Soundness: provided the query introduces at most satSymMaxTerms distinct
--- leaf values, any concrete satisfying assignment at any legal width w >= minW
--- compresses injectively and monotonically into [0, 2^(cap + spare) - 1],
--- fixing all literals 0 <= k < 2^cap and preserving ==, <, <=, mux, and
--- concrete-index array select. Hence UNSAT at solverW implies UNSAT at every
--- legal width.
-satSymWidthAndCap :: ReqDomain
-                  -> M.Map ASize (Integer, Integer)
-                  -> ASize
-                  -> (Integer, Integer, M.Map ASize (Integer, Integer))
-satSymWidthAndCap sd wmap sz0 =
-    let s = normSizeExpr sz0
-    in  case M.lookup s wmap of
-          Just (cap, sw) -> (cap, sw, wmap)
+symSatValid :: Integer -> Integer -> SymSatState expr ty -> Bool
+symSatValid anyCnt unkCnt s =
+    M.null (sss_widths s) ||
+    (sss_port_id s + sss_param_id s + unkCnt + anyCnt) <= satSymMaxTerms
+
+-- Compute (Maybe cap, solverWidth) for an ASize under ReqDomain:
+--   concrete SizeConst n -> (Nothing, n)
+--   symbolic sz -> minW = reqLowerBound sd sz, cap = min minW 64,
+--                  solverW = cap + satSymSpareBits
+symSatWidthAndCap :: ASize -> SymSatState expr ty -> ((Maybe Integer, Integer), SymSatState expr ty)
+symSatWidthAndCap (SizeConst n) s = ((Nothing, n), s)
+symSatWidthAndCap sz0 s =
+    let k = normSizeExpr sz0
+    in  case M.lookup k (sss_widths s) of
+          Just (cap, sw) -> ((Just cap, sw), s)
           Nothing ->
-              let minW = reqLowerBound sd s
+              let minW = reqLowerBound (sss_domain s) k
                   cap  = min minW 64
                   sw   = cap + satSymSpareBits
-              in  (cap, sw, M.insert s (cap, sw) wmap)
+              in  ((Just cap, sw), s { sss_widths = M.insert k (cap, sw) (sss_widths s) })
 
--- True iff literal `val` has an identical unsigned value across all widths >= cap.
--- Strictly non-negative and < 2^cap; negative literals (e.g. -1 = 2^w - 1) depend
--- on the actual width and must be abstracted.
+-- Lookup or create a solver variable for a port (isParam = False) or parameter
+-- (isParam = True), keyed by (aid, normalized bit width) with disjoint generated
+-- names so user identifiers never collide with solver-internal symbols.
+satLookupOrCreate :: (Monad m)
+                  => Bool
+                  -> (AId, ASize)
+                  -> m (SymSatState expr ty)
+                  -> (SymSatState expr ty -> m ())
+                  -> (String -> Integer -> m (expr, ty))
+                  -> m (expr, ty)
+satLookupOrCreate isParam (aid, width_sz) getSym putSym mkVar = do
+    s0 <- getSym
+    let ((_, width), s1) = symSatWidthAndCap width_sz s0
+        key = (aid, normSizeExpr width_sz)
+        curMap = if isParam then sss_params s1 else sss_ports s1
+    putSym s1
+    case M.lookup key curMap of
+      Just res -> return res
+      Nothing -> do
+        let (n, str, s2) =
+                if isParam
+                then let k = sss_param_id s1
+                     in  (k, "__param_" ++ itos k, s1 { sss_param_id = k + 1 })
+                else let k = sss_port_id s1
+                     in  (k, "__port_" ++ itos k, s1 { sss_port_id = k + 1 })
+        putSym (n `seq` s2)
+        res <- mkVar str width
+        s3 <- getSym
+        let s4 = if isParam
+                 then s3 { sss_params = M.insert key res (sss_params s3) }
+                 else s3 { sss_ports  = M.insert key res (sss_ports s3) }
+        putSym s4
+        return res
+
+-- Convert a bit-vector literal to a solver expression: concrete literals and
+-- non-negative symbolic literals below 2^cap lower as constants; larger or
+-- negative symbolic literals abstract to a memoized unknown variable with a
+-- sound unsigned lower bound when applicable.
+satConvIntLit :: (Monad m)
+              => ASize
+              -> Integer
+              -> m (SymSatState expr ty)
+              -> (SymSatState expr ty -> m ())
+              -> (Integer -> Integer -> m (expr, ty))
+              -> (AExpr -> Integer -> m (Bool, (expr, ty)))
+              -> (Integer -> Integer -> expr -> m ())
+              -> m (expr, ty)
+satConvIntLit width_sz val getSym putSym mkConst mkUnknown assertLB = do
+    s0 <- getSym
+    let ((mcap, width), s1) = symSatWidthAndCap width_sz s0
+    putSym s1
+    case mcap of
+      Nothing -> mkConst width val
+      Just cap
+        | satLitFitsCap cap val -> mkConst width val
+        | otherwise -> do
+            let key = ASInt defaultAId (ATBit (normSizeExpr width_sz)) (ilDec val)
+            (isNew, res@(ye, _)) <- mkUnknown key width
+            when isNew $
+                case satNegLitLowerBound cap val of
+                  Just lb | lb > 0 -> assertLB width lb ye
+                  _                -> return ()
+            return res
+
 satLitFitsCap :: Integer -> Integer -> Bool
 satLitFitsCap cap val = val >= 0 && val < (1 `shiftL` fromInteger cap)
 
--- For an abstracted negative two's-complement literal `val = -k` (`k > 0`) on a
--- symbolic width `w >= cap` (`cap >= 1`), when `k <= 2^cap` its unsigned value
--- `2^w - k` is guaranteed >= `2^cap - k` at every legal width `w >= cap`
--- (either `2^cap - k` when `w == cap`, or `>= 2^cap` when `w > cap`, which
--- maps into `[2^cap, 2^solverW - 1]`). Returns that sound unsigned lower bound.
 satNegLitLowerBound :: Integer -> Integer -> Maybe Integer
 satNegLitLowerBound cap val
     | val < 0 && cap >= 1 =
@@ -143,9 +217,13 @@ satNegLitLowerBound cap val
             else Nothing
     | otherwise = Nothing
 
--- True iff a primitive touching at least one symbolic width preserves its
--- semantics under order-preserving width compression (equality, unsigned order,
--- mux selection, concrete-index array select, and Boolean connectives).
+satPrimUsesConcreteOrStructural :: PrimOp -> AType -> [AExpr] -> Bool
+satPrimUsesConcreteOrStructural p resTy@(ATBit width_sz) args =
+    (isConcreteSize width_sz && all (isConcreteAType . ae_type) args) ||
+    satPrimIsStructural p resTy args
+satPrimUsesConcreteOrStructural p resTy args =
+    satPrimIsStructural p resTy args
+
 satPrimIsStructural :: PrimOp -> AType -> [AExpr] -> Bool
 satPrimIsStructural PrimIf resTy [_, t, f] =
     sameSymClass (ae_type t) resTy && sameSymClass (ae_type f) resTy
@@ -176,6 +254,21 @@ isConcreteAType (ATArray sz ety)     = isConcreteSize sz && isConcreteAType ety
 isConcreteAType (ATTuple ts)         = all isConcreteAType ts
 isConcreteAType (ATString (Just sz)) = isConcreteSize sz
 isConcreteAType _                    = True
+
+satBitSize :: String -> AType -> ASize
+satBitSize _ (ATBit w) = w
+satBitSize tag t       = internalError (tag ++ ": " ++ ppReadable t)
+
+satConcreteWidth :: String -> AType -> Integer
+satConcreteWidth tag (ATBit w) =
+    case concreteSize w of
+      Just n  -> n
+      Nothing -> internalError (tag ++ ": unexpected symbolic width: " ++ ppReadable w)
+satConcreteWidth tag t = internalError (tag ++ ": " ++ ppReadable t)
+
+satArrayMaxIdx :: String -> AType -> Integer
+satArrayMaxIdx _ (ATBit (SizeConst sz)) = (1 `shiftL` fromInteger (min sz 64)) - 1
+satArrayMaxIdx tag ty = internalError (tag ++ ": non-concrete idx_ty: " ++ ppReadable ty)
 
 -- -------------------------
 

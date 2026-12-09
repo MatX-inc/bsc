@@ -808,20 +808,22 @@ eWarnings emsgs = do
   ctx <- getElabProgressContext
   liftIO $ bsWarningWithContext errh ctx emsgs
 
--- Collect any synthesized size parameter Ids referenced by ICSize values or
--- numeric type arguments inside a stuck elaboration-time HExpr.
+-- Collect synthesized size parameter Ids that actually block evaluation of a
+-- stuck elaboration-time HExpr (ICSize values, or PrimValueOf/PrimStringOf
+-- applied to a symbolic type). Ordinary type arguments (e.g. a Reg#(Bit#(w))
+-- read used in a compile-time String) are intentionally ignored so those stay
+-- G0013 rather than being misreported as G0142.
 collectExprSizeParams :: S.Set Id -> HExpr -> S.Set Id
 collectExprSizeParams pset = goE
   where
     goE (ICon _ (ICSize _ sz)) = S.intersection pset (freeSizeVars sz)
-    goE (IAps f ts es)         = S.unions (goE f : map goT ts ++ map goE es)
-    goE (ILam _ t body)        = S.union (goT t) (goE body)
+    goE (IAps (ICon _ (ICPrim _ op)) (t:_) _)
+        | op == PrimValueOf || op == PrimStringOf =
+            S.intersection pset (fTVars t)
+    goE (IAps f _ es)          = S.unions (goE f : map goE es)
+    goE (ILam _ _ body)        = goE body
     goE (ILAM _ _ body)        = goE body
     goE _                      = S.empty
-    goT (ITVar v) | S.member v pset = S.singleton v
-    goT (ITAp t1 t2)                = S.union (goT t1) (goT t2)
-    goT (ITForAll _ _ t)            = goT t
-    goT _                           = S.empty
 
 -- compile-time expression failed to evaluate error utility
 eNoNF :: HExpr -> G a
@@ -832,7 +834,7 @@ eNoNF e = do
         sizeVars = collectExprSizeParams (sdParamSet sd) e
         orderedVars = [ p | p <- sdParams sd, S.member p sizeVars ]
     if not (null orderedVars)
-      then errG (pos, ESizeDependentElab (ppString ty) (map getIdBaseString orderedVars))
+      then errG (pos, ESizeDependentElab (ppString ty) (map getIdBaseString orderedVars) (ppReadable e))
       else errG (pos, ENoNF (ppString ty) (ppReadable e))
 
 -- depends on the invariant that
@@ -2127,9 +2129,9 @@ chkIfcPortNames errh size_params args ifcs (ClockInfo ci co _ _) (ResetInfo ri r
         Just (Just (VName r), _) -> [r]
         _ -> []
 
-    arg_size_names = [ (getIdBaseString i, i) | i <- size_params ]
-    arg_port_names = [ (getIdBaseString i, i) | IAI_Port (i, _) <- args ]
-    arg_inout_names = [ (getIdBaseString i, i) | IAI_Inout i _ <- args ]
+    arg_size_names = [ (getIdBaseString i, i, True) | i <- size_params ]
+    arg_port_names = [ (getIdBaseString i, i, False) | IAI_Port (i, _) <- args ]
+    arg_inout_names = [ (getIdBaseString i, i, False) | IAI_Inout i _ <- args ]
 
     -- the input clock/reset infos pair each input's name (which, for
     -- arguments, is the argument name) with its port names; this covers
@@ -2140,8 +2142,8 @@ chkIfcPortNames errh size_params args ifcs (ClockInfo ci co _ _) (ResetInfo ri r
     in_reset_ports (Just (VName r), _) = [r]
     in_reset_ports _ = []
 
-    arg_clock_names = [ (n, i) | (i, inf) <- ci, n <- in_clock_ports inf ]
-    arg_reset_names = [ (n, i) | (i, inf) <- ri, n <- in_reset_ports inf ]
+    arg_clock_names = [ (n, i, False) | (i, inf) <- ci, n <- in_clock_ports inf ]
+    arg_reset_names = [ (n, i, False) | (i, inf) <- ri, n <- in_reset_ports inf ]
 
     arg_names = sort $
       arg_size_names ++ arg_port_names ++ arg_inout_names ++ arg_clock_names ++ arg_reset_names
@@ -2187,18 +2189,21 @@ chkIfcPortNames errh size_params args ifcs (ClockInfo ci co _ _) (ResetInfo ri r
     -- check that no arg port clashes with an ifc port
     ifc_ports_map = M.fromList ifc_names
 
-    findIfcPortName (p, a) =
+    findIfcPortName (p, a, isSP) =
         case M.lookup p ifc_ports_map of
             Nothing -> Nothing
-            Just m -> Just (p, m, a)
+            Just m -> Just (p, m, a, isSP)
 
     arg_ifc_dups = catMaybes $ map findIfcPortName arg_names
-    emsgs3 = let mkErr (p,m,a) =
+    emsgs3 = let mkErr (p,m,a,isSP) =
                      let pa = getPosition a
                          errPos = if pa /= noPosition then pa else getPosition m
+                         argStr = if isSP
+                                  then getIdBaseString a ++ " (size parameter)"
+                                  else getIdBaseString a
                      in  (errPos,
                           EPortNamesClashArgAndIfc
-                              p (getIdBaseString a) (getIdBaseString m) (getPosition m))
+                              p argStr (getIdBaseString m) (getPosition m))
               in map mkErr arg_ifc_dups
 
     emsgs = emsgs0 ++ emsgs1 ++ emsgs2 ++ emsgs3

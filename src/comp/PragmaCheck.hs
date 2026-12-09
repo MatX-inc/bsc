@@ -689,23 +689,25 @@ checkModulePortNames flgs pos pps size_param_ids vtis ftps =
     -- We also check that param arguments do not clash, but note that
     -- XXX parameters will be referred to as "ports" in the error message
 
-        size_param_names = [ (getIdBaseString sp, sp) | sp <- size_param_ids ]
+        size_param_names = [ (getIdBaseString sp, sp, True) | sp <- size_param_ids ]
         arg_names = sort $
             size_param_names ++
-            [ (getIdBaseString n, getAPIArgName api)
+            [ (getIdBaseString n, getAPIArgName api, False)
             | api@(API { api_port = Just n }) <- all_arg_info ]
         arg_same_name = filter (\xs -> (length xs) > 1) $
-                               groupBy (\(n1,_) (n2,_) -> n1 == n2) arg_names
-        arg_kw_clash  = filter (\(n,_) -> n `elem` vKeywords) arg_names
-        arg_bad_ident = filter (\(n,_) -> not (vIsValidIdent n)) arg_names
+                               groupBy (\(n1,_,_) (n2,_,_) -> n1 == n2) arg_names
+        arg_kw_clash  = filter (\(n,_,_) -> n `elem` vKeywords) arg_names
+        arg_bad_ident = filter (\(n,_,_) -> not (vIsValidIdent n)) arg_names
         emsgs0 = let mkErr xs =
-                         let ns = [(n, getPosition i, getIdBaseString i)
-                                       | (n,i) <- xs ]
+                         let ns = [(n, getPosition i,
+                                    if isSP then getIdBaseString i ++ " (size parameter)"
+                                            else getIdBaseString i)
+                                       | (n, i, isSP) <- xs ]
                          in  (pos, EPortsSameName ns)
                  in  map mkErr arg_same_name
-        emsgs1 = let mkErr (n,i) = (getPosition i, EPortKeywordClash n)
+        emsgs1 = let mkErr (n,i,_) = (getPosition i, EPortKeywordClash n)
                  in  map mkErr arg_kw_clash
-        emsgs2 = let mkErr (n,i) = (getPosition i, EPortNotValidIdent n)
+        emsgs2 = let mkErr (n,i,_) = (getPosition i, EPortNotValidIdent n)
                  in  map mkErr arg_bad_ident
 
     -- ---------------

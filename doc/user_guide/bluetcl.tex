@@ -341,9 +341,11 @@ in the module. \\
 module, organized by interface element.  For each method, the entry includes
 its argument ports (\te{args}) and a \te{results} field listing the method's
 output ports, each given as a \te{port} name and bit \te{size}.  For a
-module with size parameters, the size can be an expression over the size
-parameters, such as \te{w} or \te{a\_w + b\_w}, and \textbf{module
-porttypes} reports types such as \te{Bit\#(w)} or
+module with size parameters, the module's \te{args} list includes each size
+parameter as \te{\{parameter {\em name} \{param {\em name}\}\}} alongside
+value parameters, clocks, resets, and module input ports; port sizes can be
+expressions over the size parameters (such as \te{w} or \te{a\_w + b\_w}),
+and \textbf{module porttypes} reports types such as \te{Bit\#(w)} or
 \te{Bit\#(TAdd\#(a\_w, b\_w))}.  The
 \te{results} list may be empty (for an action method with no return value) or
 contain more than one port (when a method's result is split across several

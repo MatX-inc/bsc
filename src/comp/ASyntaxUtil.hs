@@ -380,6 +380,144 @@ argInputPorts e = case aType e of
 
 -- ---------------
 
+class ATypes a where
+    mapATypes :: (AType -> AType) -> a -> a
+    findATypes :: (AType -> [b]) -> a -> [b]
+
+instance ATypes AType where
+    mapATypes f = f
+    findATypes f = f
+
+instance (ATypes a) => ATypes [a] where
+    mapATypes f = map (mapATypes f)
+    findATypes f = concatMap (findATypes f)
+
+instance (ATypes a) => ATypes (Maybe a) where
+    mapATypes f = fmap (mapATypes f)
+    findATypes f = maybe [] (findATypes f)
+
+instance ATypes AAbstractInput where
+    mapATypes f (AAI_Port (i, t)) = AAI_Port (i, f t)
+    mapATypes _ ai                = ai
+    findATypes f (AAI_Port (_, t)) = f t
+    findATypes _ _                 = []
+
+instance ATypes ADef where
+    mapATypes f (ADef i t e p) = ADef i (f t) e p
+    findATypes f (ADef _ t _ _) = f t
+
+instance ATypes AAction where
+    mapATypes f a@(ATaskAction { ataskact_value_type = t }) = a { ataskact_value_type = f t }
+    mapATypes _ a = a
+    findATypes f (ATaskAction { ataskact_value_type = t }) = f t
+    findATypes _ _ = []
+
+instance ATypes AAssumption where
+    mapATypes f (AAssumption p acts) = AAssumption p (mapATypes f acts)
+    findATypes f (AAssumption _ acts) = findATypes f acts
+
+instance ATypes ARule where
+    mapATypes f r = r { arule_actions = mapATypes f (arule_actions r)
+                      , arule_assumps = mapATypes f (arule_assumps r) }
+    findATypes f r = findATypes f (arule_actions r) ++ findATypes f (arule_assumps r)
+
+instance ATypes AIFace where
+    mapATypes f ifc@(AIDef {}) =
+        ifc { aif_inputs  = map (map (\(i, t) -> (i, f t))) (aif_inputs ifc)
+            , aif_value   = mapATypes f (aif_value ifc)
+            , aif_assumps = mapATypes f (aif_assumps ifc) }
+    mapATypes f ifc@(AIAction {}) =
+        ifc { aif_inputs = map (map (\(i, t) -> (i, f t))) (aif_inputs ifc)
+            , aif_body   = mapATypes f (aif_body ifc) }
+    mapATypes f ifc@(AIActionValue {}) =
+        ifc { aif_inputs = map (map (\(i, t) -> (i, f t))) (aif_inputs ifc)
+            , aif_body   = mapATypes f (aif_body ifc)
+            , aif_value  = mapATypes f (aif_value ifc) }
+    mapATypes _ ifc = ifc
+    findATypes f ifc@(AIDef {}) =
+        concatMap (concatMap (f . snd)) (aif_inputs ifc) ++
+        findATypes f (aif_value ifc) ++ findATypes f (aif_assumps ifc)
+    findATypes f ifc@(AIAction {}) =
+        concatMap (concatMap (f . snd)) (aif_inputs ifc) ++
+        findATypes f (aif_body ifc)
+    findATypes f ifc@(AIActionValue {}) =
+        concatMap (concatMap (f . snd)) (aif_inputs ifc) ++
+        findATypes f (aif_body ifc) ++ findATypes f (aif_value ifc)
+    findATypes _ _ = []
+
+instance ATypes AVInst where
+    mapATypes f avi =
+        avi { avi_type       = f (avi_type avi)
+            , avi_meth_types = [ (map (map f) ins, fmap f men, map f outs)
+                               | (ins, men, outs) <- avi_meth_types avi ] }
+    findATypes f avi =
+        f (avi_type avi) ++
+        concat [ concatMap (concatMap f) ins ++ maybe [] f men ++ concatMap f outs
+               | (ins, men, outs) <- avi_meth_types avi ]
+
+instance ATypes APackage where
+    mapATypes f pack =
+        pack { apkg_inputs          = mapATypes f (apkg_inputs pack)
+             , apkg_state_instances = mapATypes f (apkg_state_instances pack)
+             , apkg_local_defs      = mapATypes f (apkg_local_defs pack)
+             , apkg_rules           = mapATypes f (apkg_rules pack)
+             , apkg_interface       = mapATypes f (apkg_interface pack) }
+    findATypes f pack =
+        findATypes f (apkg_inputs pack) ++
+        findATypes f (apkg_state_instances pack) ++
+        findATypes f (apkg_local_defs pack) ++
+        findATypes f (apkg_rules pack) ++
+        findATypes f (apkg_interface pack)
+
+substATypeSizes :: M.Map Id ASize -> AType -> AType
+substATypeSizes m = go
+  where
+    go (ATBit sz)         = ATBit (substSizeExpr m sz)
+    go (ATString msz)     = ATString (fmap (substSizeExpr m) msz)
+    go ATReal             = ATReal
+    go (ATArray len ety)  = ATArray (substSizeExpr m len) (go ety)
+    go (ATTuple tys)      = ATTuple (map go tys)
+    go (ATAbstract i szs) = ATAbstract i (map (substSizeExpr m) szs)
+
+aExprSubExprs :: AExpr -> [AExpr]
+aExprSubExprs (APrim _ _ _ es)            = es
+aExprSubExprs (AMethCall _ _ _ es)        = es
+aExprSubExprs (ATuple _ es)               = es
+aExprSubExprs (ATupleSel _ e _)           = [e]
+aExprSubExprs (ANoInlineFunCall _ _ _ es) = es
+aExprSubExprs (AFunCall _ _ _ _ es)       = es
+aExprSubExprs (ASAny _ (Just v))          = [v]
+aExprSubExprs (ASClock _ (AClock o g))    = [o, g]
+aExprSubExprs (ASReset _ (AReset w))      = [w]
+aExprSubExprs (ASInout _ (AInout w))      = [w]
+aExprSubExprs _                           = []
+
+-- Bottom-up map transforming both the AType and sub-expressions of every AExpr node.
+mapAExprWithType :: (AType -> AType) -> (AExpr -> AExpr) -> AExpr -> AExpr
+mapAExprWithType ft fe = go
+  where
+    go (APrim oid ty op es)            = fe (APrim oid (ft ty) op (map go es))
+    go (AMethCall ty oid mid es)       = fe (AMethCall (ft ty) oid mid (map go es))
+    go (AMethValue ty oid mid)         = fe (AMethValue (ft ty) oid mid)
+    go (ATuple ty es)                  = fe (ATuple (ft ty) (map go es))
+    go (ATupleSel ty e idx)            = fe (ATupleSel (ft ty) (go e) idx)
+    go (ANoInlineFunCall ty oid fn es) = fe (ANoInlineFunCall (ft ty) oid fn (map go es))
+    go (AFunCall ty oid fn isC es)     = fe (AFunCall (ft ty) oid fn isC (map go es))
+    go (ATaskValue ty oid fn isC c)    = fe (ATaskValue (ft ty) oid fn isC c)
+    go (ASPort ty oid)                 = fe (ASPort (ft ty) oid)
+    go (ASParam ty oid)                = fe (ASParam (ft ty) oid)
+    go (ASDef ty oid)                  = fe (ASDef (ft ty) oid)
+    go (ASInt oid ty lit)              = fe (ASInt oid (ft ty) lit)
+    go (ASReal oid ty r)               = fe (ASReal oid (ft ty) r)
+    go (ASStr oid ty s)                = fe (ASStr oid (ft ty) s)
+    go (ASAny ty mv)                   = fe (ASAny (ft ty) (fmap go mv))
+    go (ASClock ty (AClock o g))       = fe (ASClock (ft ty) (AClock (go o) (go g)))
+    go (ASReset ty (AReset w))         = fe (ASReset (ft ty) (AReset (go w)))
+    go (ASInout ty (AInout w))         = fe (ASInout (ft ty) (AInout (go w)))
+    go (AMGate ty oid cid)             = fe (AMGate (ft ty) oid cid)
+
+-- ---------------
+
 class AExprs a where
     mapAExprs :: (AExpr -> AExpr) -> a -> a
     mapMAExprs :: (Monad m) => (AExpr -> m AExpr) -> a -> m a

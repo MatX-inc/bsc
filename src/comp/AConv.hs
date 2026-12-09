@@ -1465,37 +1465,22 @@ collectAPackageSizeReqs inps ifcs insts defs rules =
           APrim _ t PrimConcat es ->
               typeBitReqs pos "expression width" t ++
               concatMap (exprReqs pos True) es
-          APrim _ t _ es ->
-              typeBitReqs pos "expression width" t ++
-              concatMap (exprReqs pos False) es
-          AMethCall t _ _ es ->
-              typeBitReqs pos "expression width" t ++
-              concatMap (exprReqs pos False) es
-          ANoInlineFunCall t _ _ es ->
-              typeBitReqs pos "expression width" t ++
-              concatMap (exprReqs pos False) es
-          AFunCall t _ _ _ es ->
-              typeBitReqs pos "expression width" t ++
-              concatMap (exprReqs pos False) es
-          ATuple t es ->
-              typeBitReqs pos "expression width" t ++
-              concatMap (exprReqs pos False) es
-          ATupleSel t e1 _ ->
-              typeBitReqs pos "expression width" t ++
-              exprReqs pos False e1
-          _ -> []
+          ASPort {}  -> []
+          ASParam {} -> []
+          ASDef {}   -> []
+          ASReal {}  -> []
+          ASStr {}   -> []
+          ASClock {} -> []
+          ASReset {} -> []
+          ASInout {} -> []
+          AMGate {}  -> []
+          AMethValue {} -> []
+          ATaskValue {} -> []
+          _ ->
+              typeBitReqs pos "expression width" (aType e) ++
+              concatMap (exprReqs pos False) (aExprSubExprs e)
 
-    actReqs (ACall _ _ es)                = concatMap (exprReqs noPosition False) es
-    actReqs (AFCall _ _ _ es _)           = concatMap (exprReqs noPosition False) es
-    actReqs (ATaskAction _ _ _ _ es _ _ _) = concatMap (exprReqs noPosition False) es
-
-    assumpReqs (AAssumption p acts) =
-        exprReqs noPosition False p ++ concatMap actReqs acts
-
-    ruleReqs (ARule { arule_id = rid, arule_pred = p, arule_actions = acts, arule_assumps = asmps }) =
-        exprReqs (getPosition rid) False p ++
-        concatMap actReqs acts ++
-        concatMap assumpReqs asmps
+    ruleReqs r = findAExprs (exprReqs (getPosition (arule_id r)) False) r
 
     inpReqs (AAI_Port (i, t)) = typeBitReqs (getPosition i) "port width" t
     inpReqs (AAI_Inout i sz)
@@ -1505,36 +1490,31 @@ collectAPackageSizeReqs inps ifcs insts defs rules =
         | otherwise = []
     inpReqs _ = []
 
-    ifcReqs (AIDef { aif_inputs = grps, aif_pred = p, aif_value = d, aif_assumps = asmps }) =
-        argReqs grps ++ exprReqs noPosition False p ++ defReqs d ++ concatMap assumpReqs asmps
-    ifcReqs (AIActionValue { aif_inputs = grps, aif_pred = p, aif_value = d, aif_body = rs }) =
-        argReqs grps ++ exprReqs noPosition False p ++ defReqs d ++ concatMap ruleReqs rs
-    ifcReqs (AIAction { aif_inputs = grps, aif_pred = p, aif_body = rs }) =
-        argReqs grps ++ exprReqs noPosition False p ++ concatMap ruleReqs rs
-    ifcReqs (AIInout { aif_name = i, aif_inout = AInout { ainout_wire = w } }) =
+    ifcReqs ifc@(AIInout { aif_name = i, aif_inout = AInout { ainout_wire = w } }) =
         case aType w of
           ATAbstract _ [sz] | not (isConcreteSize sz) ->
               SizeReq sz (SizeConst 1) (getPosition i) (SRNonZeroWidth "inout width") :
               aSizeOpReqs (getPosition i) sz
           _ -> []
-    ifcReqs _ = []
-
-    argReqs grps =
-        [ r
-        | grp <- grps
-        , (arg_i, arg_t) <- grp
-        , r <- typeBitReqs (getPosition arg_i) "method argument width" arg_t ]
+    ifcReqs (AIClock {}) = []
+    ifcReqs (AIReset {}) = []
+    ifcReqs ifc =
+        [ r | (arg_i, arg_t) <- aIfaceArgs ifc
+            , r <- typeBitReqs (getPosition arg_i) "method argument width" arg_t ] ++
+        (case ifc of
+           AIDef { aif_value = d }         -> defReqs d
+           AIActionValue { aif_value = d } -> defReqs d
+           _                               -> []) ++
+        findAExprs (exprReqs noPosition False) (aif_pred ifc) ++
+        (case ifc of
+           AIDef { aif_assumps = asmps } -> findAExprs (exprReqs noPosition False) asmps
+           _                             -> concatMap ruleReqs (aIfaceRules ifc))
 
     instReqs avi =
         let pos = getPosition (avi_vname avi)
-            vtypeOpReqs = concatMap (aSizeOpReqs pos) (aTypeSizes (avi_type avi))
-            sizeArgOpReqs = concatMap (aSizeOpReqs pos . snd) (avi_size_args avi)
-            iargReqs = concatMap (exprReqs pos False) (avi_iargs avi)
-            methReqs = [ r
-                       | (ins, men, outs) <- avi_meth_types avi
-                       , t <- concat ins ++ maybe [] (:[]) men ++ outs
-                       , r <- typeBitReqs pos "submodule port width" t ]
-        in  vtypeOpReqs ++ sizeArgOpReqs ++ iargReqs ++ methReqs
+        in  concatMap (aSizeOpReqs pos . snd) (avi_size_args avi) ++
+            concatMap (exprReqs pos False) (avi_iargs avi) ++
+            concatMap (typeBitReqs pos "submodule port width") (findATypes (:[]) avi)
 
     defReqs (ADef i t e _) =
         typeBitReqs (getPosition i) "signal width" t ++

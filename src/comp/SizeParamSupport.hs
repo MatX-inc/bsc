@@ -12,16 +12,19 @@ import qualified Data.Set as S
 import ASyntax
 import ASyntaxUtil (findAExprs, aType)
 import Backend (Backend(..))
+import Classic (isClassic)
 import Error (EMsg, WMsg, ErrMsg(..))
 import Flags (Flags, backend, useDPI, synthesize)
+import FStringCompat (getFString)
 import Id (Id, getIdBaseString)
-import Position (Position, getPosition)
+import Position (Position(..), getPosition)
 import Pragma (PProp(..))
 
 -- Enumerates every compiler construct or mode that is currently unsupported
 -- on modules with synthesized numeric size parameters.
 data SizePolyReason
     = SPRDynIndexSymWidth
+    | SPRDynIndexSymLen
     | SPRForeignVerilogFn
     | SPRDPIImport
     | SPRBitBlast
@@ -32,30 +35,42 @@ data SizePolyReason
     deriving (Eq, Ord, Show, Enum, Bounded)
 
 sizePolyReasonText :: SizePolyReason -> (String, String)
-sizePolyReasonText SPRDynIndexSymWidth =
-    ( "Dynamic array indexing with a symbolic index width"
-    , "Convert the index to a fixed-width type (for example Bit#(TLog#(n)) when the Vector length is fixed), or remove the synthesize attribute so the module is specialized per call site." )
-sizePolyReasonText SPRForeignVerilogFn =
-    ( "Classic `foreign' Verilog function applied at a symbolic bit width"
-    , "Use a fixed-width foreign Verilog function, import the module via `import \"BVI\"', or remove the synthesize attribute so the module is specialized per call site." )
-sizePolyReasonText SPRDPIImport =
-    ( "Polymorphic `import \"BDPI\"' function called at a symbolic width with `-use-dpi'"
-    , "Omit `-use-dpi' (VPI supports arbitrary widths at run time), call a fixed-width BDPI import, or remove the synthesize attribute so the module is specialized per call site." )
-sizePolyReasonText SPRBitBlast =
-    ( "The `bit_blast' attribute on a module"
-    , "Remove `bit_blast', or remove the synthesize attribute so the module is specialized to concrete port widths." )
-sizePolyReasonText SPRSynthesizePass =
-    ( "The `-synthesize' backend pass on a module"
-    , "Omit `-synthesize', or remove the synthesize attribute so the module is specialized to concrete widths." )
-sizePolyReasonText SPRBluesimTop =
-    ( "Linking a size-parameterized module directly as the Bluesim top-level module"
-    , "Instantiate the module at concrete numeric type arguments inside a non-parameterized wrapper module and link that wrapper as the Bluesim top level." )
-sizePolyReasonText SPRDumpLambdaCalc =
-    ( "`-ddumpLambdaCalculus'"
-    , "" )
-sizePolyReasonText SPRDumpSAL =
-    ( "`-ddumpSAL'"
-    , "" )
+sizePolyReasonText reason =
+    let attrWord = if isClassic() then "the `{-# verilog #-}' pragma" else "the synthesize attribute"
+        bitEx    = if isClassic() then "Bit k" else "Bit#(k)"
+    in  case reason of
+          SPRDynIndexSymWidth ->
+              ( "Dynamic array indexing with a symbolic index width"
+              , "Convert the index to a fixed-width type (for example a concrete " ++ bitEx ++
+                " when the Vector length is fixed), or remove " ++ attrWord ++
+                " so the module is specialized per call site." )
+          SPRDynIndexSymLen ->
+              ( "Dynamic indexing into a Vector whose length depends on a synthesized size parameter"
+              , "A Vector of symbolic length can be stored and passed whole, or remove " ++
+                attrWord ++ " so the module is specialized per call site." )
+          SPRForeignVerilogFn ->
+              ( "Classic `foreign' Verilog function with a port list applied at a symbolic bit width"
+              , "Use a fixed-width foreign Verilog function, import the module via `import \"BVI\"', or remove " ++
+                attrWord ++ " so the module is specialized per call site." )
+          SPRDPIImport ->
+              ( "Polymorphic `import \"BDPI\"' function called at a symbolic width with `-use-dpi'"
+              , "Omit `-use-dpi' (VPI supports arbitrary widths at run time), call a fixed-width BDPI import, or remove " ++
+                attrWord ++ " so the module is specialized per call site." )
+          SPRBitBlast ->
+              ( "The `bit_blast' attribute on a module"
+              , "Remove `bit_blast', or remove " ++ attrWord ++
+                " so the module is specialized to concrete port widths." )
+          SPRSynthesizePass ->
+              ( "The `-synthesize' backend pass on a module"
+              , "Omit `-synthesize', or remove " ++ attrWord ++
+                " so the module is specialized to concrete widths." )
+          SPRBluesimTop ->
+              ( "Linking a size-parameterized module directly as the Bluesim top-level module"
+              , "Instantiate the module at concrete numeric type arguments inside a non-parameterized wrapper module and link that wrapper as the Bluesim top level." )
+          SPRDumpLambdaCalc ->
+              ( "`-ddumpLambdaCalculus'", "" )
+          SPRDumpSAL ->
+              ( "`-ddumpSAL'", "" )
 
 sizePolyUnsupported :: Position -> SizePolyReason -> [Id] -> EMsg
 sizePolyUnsupported pos reason ps =
@@ -69,10 +84,10 @@ sizeParamSkipped pos reason ps =
 
 -- Pre-scheduling validation of APackage constructs that cannot be lowered
 -- when the module carries synthesized numeric size parameters.
-chkSizeParamSupport :: Flags -> [PProp] -> APackage -> ([EMsg], [WMsg])
+chkSizeParamSupport :: Flags -> [PProp] -> APackage -> [EMsg]
 chkSizeParamSupport flags pps apkg
-    | null ps   = ([], [])
-    | otherwise = (dedupByPos (dpiErrs ++ bitBlastErrs ++ synthErrs), [])
+    | null ps   = []
+    | otherwise = dedupAndSort (dpiErrs ++ bitBlastErrs ++ synthErrs)
   where
     ps = apkg_size_params apkg
     modPos = getPosition (apkg_name apkg)
@@ -96,8 +111,7 @@ chkSizeParamSupport flags pps apkg
                 [ getPosition fid
                 | act <- allActs
                 , Just fid <- [symCActionId act] ]
-          in  [ sizePolyUnsupported pos SPRDPIImport ps
-              | pos <- exprCalls ++ actCalls ]
+          in  [ (pos, SPRDPIImport) | pos <- exprCalls ++ actCalls ]
       | otherwise = []
 
     collectCCalls e@(AFunCall { ae_isC = True }) = [e]
@@ -114,18 +128,16 @@ chkSizeParamSupport flags pps apkg
         | isSymType vty || any (isSymType . aType) (drop 1 args) = Just fid
     symCActionId _ = Nothing
 
-    bitBlastErrs =
-        [ sizePolyUnsupported modPos SPRBitBlast ps
-        | PPbitBlast `elem` pps ]
+    bitBlastErrs = [ (modPos, SPRBitBlast)       | PPbitBlast `elem` pps ]
+    synthErrs    = [ (modPos, SPRSynthesizePass) | synthesize flags ]
 
-    synthErrs =
-        [ sizePolyUnsupported modPos SPRSynthesizePass ps
-        | synthesize flags ]
-
-    -- Deduplicate identical (position, reason) errors and sort deterministically.
-    dedupByPos msgs =
-        let go _    [] = []
-            go seen (m@(pos, _):rest)
-              | S.member pos seen = go seen rest
-              | otherwise         = m : go (S.insert pos seen) rest
-        in  go S.empty (L.sortBy (\a b -> compare (fst a) (fst b)) msgs)
+    -- Deduplicate identical (position, reason) pairs and sort deterministically.
+    posKey p = (getFString (pos_file p), pos_line p, pos_column p)
+    dedupAndSort items =
+        let sorted = L.sortBy (\a b -> compare (posKey (fst a), snd a) (posKey (fst b), snd b)) items
+            go _    [] = []
+            go seen (item@(pos, rsn):rest)
+              | S.member key seen = go seen rest
+              | otherwise         = sizePolyUnsupported pos rsn ps : go (S.insert key seen) rest
+              where key = (posKey pos, rsn)
+        in  go S.empty sorted

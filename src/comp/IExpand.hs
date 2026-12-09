@@ -268,9 +268,9 @@ iExpandPref = "__h"
 iExpand :: ErrorHandle -> Flags ->
            SymTab -> M.Map Id HExpr ->
            IATFCache ->
-           Bool -> [PProp] -> HDef ->
+           Bool -> [PProp] -> [Id] -> HDef ->
            IO (IModule HeapData)
-iExpand errh flags symt alldefs atf_cache is_noinlined_func pps def@(IDef mi _ _ _) = do
+iExpand errh flags symt alldefs atf_cache is_noinlined_func pps origParamOrder def@(IDef mi _ _ _) = do
   -- unbuffer output if we're tracing
   when (doAnyTrace || showElabProgress flags) $
       do hSetBuffering stdout LineBuffering
@@ -278,7 +278,7 @@ iExpand errh flags symt alldefs atf_cache is_noinlined_func pps def@(IDef mi _ _
   -- execute the static elaboration
   -- go is of type GOutput X, where X is the large tuple output of iExpandModuleDef
   go <- runG errh flags symt alldefs atf_cache mi is_noinlined_func pps $
-            iExpandModuleDef def
+            iExpandModuleDef origParamOrder def
   -- trace the steps and heap size
   when doTraceSteps $ putStrLn ("expansion steps: " ++ (show (go_steps go)))
   when doTraceHeapSize $ putStrLn ("heap size: " ++ (show (go_hp go)))
@@ -827,9 +827,10 @@ eqPtrs heap ptrs =
 
 -- convert top level module definition for which code is being generated
 iExpandModuleDef ::
+    [Id] ->
     HDef ->
     G ([(Id, IKind)], [IAbstractInput], [VArgInfo], [IEFace HeapData])
-iExpandModuleDef (IDef i t e _) = do
+iExpandModuleDef origParamOrder (IDef i t e _) = do
     when doDebug $ traceM "iExpandModuleDef: expanding"
     let user_mod_name = init (getIdBaseString i)
     showTopProgress ("Elaborating module " ++ quote user_mod_name)
@@ -841,7 +842,7 @@ iExpandModuleDef (IDef i t e _) = do
     -- (putting the top-level method names into scope)
     pushTopModuleSchedNameScope t
 
-    (iks, sd0, e_stripped) <- prepareParameterizedModule i t e
+    (iks, sd0, e_stripped) <- prepareParameterizedModule origParamOrder i t e
     setSizeDomain sd0
     fmod <- isNoInlinedFunc
     pps <- getPragmas
@@ -984,8 +985,8 @@ orderedFTVars ty = reverse (fst (go S.empty [] S.empty ty))
 --    auxiliary variable RHSs (each KNum >= 0), and substituted provisos.
 -- 5. Replace the zero-method numeric proviso dictionary arguments with empty
 --    ICTuple constructors so elaboration can proceed to the value lambdas.
-prepareParameterizedModule :: Id -> IType -> HExpr -> G ([(Id, IKind)], SizeDomain, HExpr)
-prepareParameterizedModule modId modType modExpr0 = do
+prepareParameterizedModule :: [Id] -> Id -> IType -> HExpr -> G ([(Id, IKind)], SizeDomain, HExpr)
+prepareParameterizedModule origParamOrder modId modType modExpr0 = do
     modExpr <- evaleUH modExpr0
     when (not (null (getNonSynthTypes modExpr))) $
         errG (reportNonSynthTypeInModuleArg modId modExpr)
@@ -1009,7 +1010,22 @@ prepareParameterizedModule modId modType modExpr0 = do
             mod_ty = dropArrows (length dict_lams) (dropAllForAll modType)
             ty_var_ids = map fst ty_vars
             ty_var_set = S.fromList ty_var_ids
-            size_params = filter (`S.member` ty_var_set) (orderedFTVars mod_ty)
+            size_params0 = filter (`S.member` ty_var_set) (orderedFTVars mod_ty)
+            -- Preserve source declaration order from GenWrap before IType
+            -- algebraic normalization sorts commutative sums (e.g. TAdd#(z, a)).
+            spByName = M.fromList [ (getIdBaseString v, v) | v <- size_params0 ]
+            orderedFromSrc =
+                let go _    [] = []
+                    go seen (p:ps) =
+                        let nm = getIdBaseString p
+                        in  if S.member nm seen
+                            then go seen ps
+                            else case M.lookup nm spByName of
+                                   Just v  -> v : go (S.insert nm seen) ps
+                                   Nothing -> go seen ps
+                in  go S.empty origParamOrder
+            orderedSet = S.fromList orderedFromSrc
+            size_params = orderedFromSrc ++ [ v | v <- size_params0, S.notMember v orderedSet ]
             size_param_set = S.fromList size_params
             aux_vars = [ v | v <- ty_var_ids, S.notMember v size_param_set ]
             raw_provisos = [ (cls_id, cls_args) | (_, _, cls_id, cls_args) <- dict_lams ]
@@ -4294,7 +4310,8 @@ conAp' i (ICPrim _ PrimValueOf) _ [T t, _] = do
                     if hitsParam
                       then errG (pos, ESizeDependentElab
                                         ("valueOf(" ++ pfpString t' ++ ")")
-                                        (map getIdBaseString (sdParams sd)))
+                                        (map getIdBaseString (sdParams sd))
+                                        "")
                       else internalError ("PrimValueOf unsimplified: " ++ ppReadable t')
     case iTypeToSizeExpr t of
       Just _  -> finish t
@@ -5027,15 +5044,19 @@ conAp' sel_i sel_c@(ICPrim _ PrimArrayDynSelect) _
   -- but we use evalStaticOp to avoid duplicating code
   evalStaticOp arr_e elem_ty handleDynSel
 
--- Dynamic array select with a symbolic index width (Bit#(w)) is not currently
--- supported on size-parameterized modules; report G0143 instead of crashing
--- in downstream passes that require a concrete index bit width.
+-- Dynamic array select with a symbolic index width (Bit#(w)) or symbolic
+-- vector length (TLog#(n)) is not currently supported on size-parameterized
+-- modules; report G0143 at the select position.
 conAp' sel_i (ICPrim _ PrimArrayDynSelect) _
-           (T _: T _: E _: E idx_e: _) = do
-  let pos = let ip = getIExprPosition idx_e
-            in  if ip /= noPosition then ip else getPosition sel_i
+           (T _: T idx_sz: E arr_e: E idx_e: _) = do
+  let pos = case filter (/= noPosition) [getIExprPosition idx_e, getIExprPosition arr_e, getPosition sel_i] of
+              (p:_) -> p
+              []    -> noPosition
+      reason = case idx_sz of
+                 ITAp (ITCon op _ _) _ | op == idTLog -> SPRDynIndexSymLen
+                 _                                    -> SPRDynIndexSymWidth
   sd <- getSizeDomain
-  errG (sizePolyUnsupported pos SPRDynIndexSymWidth (sdParams sd))
+  errG (sizePolyUnsupported pos reason (sdParams sd))
 
 conAp' i (ICPrim _ PrimArrayDynUpdate) f
            as@(T _: T (ITNum _): E _: E _: E _: as') = do
@@ -5044,14 +5065,18 @@ conAp' i (ICPrim _ PrimArrayDynUpdate) f
       internalError ("conAp' PrimArrayDynUpdate: " ++ ppReadable as')
   bldApUH' "DynUpd" f as
 
--- Dynamic array update with a symbolic index width (Bit#(w)) is rejected with
--- G0143 alongside PrimArrayDynSelect.
+-- Dynamic array update with a symbolic index width (Bit#(w)) or symbolic
+-- vector length is rejected with G0143 alongside PrimArrayDynSelect.
 conAp' i (ICPrim _ PrimArrayDynUpdate) _
-           (T _: T _: E _: E idx_e: E _: _) = do
-  let pos = let ip = getIExprPosition idx_e
-            in  if ip /= noPosition then ip else getPosition i
+           (T _: T idx_sz: E arr_e: E idx_e: E _: _) = do
+  let pos = case filter (/= noPosition) [getIExprPosition idx_e, getIExprPosition arr_e, getPosition i] of
+              (p:_) -> p
+              []    -> noPosition
+      reason = case idx_sz of
+                 ITAp (ITCon op _ _) _ | op == idTLog -> SPRDynIndexSymLen
+                 _                                    -> SPRDynIndexSymWidth
   sd <- getSizeDomain
-  errG (sizePolyUnsupported pos SPRDynIndexSymWidth (sdParams sd))
+  errG (sizePolyUnsupported pos reason (sdParams sd))
 
 -- assuming any remaining primitives are non-strict
 conAp' _ ic@(ICPrim { }) f as = do
@@ -6705,14 +6730,14 @@ handleIntToBits lk fname fe ty e = evalStaticOp e resBitTy handleInt
         case ty of
           ITNum k
             | k < 0 || l < lo || l > hi ->
-                errG (getIdPosition i, EInvalidLiteral (litKindName lk) k (pfpString il))
+                errG (getIdPosition i, EInvalidLiteral (litKindName lk) (itos k) (pfpString il))
             | otherwise ->
                 return $ pExpr $ iMkLitWBAt (getIdPosition i) (itBitN k) w b (mask k l)
             where (lo, hi) = litKindRange lk k
           _ ->
             case minBits lk l of
               Nothing ->
-                  errG (getIdPosition i, EInvalidLiteral (litKindName lk) 0 (pfpString il))
+                  errG (getIdPosition i, EInvalidLiteral (litKindName lk) (pfpString (iToCT ty)) (pfpString il))
               Just m -> do
                   when (m > 0) $
                     case iTypeToSizeExpr ty of
