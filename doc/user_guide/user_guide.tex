@@ -3519,7 +3519,10 @@ module mkPair(CLK, RST_N, put_a, put_b, EN_put, RDY_put, both, RDY_both);
 
 Each size parameter receives a minimal admissible default value satisfying
 the module's recorded numeric requirements (listed under
-{\bf\tt Size parameter requirements:} in the generated Verilog header).
+{\bf\tt Size parameter requirements:} in the generated Verilog header;
+the {\bf\tt <= 4294967295} upper bounds come from library state primitives
+such as {\bf\tt mkReg} and {\bf\tt mkFIFO} passing the element width as a
+32-bit value).
 When BSC instantiates the module from another synthesized module, it
 supplies the sizes, for example {\bf\tt mkPair \#(.a\_w(64'd8),
 .b\_w(64'd4))}, and checks all recorded numeric requirements at the

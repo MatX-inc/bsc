@@ -11,15 +11,15 @@
 // RDY_diffPort                   O     1 const
 // prodPort                       O a * b reg
 // RDY_prodPort                   O     1 const
-// quotPort                       O TDiv a b reg
+// quotPort                       O TDiv#(a, b) reg
 // RDY_quotPort                   O     1 const
-// logPort                        O TLog a reg
+// logPort                        O TLog#(a) reg
 // RDY_logPort                    O     1 const
-// expPort                        O TExp b reg
+// expPort                        O TExp#(b) reg
 // RDY_expPort                    O     1 const
-// maxPort                        O TMax a b reg
+// maxPort                        O TMax#(a, b) reg
 // RDY_maxPort                    O     1 const
-// minPort                        O TMin a b reg
+// minPort                        O TMin#(a, b) reg
 // RDY_minPort                    O     1 const
 // funcSizes                      O    64
 // RDY_funcSizes                  O     1 const
@@ -35,11 +35,11 @@
 //
 //
 // Size parameter requirements:
-//   TMax a b <= 32 (required by module context)
-//   TExp b <= 255 (size expression must fit in Bit 8)
-//   a >= b + 1 (required by module context)
-//   b >= 1 (required by module context)
-//   TMax a b >= TLog (TDiv a b + TLog a + 1) (size expression must fit in Bit (TMax a b))
+//   TMax#(a, b) <= 32 (required by module proviso)
+//   TExp#(b) <= 255 (size expression must fit in Bit#(8))
+//   a >= b + 1 (required by module proviso)
+//   b >= 1 (required by module proviso)
+//   TMax#(a, b) >= TLog#(TDiv#(a, b) + TLog#(a) + 1) (size expression must fit in Bit#(TMax#(a, b)))
 //
 //
 

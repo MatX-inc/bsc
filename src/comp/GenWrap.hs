@@ -719,23 +719,34 @@ getDef generating ds (i, pps) =
 -- parameters keep the names written in the module declaration.
 restoreSigTyVarNames :: CType -> CQType -> [CClause] -> (CQType, [CClause])
 restoreSigTyVarNames orig_t cqt@(CQType _ red_t) clauses =
-    let origIds = S.fromList (map getTyVarId (tv orig_t))
+    let origTvIds = map getTyVarId (tv orig_t)
+        origIds = S.fromList origTvIds
         redIds  = S.fromList (map getTyVarId (tv red_t))
+        origFirstPos = M.fromList (reverse (zip origTvIds [(0 :: Int)..]))
+        earlierOrig a b =
+            case (M.lookup a origFirstPos, M.lookup b origFirstPos) of
+              (Just pa, Just pb) -> pa < pb
+              _                  -> False
         collectPairs (TAp f1 a1) (TAp f2 a2) = collectPairs f1 f2 ++ collectPairs a1 a2
         collectPairs (TVar vOrig) (TVar vRed)
-            | getTyVarId vOrig /= getTyVarId vRed
-            , S.notMember (getTyVarId vRed) origIds
-            , S.notMember (getTyVarId vOrig) redIds
+            | let idOrig = getTyVarId vOrig
+                  idRed  = getTyVarId vRed
+            , idOrig /= idRed
+            , S.notMember idOrig redIds
+            , S.notMember idRed origIds || earlierOrig idOrig idRed
             = [(vRed, vOrig)]
         collectPairs _ _ = []
         rawPairs = collectPairs orig_t red_t
-        dedup _    [] = []
-        dedup seen ((vRed, vOrig):rest)
-            | S.member (getTyVarId vRed) seen = dedup seen rest
-            | otherwise =
-                let vNew = TyVar (getTyVarId vOrig) (tv_num vRed) (tv_kind vRed)
-                in  (vRed, TVar vNew) : dedup (S.insert (getTyVarId vRed) seen) rest
-        substPairs = dedup S.empty rawPairs
+        dedup _    _    [] = []
+        dedup seen used ((vRed, vOrig):rest) =
+            let idRed  = getTyVarId vRed
+                idOrig = getTyVarId vOrig
+            in  if S.member idRed seen || S.member idOrig used
+                then dedup seen used rest
+                else let vNew = TyVar idOrig (tv_num vRed) (tv_kind vRed)
+                     in  (vRed, TVar vNew)
+                         : dedup (S.insert idRed seen) (S.insert idOrig used) rest
+        substPairs = dedup S.empty S.empty rawPairs
     in  if null substPairs
         then (cqt, clauses)
         else let sub = mkSubst substPairs
@@ -1662,11 +1673,12 @@ mkDef iprags pps (CDef i def_cqt@(CQType _ qt) _) cqt = do
       all_size_vars = dedupIds [ v | TyVar v _ KNum <- tv (ts_k, tr_k) ]
       size_var_map = [ (getIdBaseString v, v) | v <- all_size_vars ]
       size_vars =
-          let size_params = [ v | SizeParam (VName s) <- wArgs wire_info
-                                , Just v <- [lookup s size_var_map] ]
-          in  if length size_params == length all_size_vars
-              then size_params
-              else all_size_vars
+          [ case lookup s size_var_map of
+              Just v  -> v
+              Nothing -> internalError ("GenWrap.mkDef: size parameter `" ++ s ++
+                                        "' not found in module type variables " ++
+                                        ppReadable all_size_vars)
+          | SizeParam (VName s) <- wArgs wire_info ]
       ifc_size_vars = dedupIds [ v | TyVar v _ KNum <- tv tr_k ]
       st1 = st0 { symtable = symt }
   -- do not use ifc prags here

@@ -4,7 +4,7 @@
 //
 // Ports:
 // Name                         I/O  size props
-// dbl                            O 2 * n
+// dbl                            O     m
 // RDY_dbl                        O     1 const
 // pktBits                        O n + 4
 // RDY_pktBits                    O     1 const
@@ -61,7 +61,7 @@ module mkCoupled(CLK,
 
   // value method dbl
   input  [n - 1 : 0] dbl_x;
-  output [2 * n - 1 : 0] dbl;
+  output [m - 1 : 0] dbl;
   output RDY_dbl;
 
   // value method pktBits
@@ -75,7 +75,7 @@ module mkCoupled(CLK,
 
   // signals for module outputs
   wire [n + 3 : 0] pktBits;
-  wire [2 * n - 1 : 0] dbl;
+  wire [m - 1 : 0] dbl;
   wire [31 : 0] pktSize;
   wire RDY_dbl, RDY_pktBits, RDY_pktSize;
 

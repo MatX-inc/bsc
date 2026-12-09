@@ -9,7 +9,9 @@ module FileIOUtil
     ,readBinaryFileMaybe
     ,readBinaryFileCatch
     ,writeFileCatch
+    ,writeFileAtomicCatch
     ,writeBinaryFileCatch
+    ,sameContentIgnoringHeaderTimestamp
     ,appendFileCatch
     ,removeFileCatch
     ,copyFileCatch
@@ -43,8 +45,10 @@ import Data.List(foldl')
 import Data.Maybe(isJust)
 import System.IO
 import System.Directory
+import System.FilePath(takeDirectory, takeFileName)
+import qualified System.Posix.Files as PF
 import qualified Control.Exception as CE
-import System.IO.Error(ioeGetErrorString)
+import System.IO.Error(ioeGetErrorString, mkIOError, permissionErrorType)
 import Control.Monad(when)
 import Control.Exception(handle)
 import Data.Word
@@ -52,6 +56,7 @@ import qualified Data.Text.Lazy as T
 import qualified Data.Text.Lazy.Encoding as TE
 import qualified Data.Text.Encoding.Error as TEE
 import qualified Data.ByteString as BS
+import qualified Data.ByteString.Char8 as BSC
 import qualified Data.ByteString.Lazy as B
 
 import Util(concatMapM, mapFst)
@@ -241,6 +246,67 @@ writeFileCatch errh fname content = do
     -- try to write the file
     catchIO (writeFileCompat fname content)
             (fileWriteError errh emptyContext noPosition fname)
+
+-- Atomically write a UTF-8 file via a uniquely named temporary file in the
+-- target directory and rename it into place, reporting any write or rename
+-- failure as a BSC file-write error (S0031) for the target path.  Preserves
+-- symbolic links (writing through the link), read-only file errors, and
+-- existing regular file permissions.
+writeFileAtomicCatch :: ErrorHandle -> FilePath -> String -> IO ()
+writeFileAtomicCatch errh fname content = do
+    checkDirectory fname (fileWriteError errh emptyContext noPosition fname)
+    mLStat <- catchIO (Just <$> PF.getSymbolicLinkStatus fname) (\_ -> return Nothing)
+    case mLStat of
+      Just lst | PF.isSymbolicLink lst -> writeFileCatch errh fname content
+      _ -> catchIO (do
+        mOldMode <- case mLStat of
+          Just st | PF.isRegularFile st -> do
+            canWrite <- PF.fileAccess fname False True False
+            when (not canWrite) $
+              CE.ioError (mkIOError permissionErrorType "permission denied" Nothing (Just fname))
+            return (Just (PF.fileMode st))
+          _ -> return Nothing
+        (tmpName, hdl) <- openTempFileWithDefaultPermissions (takeDirectory fname) (takeFileName fname ++ ".tmp")
+        let ignoreIO :: CE.IOException -> IO ()
+            ignoreIO _ = return ()
+            cleanup = do
+              CE.catch (hClose hdl) ignoreIO
+              CE.catch (removeFile tmpName) ignoreIO
+        CE.onException (do
+          hSetEncoding hdl utf8
+          hPutStr hdl content
+          hClose hdl
+          case mOldMode of
+            Just mode -> PF.setFileMode tmpName mode
+            Nothing   -> return ()
+          renameFile tmpName fname)
+          cleanup)
+        (fileWriteError errh emptyContext noPosition fname)
+
+-- Compare two generated C/C++ file contents while ignoring only the " * On ..."
+-- timestamp line inside the leading /* ... */ file header comment.
+sameContentIgnoringHeaderTimestamp :: BS.ByteString -> BS.ByteString -> Bool
+sameContentIgnoringHeaderTimestamp a b =
+    case (splitLeadingCComment a, splitLeadingCComment b) of
+      (Just (hdrA, bodyA), Just (hdrB, bodyB)) ->
+          stripTs hdrA == stripTs hdrB && bodyA == bodyB
+      _ -> a == b
+  where
+    prefixStart = BSC.pack "/*\n"
+    endLine     = BSC.pack " */"
+    tsPrefix    = BSC.pack " * On "
+    blankLine   = BSC.pack " * "
+    stripTs = filter (\ln -> ln /= blankLine && not (tsPrefix `BS.isPrefixOf` ln))
+    splitLeadingCComment bs
+      | prefixStart `BS.isPrefixOf` bs = go (BS.drop 3 bs) []
+      | otherwise = Nothing
+    go rest acc =
+      let (ln, after) = BSC.break (== '\n') rest
+      in case BSC.uncons after of
+           Just ('\n', more)
+             | ln == endLine -> Just (reverse acc, more)
+             | otherwise     -> go more (ln : acc)
+           _ -> Nothing
 
 writeBinaryFileCatch :: ErrorHandle -> FilePath -> [Word8] -> IO ()
 writeBinaryFileCatch errh fname content = do

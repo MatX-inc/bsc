@@ -52,7 +52,7 @@ import Params(isConstAExpr)
 import SimPackage
 import SimPrimitiveModules(getPrimDomainInfo, checkBluesimPrimitives, isPrimitiveModule)
 import SimCCBlock(SimCCBlock(..), primBlocks)
-import SizeDomain(ReqViolation(..), checkSizeReqsConcreteByName,
+import SizeDomain(ReqViolation(..), maxSymSizeBound, checkSizeReqsConcreteByName,
                   formatSizeEvalError, formatReqViolationDetail)
 import SizeParamSupport(SizePolyReason(..), sizePolyUnsupported)
 import SchedInfo (methodConflictInfo, sSB)
@@ -2643,6 +2643,14 @@ instantiateTemplates errh topname hiermap instmap filemap modinfos_used_by_name
                                                   "size parameter must be non-negative"
                                                   ("Evaluated " ++ pname ++ " = " ++ show v ++ ", which is negative.")
                                                   (getPosition p))
+                                    | v >= maxSymSizeBound ->
+                                        Left (instPos,
+                                              ESizeRequirementViolated child_name
+                                                  (pname ++ " <= " ++ show (maxSymSizeBound - 1))
+                                                  "size parameter must fit in 64 bits"
+                                                  ("Evaluated " ++ pname ++ " = " ++ show v ++
+                                                   ", which exceeds " ++ show (maxSymSizeBound - 1) ++ ".")
+                                                  (getPosition p))
                                     | otherwise -> Right v
 
                   pnames_set = S.fromList (map getIdBaseString ps)
@@ -2806,13 +2814,24 @@ validateSpecialized sizeParamSet apkg =
             | not (isCanonicalBitLit w (ilValue lit)) ->
                 [SDNonCanonicalLit (getPosition oid) (ilValue lit) w]
             | otherwise -> []
-          APrim oid (ATBit (SizeConst out_w)) PrimExtract [src, ASInt _ _ lhi, ASInt _ _ llo]
+          APrim oid (ATBit (SizeConst out_w)) PrimExtract [src, hi, lo]
             | ATBit (SizeConst src_w) <- aType src ->
-                let vhi = ilValue lhi
-                    vlo = ilValue llo
-                in  if vlo < 0 || vhi < vlo || vhi >= src_w || vhi - vlo + 1 /= out_w
-                    then [SDBadExtractBounds (getPosition oid) vhi vlo src_w]
-                    else []
+                case (hi, lo) of
+                  (ASInt _ _ lhi, ASInt _ _ llo) ->
+                      let vhi = ilValue lhi
+                          vlo = ilValue llo
+                      in  if vlo < 0 || vhi < vlo || vhi >= src_w || vhi - vlo + 1 /= out_w
+                          then [SDBadExtractBounds (getPosition oid) vhi vlo src_w]
+                          else []
+                  (ASInt _ _ lhi, _) ->
+                      let vhi = ilValue lhi
+                      in  [ SDBadExtractBounds (getPosition oid) vhi vhi src_w
+                          | vhi < 0 || vhi >= src_w ]
+                  (_, ASInt _ _ llo) ->
+                      let vlo = ilValue llo
+                      in  [ SDBadExtractBounds (getPosition oid) vlo vlo src_w
+                          | vlo < 0 || vlo >= src_w ]
+                  _ -> []
           AFunCall (ATBit (SizeConst _)) oid fn False [ASInt _ (ATBit (SizeConst w1)) l1]
             | fn == clog2FunName && maskToWidth w1 (ilValue l1) == 0 -> [SDNonPosLog (getPosition oid)]
           _ -> []
@@ -2969,63 +2988,79 @@ specializeAPackageWith spec_name ps vals apkg =
                       rlo = resolveConst lo'
                       truncIdx src_w idx =
                           let need_w = log2 src_w
-                          in  case aType idx of
-                                ATBit (SizeConst idx_w) | idx_w > need_w ->
-                                    if need_w == 0
-                                    then mkSizedLit defaultAId 0 0
-                                    else case idx of
-                                           ASInt ioid _ lit -> mkSizedLit ioid need_w (ilValue lit)
-                                           _ -> APrim defaultAId (ATBit (SizeConst need_w))
-                                                      PrimExtract [idx, aNat (need_w - 1), aNat 0]
-                                _ -> idx
+                          in  case idx of
+                                -- Keep out-of-range literal indices intact so
+                                -- validateSpecialized reports G0140 instead of
+                                -- silently masking them modulo 2^(log2 src_w).
+                                ASInt _ _ lit | ilValue lit < 0 || ilValue lit >= src_w -> idx
+                                _ ->
+                                  case aType idx of
+                                    ATBit (SizeConst idx_w) | idx_w > need_w ->
+                                        if need_w == 0
+                                        then mkSizedLit defaultAId 0 0
+                                        else case idx of
+                                               ASInt ioid _ lit -> mkSizedLit ioid need_w (ilValue lit)
+                                               _ -> APrim defaultAId (ATBit (SizeConst need_w))
+                                                          PrimExtract [idx, aNat (need_w - 1), aNat 0]
+                                    _ -> idx
                       extExpr = APrim oid ty' PrimExtract [e', rhi, rlo]
+                      specStatic out_w src_w hiE loE lhi llo =
+                          let vhi = ilValue lhi
+                              vlo = ilValue llo
+                              slice_w = vhi - vlo + 1
+                              sExt = APrim oid ty' PrimExtract [e', hiE, loE]
+                          in  if vlo < 0 || vhi < vlo || vhi >= src_w
+                              then sExt  -- caught by validateSpecialized
+                              else if slice_w == out_w
+                              then case resolveConst e' of
+                                     ASInt _ _ le ->
+                                         case evalPrim PrimExtract [src_w, 32, out_w]
+                                                       [maskToWidth src_w (ilValue le), vhi, vlo] of
+                                           Right res -> mkSizedLit oid out_w res
+                                           Left _    -> sExt
+                                     _ | vlo == 0 && vhi == src_w - 1 -> e'
+                                       | otherwise                    -> sExt
+                              else if slice_w < out_w
+                              then case resolveConst e' of
+                                     ASInt _ _ le ->
+                                         case evalPrim PrimExtract [src_w, 32, slice_w]
+                                                       [maskToWidth src_w (ilValue le), vhi, vlo] of
+                                           Right res -> mkSizedLit oid out_w res
+                                           Left _    -> sExt
+                                     _ -> let sliceE =
+                                                  if vlo == 0 && vhi == src_w - 1
+                                                  then e'
+                                                  else APrim defaultAId (ATBit (SizeConst slice_w))
+                                                             PrimExtract [e', hiE, loE]
+                                          in  APrim oid ty' PrimZeroExt [sliceE]
+                              else if out_w <= 0
+                              then mkSizedLit oid 0 0
+                              else let new_hi = vlo + out_w - 1
+                                       exactE = APrim oid ty' PrimExtract [e', aNat new_hi, loE]
+                                   in  case resolveConst e' of
+                                         ASInt _ _ le ->
+                                             case evalPrim PrimExtract [src_w, 32, out_w]
+                                                           [maskToWidth src_w (ilValue le), new_hi, vlo] of
+                                               Right res -> mkSizedLit oid out_w res
+                                               Left _    -> exactE
+                                         _ | vlo == 0 && new_hi == src_w - 1 -> e'
+                                           | otherwise                       -> exactE
                   in  case (ty', aType e', rhi, rlo) of
                         (ATBit (SizeConst out_w), ATBit (SizeConst src_w),
                          ASInt _ _ lhi, ASInt _ _ llo) ->
-                            let vhi = ilValue lhi
-                                vlo = ilValue llo
-                                slice_w = vhi - vlo + 1
-                            in  if vlo < 0 || vhi < vlo || vhi >= src_w
-                                then extExpr  -- caught by validateSpecialized
-                                else if slice_w == out_w
-                                then case resolveConst e' of
-                                       ASInt _ _ le ->
-                                           case evalPrim PrimExtract [src_w, 32, out_w]
-                                                         [maskToWidth src_w (ilValue le), vhi, vlo] of
-                                             Right res -> mkSizedLit oid out_w res
-                                             Left _    -> extExpr
-                                       _ | vlo == 0 && vhi == src_w - 1 -> e'
-                                         | otherwise                    -> extExpr
-                                else if slice_w < out_w
-                                then case resolveConst e' of
-                                       ASInt _ _ le ->
-                                           case evalPrim PrimExtract [src_w, 32, slice_w]
-                                                         [maskToWidth src_w (ilValue le), vhi, vlo] of
-                                             Right res -> mkSizedLit oid out_w res
-                                             Left _    -> extExpr
-                                       _ -> let sliceE =
-                                                    if vlo == 0 && vhi == src_w - 1
-                                                    then e'
-                                                    else APrim defaultAId (ATBit (SizeConst slice_w))
-                                                               PrimExtract [e', rhi, rlo]
-                                            in  APrim oid ty' PrimZeroExt [sliceE]
-                                else if out_w <= 0
-                                then mkSizedLit oid 0 0
-                                else let new_hi = vlo + out_w - 1
-                                         exactE = APrim oid ty' PrimExtract [e', aNat new_hi, rlo]
-                                     in  case resolveConst e' of
-                                           ASInt _ _ le ->
-                                               case evalPrim PrimExtract [src_w, 32, out_w]
-                                                             [maskToWidth src_w (ilValue le), new_hi, vlo] of
-                                                 Right res -> mkSizedLit oid out_w res
-                                                 Left _    -> exactE
-                                           _ | vlo == 0 && new_hi == src_w - 1 -> e'
-                                             | otherwise                       -> exactE
+                            specStatic out_w src_w rhi rlo lhi llo
                         (_, ATBit (SizeConst src_w), _, _) | src_w > 0 ->
                             -- Dynamic bit/part extract: narrow index widths to log2(src_w)
                             -- matching AConv's concrete-width lowering so Bluesim's C++
                             -- primExtract helpers never receive wide (>64-bit) indices.
-                            APrim oid ty' PrimExtract [e', truncIdx src_w rhi, truncIdx src_w rlo]
+                            -- If narrowing turns both bounds into literals (e.g. src_w == 1),
+                            -- run the static-slice path so widening zero-extends cleanly.
+                            let nhi = truncIdx src_w rhi
+                                nlo = truncIdx src_w rlo
+                            in  case (ty', nhi, nlo) of
+                                  (ATBit (SizeConst out_w), ASInt _ _ lhi, ASInt _ _ llo) ->
+                                      specStatic out_w src_w nhi nlo lhi llo
+                                  _ -> APrim oid ty' PrimExtract [e', nhi, nlo]
                         _ -> extExpr
               _ | ATBit (SizeConst w) <- ty'
                 , let rargs = map resolveConst args'

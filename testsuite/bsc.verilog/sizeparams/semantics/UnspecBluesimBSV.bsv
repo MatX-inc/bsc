@@ -1,4 +1,4 @@
-// Bluesim -unspecified-to 0/1/A persistence across compile -> link (Thread 11).
+// Bluesim -unspecified-to 0/1/A persistence across compile -> link.
 interface UnspecIfc#(numeric type w);
    method Bit#(w) get;
 endinterface

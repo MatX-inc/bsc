@@ -1,9 +1,9 @@
-// Comprehensive positive regressions for Steps 1-6 review findings:
+// Comprehensive positive regressions for size-parameterized synthesis:
 //   - mkRegFileFull + mkBRAMCore1 (DefP_LocalParam + iverilog -g2001)
 //   - value-parameter width preservation across narrow/32/wide (>64-bit)
 //   - wide dynamic extract (w = 70), PrimCase symbolic selector, non-exact extract
 //   - zeroExtend on TLog#(TExp#(aw)), Maybe#(Bit#(0)) Invalid, Vector#(4, Bit#(w)) packArray
-//   - x[0], lsb, msb, zeroExtend, signExtend, -(~1) across widths 1, 5, 40, 70
+//   - x[0], lsb, msb, zeroExtend, signExtend, -(~1) across widths 10 and 70
 //   - x == 0 vs x == 1 disjoint SAT rules (0 G0010 in Yices & STP) + x == 0 && x == '1
 //   - coupled proviso Add#(n, n, m), SizeOf#(Pkt#(w)), Ifc#(TSub#(w, 1)),
 //     custom Bits#(Custom#(n), n), source param order, alias name restoration,
@@ -172,9 +172,9 @@ module mkFlat2#(Bit#(ab) x)(FlatPair#(ab, 1));
    method gy = 1;
 endmodule
 
-// Thread 20 regression: template mkPairT at (12, 3) and template mkPairT_s_12_3
-// at (4) produce distinct Bluesim specializations mkPairT_s_12_3 and
-// mkPairT_s_12_3_s_4 and must NOT raise a false G0145 clash.
+// Specialization naming regression: template mkPairT at (12, 3) and template
+// mkPairT_s_12_3 at (4) produce distinct Bluesim specializations mkPairT_s_12_3
+// and mkPairT_s_12_3_s_4 and must NOT raise a false G0145 clash.
 interface PairTIfc#(numeric type a, numeric type b);
    method Bit#(TAdd#(a, b)) sumBits(Bit#(a) x, Bit#(b) y);
 endinterface
@@ -293,6 +293,13 @@ module mkIntParamCat#(parameter Integer val)(IntCatIfc);
    method Bit#(8) catLo(Bit#(4) a) = {a, v};
 endmodule
 
+// 17b. Concrete module with parameter Integer concatenated in a register reset value.
+(* synthesize *)
+module mkIntParamRegCat#(parameter Integer n)(Reg#(Bit#(8)));
+   Reg#(Bit#(8)) r <- mkReg({fromInteger(n), 4'd3});
+   return r;
+endmodule
+
 // 18. Polymorphic function with SizeOf#(Bit#(TMul#(2, n))) (CtxRed regression).
 function Bit#(1) topBitMul2(Bit#(TMul#(2, n)) x)
    provisos (Add#(1, k, SizeOf#(Bit#(TMul#(2, n)))));
@@ -326,6 +333,8 @@ module sysReviewRegressionsBSV(Empty);
    SraConstIfc#(4) sra4 <- mkSraConst;
    SraConstIfc#(8) sra8 <- mkSraConst;
    IntCatIfc ipc <- mkIntParamCat(15);
+   Reg#(Bit#(8)) ipr5 <- mkIntParamRegCat(5);
+   Reg#(Bit#(8)) ipr12 <- mkIntParamRegCat(12);
 
    Reg#(Bit#(3)) step <- mkReg(0);
 
@@ -355,12 +364,14 @@ module sysReviewRegressionsBSV(Empty);
       $display("bo10 p=%03h de=%02h sc=%02h,%02h ops=%b zx=%03h sx=%03h nn1=%03h le=%h inv=%b rv=%03h,%03h",
                bo10.getParam, bo10.dynExt(10'h3A5, 10'd2),
                bo10.symCase(10'd5), bo70.symCase(70'd9),
-               bo10.bitOps(10'h201), bo10.zExt(10'h201), bo10.sExt(10'h201),
+               bo10.bitOps(10'h201),
+               bo10.zExt(10'h201), bo10.sExt(10'h201),
                bo10.negNot1, bo10.logExpExt(4'hB), isValid(bo10.mkInv),
                rv10[0], rv10[3]);
-      $display("bo70 p=%018h wp=%025h de=%02h nn1=%018h",
+      $display("bo70 p=%018h wp=%025h de=%02h ops=%b nn1=%018h",
                bo70.getParam, bo70.getWideParam,
                bo70.dynExt(70'h2A_FEDC_BA98_7654_3210, 70'd60),
+               bo70.bitOps(70'h20_0000_0000_0000_0000),
                bo70.negNot1);
       $display("sat tag=%02h,%02h z1=%b,%b",
                s1.getTag, s8.getTag,
@@ -376,24 +387,24 @@ module sysReviewRegressionsBSV(Empty);
    rule r3 (step == 3);
       $display("sat2 z1=%b,%b",
                s1.eqZeroAndAllOnes(1'b1), s8.eqZeroAndAllOnes(8'd0));
-      $display("late e=%b,%b,%b,%b,%b,%b cs=%02h vr=%02h sd0=%0d,cnt=%0d sra=%b,%b,%b,%b ipc=%02h tb=%b",
+      $display("late e=%b,%b,%b,%b,%b,%b cs=%02h vr=%02h sd0=%0d,cnt=%0d sra=%b,%b,%b,%b ipc=%02h,%02h,%02h tb=%b",
                pack(e84.mkFirst(8'hA5)), pack(e84.mkSecond(4'hD)),
                pack(e37.mkFirst(3'h5)), pack(e37.mkSecond(7'h5A)),
                pack(e55.mkFirst(5'h15)), pack(e55.mkSecond(5'h0E)),
                cs4.read, vr6.get,
                sd8.div3(-41), sd8.cnt,
                sra3.sraConst, sra4.sraConst, sra8.sraConst, sra3.sraDyn(3'b111),
-               ipc.catLo(4'd1), topBitMul2(6'h29));
+               ipc.catLo(4'd1), ipr5, ipr12, topBitMul2(6'h29));
       step <= 4;
    endrule
 
    rule r4 (step == 4);
-      $display("sd1=%0d,%0d", sd8.div3(0), sd8.cnt);
+      $display("sd1=%0d,%0d ops2=%b,%b", sd8.div3(0), sd8.cnt, bo10.bitOps(10'h200), bo70.bitOps(70'h1));
       step <= 5;
    endrule
 
    rule r5 (step == 5);
-      $display("sd2=%0d,%0d", sd8.div3(41), sd8.cnt);
+      $display("sd2=%0d,%0d ops3=%b", sd8.div3(41), sd8.cnt, bo10.bitOps(10'h001));
       step <= 6;
    endrule
 

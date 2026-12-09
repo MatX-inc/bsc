@@ -8,6 +8,7 @@ Bluesim object created: mkEither2_s_8_4.{h,o}
 Bluesim object created: mkFlat1_s_4_2.{h,o}
 Bluesim object created: mkFlat2_s_6.{h,o}
 Bluesim object created: mkIntParamCat.{h,o}
+Bluesim object created: mkIntParamRegCat.{h,o}
 Bluesim object created: mkNormOrder_s_5_3.{h,o}
 Bluesim object created: mkPairT_s_12_3.{h,o}
 Bluesim object created: mkPairT_s_12_3_s_4.{h,o}

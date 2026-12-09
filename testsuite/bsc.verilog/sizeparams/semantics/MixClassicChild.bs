@@ -1,0 +1,13 @@
+package MixClassicChild(MixChildIfc(..), mkMixClassicChild) where
+
+interface MixChildIfc n =
+    idx :: Bit (TLog n) -> Bit (TLog n)
+    getN :: Bit 8
+
+{-# verilog mkMixClassicChild #-}
+mkMixClassicChild :: (Add 2 _k n) => Module (MixChildIfc n)
+mkMixClassicChild =
+    module
+      interface
+        idx x = x
+        getN = fromInteger (valueOf n)

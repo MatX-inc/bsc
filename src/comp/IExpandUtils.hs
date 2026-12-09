@@ -109,7 +109,7 @@ import Util
 import Verilog(vKeywords, vIsValidIdent)
 import Changed
 
-import IConv(iConvT)
+import IConv(iConvT, iConvSymNumT)
 import IOUtil(progArgs)
 import ISyntaxXRef(mapIExprPosition2)
 import IStateLoc(IStateLoc, IStateLocPathComponent(..), StateLocMap,
@@ -2636,47 +2636,66 @@ updHeap tag (p, HeapData ref) e = do
 -- Type normalization function used in evaluation.
 -- Fully traverse and reduce all type function applications where possible.
 fullTypeNormalizer :: Flags -> SymTab -> IATFCache -> IType -> Changed IType
-fullTypeNormalizer _ _ _ (ITCon _ _ _) = Unchanged
-fullTypeNormalizer _ _ _ (ITNum _)     = Unchanged
-fullTypeNormalizer _ _ _ (ITStr _)     = Unchanged
-fullTypeNormalizer _ _ _ (ITVar _)     = Unchanged
-fullTypeNormalizer flags symt cache (ITForAll i k t) = changed1 (ITForAll i k) t'
-  where t' = fullTypeNormalizer flags symt cache t
-fullTypeNormalizer flags symt cache t@(ITAp _ _)
+fullTypeNormalizer flags symt cache = fullTypeNormalizerWithParams flags symt cache S.empty
+
+fullTypeNormalizerWithParams :: Flags -> SymTab -> IATFCache -> S.Set Id -> IType -> Changed IType
+fullTypeNormalizerWithParams _ _ _ _ (ITCon _ _ _) = Unchanged
+fullTypeNormalizerWithParams _ _ _ _ (ITNum _)     = Unchanged
+fullTypeNormalizerWithParams _ _ _ _ (ITStr _)     = Unchanged
+fullTypeNormalizerWithParams _ _ _ _ (ITVar _)     = Unchanged
+fullTypeNormalizerWithParams flags symt cache pset (ITForAll i k t) = changed1 (ITForAll i k) t'
+  where t' = fullTypeNormalizerWithParams flags symt cache (S.delete i pset) t
+fullTypeNormalizerWithParams flags symt cache pset t@(ITAp _ _)
     | (f@(ITCon atfId _ (TIatf { atf_param_idxs = pIdxs })), as) <- splitITAp t
     , length as == length pIdxs  -- Only attempt to reduce type functions that are fully applied.
-    , as' <- map (changedOrId $ fullTypeNormalizer flags symt cache) as
-    , all canNorm as'
-    = Changed $ case M.lookup (atfId, as') cache of
-        Just result ->
-          tracep doTraceATFCache
-            ("fullTypeNormalizer - ATF cache hit: " ++ ppReadable (atfId, as') ++
-             " -> " ++ ppReadable result)
-            result
-        Nothing -> normTFun $ foldl ITAp f as'
+    , as' <- map (changedOrId $ fullTypeNormalizerWithParams flags symt cache pset) as
+    = if all canNorm as'
+      then Changed $ case M.lookup (atfId, as') cache of
+             Just result ->
+               tracep doTraceATFCache
+                 ("fullTypeNormalizer - ATF cache hit: " ++ ppReadable (atfId, as') ++
+                  " -> " ++ ppReadable result)
+                 result
+             Nothing -> normTFun $ foldl ITAp f as'
+      else if not (S.null pset) && all canNormSym as'
+      then let tApp = foldl ITAp f as'
+               t' = iConvSymNumT flags symt (iToCT tApp)
+           in  if t' /= tApp
+               then Changed t'
+               else if as' /= as then Changed tApp else Unchanged
+      else if as' /= as
+      then Changed (foldl ITAp f as')
+      else Unchanged
   where -- The cache is keyed on concrete types; ITVar and ITForAll can't be looked up
         canNorm (ITVar _)        = False
         canNorm (ITForAll _ _ _) = False
         canNorm (ITAp f a)       = canNorm f && canNorm a
         canNorm _                = True
-        normTFun t =
+        -- Symbolic size-parameter reduction is sound only when every free type
+        -- variable in the ATF application is a known KNum module size parameter.
+        canNormSym (ITVar v)        = S.member v pset
+        canNormSym (ITForAll _ _ _) = False
+        canNormSym (ITAp f a)       = canNormSym f && canNormSym a
+        canNormSym _                = True
+        normTFun t0 =
           let t' = tracep doTraceATFCacheMiss
-                     ("fullTypeNormalizer - ATF cache miss: " ++ ppReadable t)
-                     (iConvT flags symt $ iToCT t)
+                     ("fullTypeNormalizer - ATF cache miss: " ++ ppReadable t0)
+                     (iConvT flags symt $ iToCT t0)
           in case splitITAp t' of
                ((ITCon _ _ (TIatf {})), _) -> internalError $
-                    "fullTypeNormalizer - unsimplified: " ++ ppReadable (t,t')
+                    "fullTypeNormalizer - unsimplified: " ++ ppReadable (t0,t')
                _ -> t'
-fullTypeNormalizer flags symt cache (ITAp f a) = changed2 ITAp f a f' a'
-  where f' = fullTypeNormalizer flags symt cache f
-        a' = fullTypeNormalizer flags symt cache a
+fullTypeNormalizerWithParams flags symt cache pset (ITAp f a) = changed2 ITAp f a f' a'
+  where f' = fullTypeNormalizerWithParams flags symt cache pset f
+        a' = fullTypeNormalizerWithParams flags symt cache pset a
 
 getTypeNormalizerC :: G (IType -> Changed IType)
 getTypeNormalizerC = do
   flags <- getFlags
   symt <- getSymTab
   cache <- getATFCache
-  return $ fullTypeNormalizer flags symt cache
+  sd <- getSizeDomain
+  return $ fullTypeNormalizerWithParams flags symt cache (sdParamSet sd)
 
 getTypeNormalizer :: G (IType -> IType)
 getTypeNormalizer = fmap changedOrId getTypeNormalizerC

@@ -23,7 +23,7 @@
 //
 //
 // Size parameter requirements:
-//   TMin#(lane_w, payload_w) <= 62 (TExp operand must be in domain)
+//   TMin#(lane_w, payload_w) <= 62 (intermediate integer subexpression must fit in 64 bits)
 //   TDiv#(payload_w, lane_w) + TLog#(payload_w) <= 4294967295 (size expression must fit in Bit#(32))
 //   TExp#(TMin#(lane_w, payload_w)) <= 4294967295 (size expression must fit in Bit#(32))
 //   TMax#(lane_w, payload_w) <= 4294967295 (size expression must fit in Bit#(32))

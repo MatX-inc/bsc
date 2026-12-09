@@ -30,7 +30,10 @@ module ASize (
     SizeFact(..),
     ppSizeReqCond,
     showSizeReqCond,
-    ppSizeReason
+    ppSizeReason,
+    showASizeCanon,
+    showSizeReqCondCanon,
+    ppSizeReasonCanon
 ) where
 
 #if defined(__GLASGOW_HASKELL__) && (__GLASGOW_HASKELL__ >= 804)
@@ -140,27 +143,38 @@ instance Num ASize where
     signum s             = internalError ("ASize.signum: symbolic ASize: " ++ ppReadable s)
     fromInteger n        = SizeConst n
 
+ppASizeWith :: Bool -> PDetail -> Int -> ASize -> Doc
+ppASizeWith _       _ _ (SizeConst n) = text (itos n)
+ppASizeWith _       d p (SizeVar v)   = pPrint d p v
+ppASizeWith classic d p (SizeAdd a b) = pparen (p > 6) (ppASizeWith classic d 6 a <+> text "+" <+> ppASizeWith classic d 7 b)
+ppASizeWith classic d p (SizeSub a b) = pparen (p > 6) (ppASizeWith classic d 6 a <+> text "-" <+> ppASizeWith classic d 7 b)
+ppASizeWith classic d p (SizeMul a b) = pparen (p > 7) (ppASizeWith classic d 7 a <+> text "*" <+> ppASizeWith classic d 8 b)
+ppASizeWith classic d p (SizeDiv a b)
+    | classic   = pparen (p > 9) (text "TDiv" <+> ppASizeWith classic d 10 a <+> ppASizeWith classic d 10 b)
+    | otherwise = text "TDiv#(" <> ppASizeWith classic d 0 a <> text ", " <> ppASizeWith classic d 0 b <> text ")"
+ppASizeWith classic d p (SizeLog2 a)
+    | classic   = pparen (p > 9) (text "TLog" <+> ppASizeWith classic d 10 a)
+    | otherwise = text "TLog#(" <> ppASizeWith classic d 0 a <> text ")"
+ppASizeWith classic d p (SizeExp2 a)
+    | classic   = pparen (p > 9) (text "TExp" <+> ppASizeWith classic d 10 a)
+    | otherwise = text "TExp#(" <> ppASizeWith classic d 0 a <> text ")"
+ppASizeWith classic d p (SizeMax a b)
+    | classic   = pparen (p > 9) (text "TMax" <+> ppASizeWith classic d 10 a <+> ppASizeWith classic d 10 b)
+    | otherwise = text "TMax#(" <> ppASizeWith classic d 0 a <> text ", " <> ppASizeWith classic d 0 b <> text ")"
+ppASizeWith classic d p (SizeMin a b)
+    | classic   = pparen (p > 9) (text "TMin" <+> ppASizeWith classic d 10 a <+> ppASizeWith classic d 10 b)
+    | otherwise = text "TMin#(" <> ppASizeWith classic d 0 a <> text ", " <> ppASizeWith classic d 0 b <> text ")"
+
 instance PPrint ASize where
-    pPrint _ _ (SizeConst n) = text (itos n)
-    pPrint d p (SizeVar v)   = pPrint d p v
-    pPrint d p (SizeAdd a b) = pparen (p > 6) (pPrint d 6 a <+> text "+" <+> pPrint d 7 b)
-    pPrint d p (SizeSub a b) = pparen (p > 6) (pPrint d 6 a <+> text "-" <+> pPrint d 7 b)
-    pPrint d p (SizeMul a b) = pparen (p > 7) (pPrint d 7 a <+> text "*" <+> pPrint d 8 b)
-    pPrint d p (SizeDiv a b)
-        | isClassic() = pparen (p > 9) (text "TDiv" <+> pPrint d 10 a <+> pPrint d 10 b)
-        | otherwise   = text "TDiv#(" <> pPrint d 0 a <> text ", " <> pPrint d 0 b <> text ")"
-    pPrint d p (SizeLog2 a)
-        | isClassic() = pparen (p > 9) (text "TLog" <+> pPrint d 10 a)
-        | otherwise   = text "TLog#(" <> pPrint d 0 a <> text ")"
-    pPrint d p (SizeExp2 a)
-        | isClassic() = pparen (p > 9) (text "TExp" <+> pPrint d 10 a)
-        | otherwise   = text "TExp#(" <> pPrint d 0 a <> text ")"
-    pPrint d p (SizeMax a b)
-        | isClassic() = pparen (p > 9) (text "TMax" <+> pPrint d 10 a <+> pPrint d 10 b)
-        | otherwise   = text "TMax#(" <> pPrint d 0 a <> text ", " <> pPrint d 0 b <> text ")"
-    pPrint d p (SizeMin a b)
-        | isClassic() = pparen (p > 9) (text "TMin" <+> pPrint d 10 a <+> pPrint d 10 b)
-        | otherwise   = text "TMin#(" <> pPrint d 0 a <> text ", " <> pPrint d 0 b <> text ")"
+    pPrint = ppASizeWith (isClassic())
+
+-- Render an ASize in syntax-independent canonical BSV spelling (never reading
+-- process-wide isClassic()), for deterministic generated Verilog comments.
+showASizeCanon :: ASize -> String
+showASizeCanon sz =
+    case reverse (pretty 100000 100000 (ppASizeWith False PDReadable 0 sz)) of
+      ('\n':rs) -> reverse rs
+      rs        -> reverse rs
 
 -- ----------
 -- Total size queries and post-instantiation assertions
@@ -228,6 +242,17 @@ flattenMin s = go s []
     go (SizeMin a b) acc = go a (go b acc)
     go x             acc = x : acc
 
+-- Linearize an already-normalized ASize without re-normalizing nonlinear
+-- atoms (SizeMax, SizeMin, SizeDiv, SizeLog2, SizeExp2, SizeMul), avoiding
+-- exponential re-traversal on alternating TMax/TMin nests.
+toSizeLinShallow :: ASize -> LinForm ASize
+toSizeLinShallow (SizeConst n) = constLF n
+toSizeLinShallow (SizeAdd a b) = addLF (toSizeLinShallow a) (toSizeLinShallow b)
+toSizeLinShallow (SizeSub a b) = subLF (toSizeLinShallow a) (toSizeLinShallow b)
+toSizeLinShallow (SizeMul (SizeConst k) b) = scaleLF k (toSizeLinShallow b)
+toSizeLinShallow (SizeMul a (SizeConst k)) = scaleLF k (toSizeLinShallow a)
+toSizeLinShallow s = atomLF s
+
 normSizeAtom :: ASize -> ASize
 normSizeAtom s@(SizeConst _) = s
 normSizeAtom s@(SizeVar _)   = s
@@ -248,9 +273,9 @@ normSizeAtom (SizeExp2 a) =
       SizeConst x | x >= 0 && x <= maxConcreteExp -> SizeConst (2 ^ x)
       a'                                          -> SizeExp2 a'
 normSizeAtom (SizeMax a b) =
-    normMaxMin True flattenMax toSizeLin compare SizeMax (normSizeExpr a) (normSizeExpr b)
+    normMaxMin True flattenMax toSizeLinShallow compare SizeMax (normSizeExpr a) (normSizeExpr b)
 normSizeAtom (SizeMin a b) =
-    normMaxMin False flattenMin toSizeLin compare SizeMin (normSizeExpr a) (normSizeExpr b)
+    normMaxMin False flattenMin toSizeLinShallow compare SizeMin (normSizeExpr a) (normSizeExpr b)
 normSizeAtom s = normSizeExpr s
 
 fromSizeLin :: LinForm ASize -> ASize
@@ -478,39 +503,56 @@ instance NFData SizeFact where
     rnf (SFGe l r) = rnf2 l r
     rnf (SFEq l r) = rnf2 l r
 
-ppSizeReqCond :: PDetail -> SizeReq -> Doc
-ppSizeReqCond d req =
+ppSizeReqCondWith :: Bool -> PDetail -> SizeReq -> Doc
+ppSizeReqCondWith classic d req =
     case (sr_lhs req, sr_rhs req) of
       (SizeConst n, rhs) | not (isConcreteSize rhs) ->
-          pPrint d 0 rhs <+> text "<=" <+> text (itos n)
+          ppASizeWith classic d 0 rhs <+> text "<=" <+> text (itos n)
       (lhs, rhs) ->
-          pPrint d 0 lhs <+> text ">=" <+> pPrint d 0 rhs
+          ppASizeWith classic d 0 lhs <+> text ">=" <+> ppASizeWith classic d 0 rhs
 
-showSizeReqCond :: SizeReq -> String
-showSizeReqCond req =
-    case reverse (pretty 100000 100000 (ppSizeReqCond PDReadable req)) of
+ppSizeReqCond :: PDetail -> SizeReq -> Doc
+ppSizeReqCond = ppSizeReqCondWith (isClassic())
+
+showSizeReqCondWith :: Bool -> SizeReq -> String
+showSizeReqCondWith classic req =
+    case reverse (pretty 100000 100000 (ppSizeReqCondWith classic PDReadable req)) of
       ('\n':rs) -> reverse rs
       rs        -> reverse rs
 
-ppSizeReason :: SizeReason -> String
-ppSizeReason (SRNonZeroWidth what) = what ++ " must be at least 1 bit"
-ppSizeReason (SRLiteralFit lk v)   =
-    "literal " ++ itos v ++ " must fit in " ++ litKindName lk
-ppSizeReason (SRNarrowing lk w)    =
-    "size expression must fit in " ++ fmtLitType lk (itos w)
-ppSizeReason (SRSymFit lk s)       =
-    "size expression must fit in " ++ fmtLitType lk (ppString s)
-ppSizeReason (SRIntermWidth w)     =
-    "intermediate integer subexpression must fit in " ++ itos w ++ " bits"
-ppSizeReason (SRTypeOp "proviso")    =
-    if isClassic() then "required by module context" else "required by module proviso"
-ppSizeReason (SRTypeOp op)           = op ++ " operand must be in domain"
-ppSizeReason SRExtractBounds       = "bit-slice bounds must be valid"
-ppSizeReason (SRChildReq m r)      = "required by submodule " ++ m ++ " (" ++ ppSizeReason r ++ ")"
+showSizeReqCond :: SizeReq -> String
+showSizeReqCond = showSizeReqCondWith (isClassic())
 
-fmtLitType :: LitKind -> String -> String
-fmtLitType lk widthStr
-    | isClassic() =
+showSizeReqCondCanon :: SizeReq -> String
+showSizeReqCondCanon = showSizeReqCondWith False
+
+ppSizeReasonWith :: Bool -> SizeReason -> String
+ppSizeReasonWith _       (SRNonZeroWidth what) = what ++ " must be at least 1 bit"
+ppSizeReasonWith _       (SRLiteralFit lk v)   =
+    "literal " ++ itos v ++ " must fit in " ++ litKindName lk
+ppSizeReasonWith classic (SRNarrowing lk w)    =
+    "size expression must fit in " ++ fmtLitTypeWith classic lk (itos w)
+ppSizeReasonWith classic (SRSymFit lk s)       =
+    let sStr = if classic then ppString s else showASizeCanon s
+    in  "size expression must fit in " ++ fmtLitTypeWith classic lk sStr
+ppSizeReasonWith _       (SRIntermWidth w)     =
+    "intermediate integer subexpression must fit in " ++ itos w ++ " bits"
+ppSizeReasonWith classic (SRTypeOp "proviso")  =
+    if classic then "required by module context" else "required by module proviso"
+ppSizeReasonWith _       (SRTypeOp op)         = op ++ " operand must be in domain"
+ppSizeReasonWith _       SRExtractBounds       = "bit-slice bounds must be valid"
+ppSizeReasonWith classic (SRChildReq m r)      =
+    "required by submodule " ++ m ++ " (" ++ ppSizeReasonWith classic r ++ ")"
+
+ppSizeReason :: SizeReason -> String
+ppSizeReason = ppSizeReasonWith (isClassic())
+
+ppSizeReasonCanon :: SizeReason -> String
+ppSizeReasonCanon = ppSizeReasonWith False
+
+fmtLitTypeWith :: Bool -> LitKind -> String -> String
+fmtLitTypeWith classic lk widthStr
+    | classic =
         let arg = if ' ' `elem` widthStr then "(" ++ widthStr ++ ")" else widthStr
         in  litKindName lk ++ " " ++ arg
     | otherwise = litKindName lk ++ "#(" ++ widthStr ++ ")"

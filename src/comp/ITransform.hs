@@ -808,9 +808,14 @@ iTrAp ctx cneg@(ICon _ (ICPrim _ p)) [ty] [exp] | p == PrimNeg || p == PrimInv =
     u@(ICon i (ICUndet t k Nothing)) -> (u, True)
     _ -> iTrApTail ctx cneg [ty] [exp]
 
--- e << 0, e >> 0, e >>> 0  -->  e (symbolic widths only, preserving concrete output)
+-- e << 0, e >> 0, e >>> 0  -->  e
+-- Apply PrimSL and PrimSRL at every width (preserving concrete shift-by-0
+-- folding as on main), and restrict PrimSRA to symbolic widths only so concrete
+-- PrimSRA output and Bluesim behavior match main.
 iTrAp ctx (ICon _ (ICPrim _ p)) [t, _] [e, shft]
-  | not (isNumConT t) && p `elem` [PrimSL, PrimSRL, PrimSRA] && isZero shft = (e, True)
+  | ((p `elem` [PrimSL, PrimSRL] && (not (isNumConT t) || (not (hasModParam e) && iTypePos t)))
+     || (not (isNumConT t) && p == PrimSRA))
+    && isZero shft = (e, True)
 
 -- e >> n  -->  0 ++ select (k-n) n k e
 iTrAp ctx (ICon srl (ICPrim _ PrimSRL)) [t, _] [e, ICon _ (ICInt { iVal = IntLit { ilValue = n } })]

@@ -13,23 +13,22 @@ import Version(bscVersionStr)
 import FileNameUtil
 import ErrorUtil(internalError)
 
-import System.Posix.Files
-import System.Posix.Types(EpochTime)
+import System.Directory(getModificationTime)
+import System.Posix.Files(fileExist)
+import Data.Time.Clock(UTCTime)
 import System.IO(openFile, hGetContents, hClose, IOMode(..))
 import Control.Monad(filterM)
-import Control.Exception(bracketOnError)
+import Control.Exception(bracketOnError, catch, IOException)
 import Data.List(delete,find,intercalate,isPrefixOf)
 import qualified Data.Map as M
 
 -- import Debug.Trace(traceM)
 
-getModTime :: FilePath -> IO (Maybe EpochTime)
-getModTime f =
-    do ok <- fileExist f
-       if ok
-        then do s <- getFileStatus f
-                return $ Just (modificationTime s)
-        else return Nothing
+getModTime :: FilePath -> IO (Maybe UTCTime)
+getModTime f = catch (Just <$> getModificationTime f) ignoreIO
+  where
+    ignoreIO :: IOException -> IO (Maybe UTCTime)
+    ignoreIO _ = return Nothing
 
 -- Settings that make an object unreusable under a different setting (isStale
 -- checks these before reuse).  blockCodegen (-c mode) is omitted: its output

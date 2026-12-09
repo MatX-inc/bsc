@@ -90,9 +90,10 @@ import ASize(ASize(..), SizeReq(..), SizeReason(..), LitKind(..),
 import GenWrapUtils(dropGenSuffixId)
 import LinForm(termsLF, constPartLF)
 import SizeDomain(SizeDomain, sdParams, sdParamSet, sdFacts, CmpOp(..), Itv(..),
-                  SatResult(..), ReqViolation(..), emptySizeDomain, mkSizeDomain,
+                  SatResult(..), ReqViolation(..), maxSymSizeBound,
+                  emptySizeDomain, mkSizeDomain,
                   iTypeOpReqs, aSizeIntermReqs,
-                  evalItv, decideCmp, solveSizeDomain,
+                  evalItv, decideCmp, recordReq, solveSizeDomain,
                   checkSizeReqsConcreteByName, propagateSizeReqsByName,
                   formatReqViolationDetail)
 import SizeParamSupport(SizePolyReason(..), sizePolyUnsupported)
@@ -1040,10 +1041,12 @@ prepareParameterizedModule origParamOrder modId modType modExpr0 = do
                          else map fmtReq bads
               in  errG (getPosition modId, ESizeRequirementImpossible modName msgs)
           _ -> return ()
-        let ifc_sols = solveIfcProvisos size_params subst_provisos
-            all_sols = sols ++ ifc_sols
-            applyTySols ty = foldl' (\acc (v, s) -> tSubst v s acc) ty all_sols
-            body_ty_subst = foldl' (\acc (v, s) -> etSubst v s acc) body_core all_sols
+        -- Substitute only existential auxiliary proviso variables; keep declared
+        -- interface size parameters intact so emitted Verilog ports reference
+        -- the module's declared parameters while ISyntaxCheck and ACheck reason
+        -- modulo proviso equalities in imod_size_facts / apkg_size_reqs.
+        let applyTySols ty = foldl' (\acc (v, s) -> tSubst v s acc) ty sols
+            body_ty_subst = foldl' (\acc (v, s) -> etSubst v s acc) body_core sols
             mkEmptyDict d_id d_ty =
                 let d_ty' = applyTySols d_ty
                 in  ICon d_id (ICTuple { iConType = d_ty', fieldIds = [] })
@@ -1112,67 +1115,6 @@ solveLinearVar v lhs rhs = do
                               numTy <- aSizeToITypeDiv 1 num
                               Just (ITAp (ITAp iTDiv numTy) (ITNum d))
       _ -> Nothing
-
--- Compute an acyclic canonicalization substitution over interface size_params
--- for provisos constraining interface variables (e.g. Add#(a, b, c),
--- Add#(n, n, m), NumEq#(a, b), Add#(a, b, 8), Mul/Div/Log/Max/Min). All
--- size_params remain Verilog parameters and all provisos remain in SizeDomain,
--- while body types and interface port widths share a single canonical spelling.
-solveIfcProvisos :: [Id] -> [(Id, [IType])] -> [(Id, IType)]
-solveIfcProvisos sizeParams provisos0 = go (S.fromList sizeParams) provisos0 []
-  where
-    paramOrder = reverse sizeParams
-
-    go active provs sols =
-        case pickNext active provs of
-          Nothing -> reverse sols
-          Just (v, rhs) ->
-              let provs' = [ (cls_id, map (tSubst v rhs) args)
-                           | (cls_id, args) <- provs ]
-              in  go (S.delete v active) provs' ((v, rhs) : sols)
-
-    pickNext active provs =
-        let directCands =
-                [ (v, rhs)
-                | v <- paramOrder
-                , S.member v active
-                , (cls_id, args) <- provs
-                , rhs <- solveDirect v cls_id args
-                , S.notMember v (fTVars rhs)
-                , fTVars rhs `S.isSubsetOf` active
-                ]
-            invCands =
-                [ (v, rhs)
-                | v <- paramOrder
-                , S.member v active
-                , (cls_id, args) <- provs
-                , rhs <- solveInvert v cls_id args
-                , S.notMember v (fTVars rhs)
-                , fTVars rhs `S.isSubsetOf` active
-                ]
-        in  case directCands ++ invCands of
-              (c : _) -> Just c
-              []      -> Nothing
-
-    solveDirect v cls_id [a, b, c]
-        | cls_id == idAdd = [ ITAp (ITAp iTAdd a) b | c == ITVar v ]
-        | cls_id == idMul = [ ITAp (ITAp iTMul a) b | c == ITVar v ]
-        | cls_id == idDiv = [ ITAp (ITAp iTDiv a) b | c == ITVar v ]
-        | cls_id == idMax = [ ITAp (ITAp iTMax a) b | c == ITVar v ]
-        | cls_id == idMin = [ ITAp (ITAp iTMin a) b | c == ITVar v ]
-    solveDirect v cls_id [a, b]
-        | cls_id == idLog   = [ ITAp iTLog a | b == ITVar v ]
-        | cls_id == idNumEq = [ a | b == ITVar v ] ++ [ b | a == ITVar v ]
-    solveDirect _ _ _ = []
-
-    solveInvert v cls_id [a, b, c]
-        | cls_id == idAdd = maybeToList (solveLinearVar v (ITAp (ITAp iTAdd a) b) c)
-        | cls_id == idMul =
-            [ ITAp (ITAp iTDiv c) b | a == ITVar v ] ++
-            [ ITAp (ITAp iTDiv c) a | b == ITVar v ]
-    solveInvert v cls_id [a, b]
-        | cls_id == idNumEq = maybeToList (solveLinearVar v a b)
-    solveInvert _ _ _ = []
 
 solveNumericProvisos :: Id -> S.Set Id -> [Id] -> [(Id, [IType])]
                      -> G ([(Id, IType)], [(Id, [IType])])
@@ -1407,9 +1349,10 @@ iExpandModulePortArgs i clkRst ((Right (li,t)):as) e = do
                    else ICModPort t
         e'= eSubst li (ICon arg_id iconinfo) e
 
-    when (not isParam && not (null (sdParams sd)) && isZeroBitIType t) $
-         recordSizeReqG (SizeReq (SizeConst 0) (SizeConst 1) (getPosition li)
-                                 (SRNonZeroWidth ("port `" ++ getIdBaseString li ++ "' width")))
+    when (not (null (sdParams sd)) && isZeroBitIType t) $
+         let what = if isParam then "parameter `" else "port `"
+         in  recordSizeReqG (SizeReq (SizeConst 0) (SizeConst 1) (getPosition li)
+                                     (SRNonZeroWidth (what ++ getIdBaseString li ++ "' width")))
 
     when (isParamOnlyType t && not isParam) $
          deferErrors [(getPosition li, EParamOnlyType (getIdBaseString li) (pfpString t))]
@@ -2211,10 +2154,19 @@ chkStateVarTypes i t tss = do
             ppReadable (S.toList ftvs) ++
             " in types: " ++ ppReadable allTypes
     when (not (null atfs)) $
-        internalError $ "IExpand.newState: state variable " ++
-            ppReadable i ++ " has unevaluated type functions: " ++
-            ppReadable atfs ++
-            " in types: " ++ ppReadable allTypes
+        let pset = sdParamSet sd
+            symAtfs = [ a | a <- atfs, any (`S.member` pset) (fTVars a) ]
+        in  case symAtfs of
+              (atf0 : _) ->
+                  errG (getPosition i,
+                        ESizeDependentElab (pfpString (iToCT atf0))
+                                           [ getIdBaseString p | p <- sdParams sd, S.member p (fTVars atf0) ]
+                                           "")
+              [] ->
+                  internalError $ "IExpand.newState: state variable " ++
+                      ppReadable i ++ " has unevaluated type functions: " ++
+                      ppReadable atfs ++
+                      " in types: " ++ ppReadable allTypes
   where
     findATFs :: IType -> [IType]
     findATFs ty@(ITAp _ _)
@@ -2227,11 +2179,14 @@ chkStateVarTypes i t tss = do
 -- instantiate a state variable (Verilog module)
 newState :: Bool -> Bool -> IType -> [[IType]] -> VModInfo ->
             IStateLoc -> [HExpr] -> [(VName, ASize)] -> G HExpr
-newState b ui t tss vi ns es size_args = do
+newState b ui t0 tss0 vi ns es size_args = do
     -- traceM("newState.tss: " ++ ppReadable tss ++ "|\n" ++ show tss);
+    norm <- getTypeNormalizer
+    let t   = norm t0
+        tss = map (map norm) tss0
     -- mfix is required because the resulting structure
     -- is recursive when there is an output clock
-    sv@(ICon _ (ICStateVar {iVar = v})) <- mfix loopStateVar
+    sv@(ICon _ (ICStateVar {iVar = v})) <- mfix (loopStateVar t tss)
     when doTraceClock $ traceM ("clock map\n" ++ (ppReadable (getClockMap v)))
     when doTraceClock $ traceM ("reset map\n" ++ (ppReadable (getResetMap v)))
     when doTraceClock $ traceM ("vmodinfo\n" ++ (ppReadable (getVModInfo v)))
@@ -2267,8 +2222,8 @@ newState b ui t tss vi ns es size_args = do
        instName = pfpString i0
 
        -- -----
-       loopStateVar :: HExpr -> G HExpr
-       loopStateVar e = do
+       loopStateVar :: IType -> [[IType]] -> HExpr -> G HExpr
+       loopStateVar t tss e = do
          no <- newStateNo
          when (doDebug || doTraceClock) $
              traceM ("newState " ++ ppReadable i0)
@@ -4309,9 +4264,9 @@ conAp' i (ICPrim _ PrimValueOf) _ [T t, _] = do
                         hitsParam = any (`S.member` pset) tVars
                     if hitsParam
                       then errG (pos, ESizeDependentElab
-                                        ("valueOf(" ++ pfpString t' ++ ")")
-                                        (map getIdBaseString (sdParams sd))
-                                        "")
+                                        (ppString itInteger)
+                                        [ getIdBaseString p | p <- sdParams sd, S.member p tVars ]
+                                        ("valueOf(" ++ pfpString (iToCT t') ++ ")"))
                       else internalError ("PrimValueOf unsimplified: " ++ ppReadable t')
     case iTypeToSizeExpr t of
       Just _  -> finish t
@@ -6792,23 +6747,52 @@ checkAndLowerSizeParams inst_id modName info vargs es
             sizeVals = mapMaybe extractSize (zip vargs es)
             reqs = vSizeReqs info
             exactArgs = [ (vn, pname, either SizeConst id val) | (vn, pname, val) <- sizeVals ]
-        when (not (null reqs)) $ do
-            let concPairs = [ (pn, n) | (_, pn, Left n) <- sizeVals ]
-            if length concPairs == length sizeVals
-              then do
-                let viols = checkSizeReqsConcreteByName (M.fromList concPairs) reqs
-                when (not (null viols)) $
-                    errsG (map (mkViolErr instPos modName) viols)
-              else do
-                sd <- getSizeDomain
-                let symMap = M.fromList [ (pn, sz) | (_, pn, sz) <- exactArgs ]
-                case propagateSizeReqsByName instPos modName symMap reqs sd of
-                  Right sd' -> setSizeDomain sd'
-                  Left bad  ->
-                      let condStr = showSizeReqCond bad
-                          reasonStr = ppSizeReason (sr_reason bad)
-                          detailStr = "Contradicted by the enclosing module's provisos or numeric constraints."
-                      in  errG (instPos, ESizeRequirementViolated modName condStr reasonStr detailStr (sr_pos bad))
+            concPairs = [ (pn, n) | (_, pn, Left n) <- sizeVals ]
+            maxU64 = maxSymSizeBound - 1
+        if length concPairs == length sizeVals
+          then do
+            let boundErrs =
+                    [ (instPos,
+                       ESizeRequirementViolated modName
+                           (pn ++ " >= 0")
+                           "size parameter must be non-negative"
+                           ("Evaluated " ++ pn ++ " = " ++ show n ++ ", which is negative.")
+                           noPosition)
+                    | (pn, n) <- concPairs, n < 0 ] ++
+                    [ (instPos,
+                       ESizeRequirementViolated modName
+                           (pn ++ " <= " ++ show maxU64)
+                           "size parameter must fit in 64 bits"
+                           ("Evaluated " ++ pn ++ " = " ++ show n ++
+                            ", which exceeds " ++ show maxU64 ++ ".")
+                           noPosition)
+                    | (pn, n) <- concPairs, n > maxU64 ]
+                viols = if null reqs then [] else checkSizeReqsConcreteByName (M.fromList concPairs) reqs
+                allErrs = boundErrs ++ map (mkViolErr instPos modName) viols
+            when (not (null allErrs)) $
+                errsG allErrs
+          else do
+            sd0 <- getSizeDomain
+            let formalReqs =
+                    concat
+                      [ [ SizeReq sz (SizeConst 0) instPos (SRChildReq modName (SRTypeOp "size parameter"))
+                        , SizeReq (SizeConst maxU64) sz instPos (SRChildReq modName (SRIntermWidth 64)) ]
+                      | (_, _, sz) <- exactArgs ]
+                addFormal (Left bad) _ = Left bad
+                addFormal (Right sdAcc) r = recordReq r sdAcc
+                symMap = M.fromList [ (pn, sz) | (_, pn, sz) <- exactArgs ]
+                propRes = do
+                    sd1 <- foldl' addFormal (Right sd0) formalReqs
+                    if null reqs
+                      then Right sd1
+                      else propagateSizeReqsByName instPos modName symMap reqs sd1
+            case propRes of
+              Right sd' -> setSizeDomain sd'
+              Left bad  ->
+                  let condStr = showSizeReqCond bad
+                      reasonStr = ppSizeReason (sr_reason bad)
+                      detailStr = "Contradicted by the enclosing module's provisos or numeric constraints."
+                  in  errG (instPos, ESizeRequirementViolated modName condStr reasonStr detailStr (sr_pos bad))
         let placeholderArg (SizeParam _) e = iMkLitAt (getIExprPosition e) itNat 0
             placeholderArg _             e = e
             es_final  = zipWith placeholderArg vargs es

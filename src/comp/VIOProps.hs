@@ -43,7 +43,7 @@ instance PPrint VIOProps where
         where pp (i, io, sz, ps) =
                 let s = getIdString i
                     si = s ++ replicate (29 - length s) ' '
-                    n = ppString sz
+                    n = showASizeCanon sz
                     sn = replicate (5 - length n) ' ' ++ n
                     iotxt = case (io) of
                               INPUT -> " I"

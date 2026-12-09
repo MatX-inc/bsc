@@ -1238,8 +1238,6 @@ sizeToVRange n = (sizeToVExpr (n - 1), VEConst 0)
 -- the size; this assumes the size is at least the width of those bits (see
 -- Verilog.subSymWidth), and has no VId to carry.
 vWConst :: VId -> ASize -> Integer -> Integer -> VExpr
-vWConst vi (SizeConst 0) _ _ =
-    internalError ("AVerilogUtil.vWConst: zero-width constant: " ++ ppReadable vi)
 vWConst vi (SizeConst w) b v = VEWConst vi w b v
 vWConst _  n             b v = VEWConstSym (sizeToVExpr n) b v
 

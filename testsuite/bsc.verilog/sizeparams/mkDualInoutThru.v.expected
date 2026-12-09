@@ -15,6 +15,7 @@
 //
 //
 // Size parameter requirements:
+//   a + b <= 18446744073709551615 (intermediate integer subexpression must fit in 64 bits)
 //   a >= 1 (required by module proviso)
 //   b >= 1 (required by module proviso)
 //

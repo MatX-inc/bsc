@@ -24,8 +24,8 @@
 //
 //
 // Size parameter requirements:
-//   width <= 4294967295 (size expression must fit in Bit 32)
-//   width >= 1 (required by module context)
+//   width <= 4294967295 (size expression must fit in Bit#(32))
+//   width >= 1 (required by module proviso)
 //
 //
 

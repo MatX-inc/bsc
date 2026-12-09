@@ -1085,8 +1085,10 @@ aExprToCExpr ret e@(ATuple _ exprs) =
 -- NB: idx is 1-based (see AConv and AState), so 'genericDrop idx' yields the
 -- elements strictly below the selected one; sizeAfter is therefore the low bit
 -- of element idx, and [aSize t + sizeAfter - 1 : sizeAfter] is its bit range.
-aExprToCExpr ret (ATupleSel t e idx) =
-  wideExtractPrim ret (aSizeInt t) e (instantiatedSize "SimCCBlock.aExprToCExpr" hi) (instantiatedSize "SimCCBlock.aExprToCExpr" lo)
+aExprToCExpr ret (ATupleSel t e idx)
+  | aSize t == 0 = return (mkUInt8 0)
+  | otherwise =
+      wideExtractPrim ret (aSizeInt t) e (instantiatedSize "SimCCBlock.aExprToCExpr" hi) (instantiatedSize "SimCCBlock.aExprToCExpr" lo)
   where (hi, lo) = tupleElemRange (ae_type e) idx
 aExprToCExpr _ e@(AMGate _ id clkid) =
   do gmap <- gets gate_map

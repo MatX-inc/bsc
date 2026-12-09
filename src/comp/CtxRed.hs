@@ -429,7 +429,15 @@ ctxRedCQType' isInstHead cqt = do
     (trim_point, _) <- newTVarId "ctxRedCQType" KStar cqt
 
     -- core context reduction
-    let dvs = (tv vqs) ++ prev_bound_tvs
+    -- In GenWrap-generated module wrappers, allow generated width placeholders
+    -- (e.g. `_v` introduced by `Bits#(Pkt#(w), _v)` for packed module arguments)
+    -- to be substituted away by numeric provisos so Verilog size parameters keep
+    -- the user's declared names. Outside wrappers, preserve main's exact `dvs`.
+    inWrapper <- getAllowSymNonEmptyBits
+    let vqs_tvs = if inWrapper
+                  then filter (not . isGeneratedTVar) (tv vqs)
+                  else tv vqs
+        dvs = vqs_tvs ++ prev_bound_tvs
     SolveResult ps _ s <- reducePredsAggressive (Just dvs) [] vqs
 
     let t' = apSub s t

@@ -3246,7 +3246,9 @@ structurally positive, such as \te{Bit\#(TAdd\#(w, 1))} or
 The compiler generates a single {\veri} module \texttt{mkGCD}.  Each
 independent numeric type parameter becomes a 64-bit {\veri} parameter with
 the same name (we call these \emph{size parameters}; parameters equated by
-\te{NumEq} fold into a single {\veri} parameter), and the widths of ports,
+\te{NumEq} fold into a single {\veri} parameter using the first-declared
+name, whereas arithmetic provisos such as \te{Add\#(a, 0, b)} retain both
+{\veri} parameters and record the equality constraint), and the widths of ports,
 registers and wires are expressions over the size parameters:
 
 \begin{verbatim}
@@ -3278,6 +3280,10 @@ registers and wires are expressions over the size parameters:
      output RDY_result;
      ...
 \end{verbatim}
+
+(The \texttt{size\_t <= 4294967295} requirement comes from library state
+primitives such as \te{mkReg} and \te{mkFIFO}, which pass the element width
+as a 32-bit value to the underlying hardware primitive.)
 
 When another synthesized module instantiates \texttt{mkGCD}, the compiler
 supplies the sizes in the instantiation.  For example, an instance that
@@ -3311,7 +3317,9 @@ The following can be used in a size-parameterized synthesized module:
   parameters;
 \item the numeric type functions \te{TAdd}, \te{TSub}, \te{TMul},
   \te{TDiv}, \te{TLog}, \te{TExp}, \te{TMax} and \te{TMin} applied to the
-  size parameters, both in types and in \te{valueOf}.  When a pointer
+  size parameters, both in types and in \te{valueOf}.  Symbolic
+  \te{TExp\#(e)} is currently limited to $e \le 62$ so the result stays
+  within 64-bit signed intermediate arithmetic.  When a pointer
   width uses \te{TLog\#(n)} and must support $n = 1$, write
   \te{Bit\#(TMax\#(1, TLog\#(n)))} so the port or register width stays at
   least 1 bit (otherwise \te{TLog\#(n) >= 1} records $n \ge 2$);
@@ -3352,10 +3360,10 @@ size-parameterized modules:
 \item type parameters that are not numeric, provisos other than the
   numeric provisos listed above (for example \te{Bits\#(Req\#(w), sz)};
   compute the packed size via \te{SizeOf\#(Req\#(w))} or numeric provisos
-  instead), phantom numeric parameters that do not determine any port or
-  interface width, \te{Vector\#(n, Sub)} subinterfaces of non-constant
-  length, and interface methods whose types are themselves polymorphic
-  (error T0043);
+  instead), numeric type variables that occur only in the type of a module
+  argument and do not affect its width, \te{Vector\#(n, Sub)} subinterfaces
+  of non-constant length, and interface methods whose types are themselves
+  polymorphic (error T0043);
 \item numeric type variables in provisos whose values the size
   parameters do not determine (error T0079), such as \te{k1} and
   \te{k2} in \te{Add\#(k1, k2, w)};

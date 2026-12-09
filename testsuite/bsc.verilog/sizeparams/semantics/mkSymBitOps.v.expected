@@ -48,7 +48,7 @@
 //
 //
 // Size parameter requirements:
-//   aw <= 62 (TExp operand must be in domain)
+//   aw <= 62 (intermediate integer subexpression must fit in 64 bits)
 //   4 * w <= 4294967296 (size expression must fit in Bit#(32))
 //   aw >= 1 (required by module proviso)
 //   w >= 8 (required by module proviso)

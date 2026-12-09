@@ -27,7 +27,7 @@ import Id(qualEq)
 import IntLit(ilDec)
 import ASyntax
 import Prim (PrimOp(..))
-import SizeDomain (ReqDomain, reqLowerBound)
+import SizeDomain (ReqDomain, reqLowerBound, reqCanonicalSize)
 import Util (itos, makePairs)
 import VModInfo(VModInfo(..), VFieldInfo(..), vName_to_id)
 
@@ -131,14 +131,17 @@ symSatValid anyCnt unkCnt s =
 symSatWidthAndCap :: ASize -> SymSatState expr ty -> ((Maybe Integer, Integer), SymSatState expr ty)
 symSatWidthAndCap (SizeConst n) s = ((Nothing, n), s)
 symSatWidthAndCap sz0 s =
-    let k = normSizeExpr sz0
-    in  case M.lookup k (sss_widths s) of
-          Just (cap, sw) -> ((Just cap, sw), s)
-          Nothing ->
-              let minW = reqLowerBound (sss_domain s) k
-                  cap  = min minW 64
-                  sw   = cap + satSymSpareBits
-              in  ((Just cap, sw), s { sss_widths = M.insert k (cap, sw) (sss_widths s) })
+    let k = reqCanonicalSize (sss_domain s) sz0
+    in  case k of
+          SizeConst n -> ((Nothing, n), s)
+          _ ->
+            case M.lookup k (sss_widths s) of
+              Just (cap, sw) -> ((Just cap, sw), s)
+              Nothing ->
+                  let minW = reqLowerBound (sss_domain s) k
+                      cap  = min minW 64
+                      sw   = cap + satSymSpareBits
+                  in  ((Just cap, sw), s { sss_widths = M.insert k (cap, sw) (sss_widths s) })
 
 -- Lookup or create a solver variable for a port (isParam = False) or parameter
 -- (isParam = True), keyed by (aid, normalized bit width) with disjoint generated
@@ -153,7 +156,7 @@ satLookupOrCreate :: (Monad m)
 satLookupOrCreate isParam (aid, width_sz) getSym putSym mkVar = do
     s0 <- getSym
     let ((_, width), s1) = symSatWidthAndCap width_sz s0
-        key = (aid, normSizeExpr width_sz)
+        key = (aid, reqCanonicalSize (sss_domain s0) width_sz)
         curMap = if isParam then sss_params s1 else sss_ports s1
     putSym s1
     case M.lookup key curMap of

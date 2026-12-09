@@ -20,6 +20,8 @@ import ISyntaxSubst(tSubst)
 import ISyntaxUtil
 import Changed(changedOrId)
 import IExpandUtils
+import IType(iTypeToSizeExpr)
+import SizeDomain(mkSizeDomainFromFacts, decideSizeEq)
 import SymTab(SymTab, mustFindClass, findSClass, getAllTypes, TypeInfo(..))
 
 import Pred
@@ -301,12 +303,24 @@ tCheckIModule :: Flags -> SymTab -> IModule a -> Bool
 tCheckIModule flags symt (IModule { imod_type_args  = iks,
                                     imod_local_defs = ds,
                                     imod_rules      = rs,
-                                    imod_interface  = ifc }) =
-        let eqTy _ = (==) -- Just direct equality, no other manipulations.
+                                    imod_interface  = ifc,
+                                    imod_size_facts = sizeFacts }) =
+        let eqModTy
+              | null iks = (==)
+              | otherwise =
+                  let sd = mkSizeDomainFromFacts (map fst iks) sizeFacts []
+                      go t1 t2
+                        | t1 == t2 = True
+                        | Just s1 <- iTypeToSizeExpr t1
+                        , Just s2 <- iTypeToSizeExpr t2 = decideSizeEq sd s1 s2
+                        | ITAp f1 a1 <- t1, ITAp f2 a2 <- t2 = go f1 f2 && go a1 a2
+                        | otherwise = False
+                  in  go
+            eqTy _ = eqModTy
             r = foldr (\ (i, k) r -> addK i k r) emptyEnv iks
             defOK (IDef i t e _) =
                 let t' = tCheck flags symt M.empty r eqTy e
-                in  assert (t == t') "defOK2"
+                in  assert (eqModTy t t') "defOK2"
                         (i,e,(t,t')) (t, t') True
             ifcOK (IEFace i _ maybe_e maybe_r _ _) =
                        (case maybe_e of

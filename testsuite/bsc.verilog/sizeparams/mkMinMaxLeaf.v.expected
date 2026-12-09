@@ -5,24 +5,24 @@
 // Ports:
 // Name                         I/O  size props
 // RDY_putMax                     O     1 const
-// getMax                         O TMax x y reg
+// getMax                         O TMax#(x, y) reg
 // RDY_getMax                     O     1 const
-// getMin                         O TMin x y reg
+// getMin                         O TMin#(x, y) reg
 // RDY_getMin                     O     1 const
 // leafInfo                       O    32
 // RDY_leafInfo                   O     1 const
 // CLK                            I     1 clock
 // RST_N                          I     1 reset
-// putMax_1                       I TMax x y reg
+// putMax_1                       I TMax#(x, y) reg
 // EN_putMax                      I     1
 //
 // No combinational paths from inputs to outputs
 //
 //
 // Size parameter requirements:
-//   TMax x y <= 255 (size expression must fit in Bit 8)
-//   x >= 1 (required by module context)
-//   y >= 1 (required by module context)
+//   TMax#(x, y) <= 255 (size expression must fit in Bit#(8))
+//   x >= 1 (required by module proviso)
+//   y >= 1 (required by module proviso)
 //
 //
 

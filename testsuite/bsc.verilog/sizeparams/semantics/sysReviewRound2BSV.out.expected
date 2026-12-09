@@ -1,0 +1,6 @@
+prov half=a5 mat=abcd mx=66 eq=2b
+bnds mm=0123456789abcdef0123456789 m1=1,10 sq=1 pad=10,111110
+szof l7=d5 l69=3f0123456789abcdef s7=15a m7=c3
+sarg a=0083 b=0145 w=5a x=0084 m=00c1 p=0509 sh=5c,5c,ba
+r2b ts=7f,5a den=1,d alt=8
+r2c den=0,5

@@ -19,6 +19,8 @@
 //
 //
 // Size parameter requirements:
+//   hi_w + lo_w <= 18446744073709551615 (intermediate integer subexpression must fit in 64 bits)
+//   2 * hi_w <= 18446744073709551615 (intermediate integer subexpression must fit in 64 bits)
 //   hi_w >= 1 (bit-slice bounds must be valid)
 //   lo_w >= 2 (bit-slice bounds must be valid)
 //

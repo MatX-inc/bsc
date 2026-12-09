@@ -38,7 +38,7 @@ import InstNodes(mkInstTree)
 import SizeDomain(SizeDomain, CmpOp(..), Itv(..), SatResult(..),
                   mkSizeDomainFromFacts, evalItv, decideCmp, sizeLowerBound,
                   recordReq, getSizeReqs, solveSizeDomain,
-                  iTypeOpReqs, aSizeOpReqs)
+                  iTypeOpReqs, aSizeOpReqs, aSizeVerilogWidthReqs)
 import SizeParamSupport(SizePolyReason(..), sizePolyUnsupported)
 
 -- import Wires
@@ -641,7 +641,19 @@ aExpr (IAps (ICon i (ICPrim _ PrimExtract)) [t1, _, t2] [e,h,l])
           Just (hi, lo) -> do
             e' <- aSExpr e
             mkStaticExtractM i sz2 e' hi lo
-          Nothing ->
+          Nothing -> do
+            when (not (S.null spset)) $
+              case iTypeToSizeExpr t1 of
+                Just srcSz -> do
+                  let pos = getPosition i
+                      recBound mb = case mb of
+                        Just bsz | not (isConcreteSize srcSz && isConcreteSize bsz) -> do
+                            addSizeReq (SizeReq bsz (SizeConst 0) pos SRExtractBounds)
+                            addSizeReq (SizeReq (srcSz - 1) bsz pos SRExtractBounds)
+                        _ -> return ()
+                  recBound (iExprToSizeExpr sd h)
+                  recBound (iExprToSizeExpr sd l)
+                Nothing -> return ()
             case t1 of
               ITNum i1 -> do
                 let n = log2 i1
@@ -1251,7 +1263,7 @@ eTrunc errh n e =
 --     targetBits (matching `SizeDomain.aSizeIntermReqs`) and resize to `dstSz`.
 --   * `SizeExp2` shifts a `dstSz`-wide `1` by a 32-bit shift count.
 aSizeToAExpr :: SizeDomain -> Id -> Position -> ASize -> ASize -> M AExpr
-aSizeToAExpr sd cid pos = go
+aSizeToAExpr sd cid pos dst0 sz0 = go dst0 (normSizeExpr sz0)
   where
     mkSimple expr = case expr of
         ASInt {}   -> return expr
@@ -1322,7 +1334,7 @@ aSizeToAExpr sd cid pos = go
         return (APrim cid (ATBit dstSz) op [ea, eb])
 
     go (SizeConst 0) _ = return (ASInt cid (ATBit (SizeConst 0)) (ilDec 0))
-    go dstSz sz = case normSizeExpr sz of
+    go dstSz sz = case sz of
       SizeConst n           -> constAtWidth dstSz n
       SizeVar v             -> resizeExpr False 64 dstSz (ASParam aTSize v)
       SizeAdd a b           -> binAt dstSz PrimAdd a b
@@ -1426,8 +1438,10 @@ collectAPackageSizeReqs inps ifcs insts defs rules =
     concatMap defReqs defs ++
     concatMap ruleReqs rules
   where
+    sizeExprReqs pos sz = aSizeOpReqs pos sz ++ aSizeVerilogWidthReqs pos sz
+
     typeBitReqs pos what ty =
-        bitReqs ty ++ concatMap (aSizeOpReqs pos) (aTypeSizes ty)
+        bitReqs ty ++ concatMap (sizeExprReqs pos) (aTypeSizes ty)
       where
         bitReqs (ATBit sz)
             | not (isConcreteSize sz) = [SizeReq sz (SizeConst 1) pos (SRNonZeroWidth what)]
@@ -1446,15 +1460,15 @@ collectAPackageSizeReqs inps ifcs insts defs rules =
     exprReqs :: Position -> Bool -> AExpr -> [SizeReq]
     exprReqs fallbackPos inConcat e =
         let pos = let p = getPosition e in if p /= noPosition then p else fallbackPos
-            opReqs = concatMap (aSizeOpReqs pos) (aTypeSizes (aType e))
+            opReqs = concatMap (sizeExprReqs pos) (aTypeSizes (aType e))
         in opReqs ++ case e of
           ASInt _ (ATBit sz) (IntLit _ _ val)
             | not (isConcreteSize sz) ->
                 if val > 0
                 then [SizeReq sz (SizeConst (log2 (val + 1))) pos (SRLiteralFit LKBit val)]
-                else if val < 0
+                else if val < 0 && not (val == -1 && inConcat)
                 then [SizeReq sz (SizeConst (max 1 (log2 (-val)))) pos (SRLiteralFit LKBit val)]
-                else if not inConcat
+                else if val == 0 && not inConcat
                 then [SizeReq sz (SizeConst 1) pos (SRNonZeroWidth "expression width")]
                 else []
             | otherwise -> []
@@ -1486,7 +1500,7 @@ collectAPackageSizeReqs inps ifcs insts defs rules =
     inpReqs (AAI_Inout i sz)
         | not (isConcreteSize sz) =
             SizeReq sz (SizeConst 1) (getPosition i) (SRNonZeroWidth "inout width") :
-            aSizeOpReqs (getPosition i) sz
+            sizeExprReqs (getPosition i) sz
         | otherwise = []
     inpReqs _ = []
 
@@ -1494,7 +1508,7 @@ collectAPackageSizeReqs inps ifcs insts defs rules =
         case aType w of
           ATAbstract _ [sz] | not (isConcreteSize sz) ->
               SizeReq sz (SizeConst 1) (getPosition i) (SRNonZeroWidth "inout width") :
-              aSizeOpReqs (getPosition i) sz
+              sizeExprReqs (getPosition i) sz
           _ -> []
     ifcReqs (AIClock {}) = []
     ifcReqs (AIReset {}) = []
@@ -1512,7 +1526,7 @@ collectAPackageSizeReqs inps ifcs insts defs rules =
 
     instReqs avi =
         let pos = getPosition (avi_vname avi)
-        in  concatMap (aSizeOpReqs pos . snd) (avi_size_args avi) ++
+        in  concatMap (sizeExprReqs pos . snd) (avi_size_args avi) ++
             concatMap (exprReqs pos False) (avi_iargs avi) ++
             concatMap (typeBitReqs pos "submodule port width") (findATypes (:[]) avi)
 

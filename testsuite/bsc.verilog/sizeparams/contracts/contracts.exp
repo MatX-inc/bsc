@@ -110,3 +110,14 @@ if { $ctest == 1 } {
     }
     erase StaleBaChild.bsv
 }
+
+# 64-bit intermediate width overflow, formal [63:0] parameter upper bound,
+# symbolic zero-width parameter argument (G0141), bounded TLog domain
+# preservation, TExp upper limit, and half-static dynamic extract bounds.
+compile_verilog_fail_error_output BadOverflow64BSV.bsv G0140 1 sysBadMul64 "" sysBadMul64.bsc-vcomp-out.expected
+compile_verilog_fail_error_output BadOverflow64BSV.bsv G0140 1 sysBadFormal64 "" sysBadFormal64.bsc-vcomp-out.expected
+compile_verilog_fail_error_output BadOverflow64BSV.bsv G0141 1 mkBadSymZeroParam "" mkBadSymZeroParam.bsc-vcomp-out.expected
+compile_verilog_fail_error_output BadOverflow64BSV.bsv G0140 1 sysBadBoundedLog "" sysBadBoundedLog.bsc-vcomp-out.expected
+compile_verilog_fail_error_output BadOverflow64BSV.bsv G0140 1 sysBadTExp64 "" sysBadTExp64.bsc-vcomp-out.expected
+compile_verilog_fail_error_output BadOverflow64BSV.bsv G0140 1 sysBadHalfDynHi "" sysBadHalfDynHi.bsc-vcomp-out.expected
+compile_verilog_fail_error_output BadOverflow64BSV.bsv G0140 1 sysBadHalfDynLo "" sysBadHalfDynLo.bsc-vcomp-out.expected

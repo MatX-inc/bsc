@@ -52,14 +52,18 @@ elaborate_verilog_defaults_pass mkDag30
 elaborate_verilog_defaults_pass mkLeafWide
 
 if { $ctest == 1 } {
-    gen_modules_pass {sysArithDagBluesimBSV}
-    files_exist {
-        sysArithDagBluesimBSV.h sysArithDagBluesimBSV.cxx
-        mkArith_s_4.h mkArith_s_4.cxx
-        mkDag30_s_17.h mkDag30_s_17.cxx
-        mkLeafWide_s_8.h mkLeafWide_s_8.cxx
-        mkLeafWide_s_70.h mkLeafWide_s_70.cxx
-    }
+    set freshdir "simc_fresh_arith"
+    file delete -force [file join [absolute $srcdir] $subdir $freshdir]
+    mkdir $freshdir
+    gen_modules_pass {sysArithDagBluesimBSV} "-simdir $freshdir"
+    files_exist [list \
+        $freshdir/sysArithDagBluesimBSV.h $freshdir/sysArithDagBluesimBSV.cxx \
+        $freshdir/mkArith_s_4.h $freshdir/mkArith_s_4.cxx \
+        $freshdir/mkDag30_s_17.h $freshdir/mkDag30_s_17.cxx \
+        $freshdir/mkLeafWide_s_8.h $freshdir/mkLeafWide_s_8.cxx \
+        $freshdir/mkLeafWide_s_70.h $freshdir/mkLeafWide_s_70.cxx \
+    ]
+    file delete -force [file join [absolute $srcdir] $subdir $freshdir]
 }
 
 # =========================================================================
@@ -121,14 +125,14 @@ compare_bluesim_link_output sysBdpiSymBSV
 elaborate_verilog_defaults_pass mkBdpiSym
 
 # =========================================================================
-# 8. Comprehensive Step 1-6 regressions (RegFile/BRAMCore, value params,
+# 8. Comprehensive size-parameter regressions (RegFile/BRAMCore, value params,
 #    wide dynamic extract, PrimCase, bit ops, SAT disjointness in Yices & STP,
 #    proviso/GenWrap ergonomics, and -no-inline-reg)
 # =========================================================================
 
-test_c_veri_bsv_modules ReviewRegressionsBSV {mkSymMem mkSymBitOps mkSatEdge mkCoupled mkSubRet mkCustomBitsMod mkNormOrder mkFlat1 mkFlat2 mkPairT mkPairT_s_12_3 mkEither2 mkClampState mkVarR mkSignedDivGate mkSraConst mkIntParamCat}
+test_c_veri_bsv_modules ReviewRegressionsBSV {mkSymMem mkSymBitOps mkSatEdge mkCoupled mkSubRet mkCustomBitsMod mkNormOrder mkFlat1 mkFlat2 mkPairT mkPairT_s_12_3 mkEither2 mkClampState mkVarR mkSignedDivGate mkSraConst mkIntParamCat mkIntParamRegCat}
 compare_compile_output ReviewRegressionsBSV.bsv
-compare_verilog_modules {mkSymMem mkSymBitOps mkSatEdge mkCoupled mkSubRet mkCustomBitsMod mkNormOrder mkFlat1 mkFlat2 mkPairT mkPairT_s_12_3 mkEither2 mkClampState mkVarR mkSignedDivGate mkSraConst mkIntParamCat sysReviewRegressionsBSV}
+compare_verilog_modules {mkSymMem mkSymBitOps mkSatEdge mkCoupled mkSubRet mkCustomBitsMod mkNormOrder mkFlat1 mkFlat2 mkPairT mkPairT_s_12_3 mkEither2 mkClampState mkVarR mkSignedDivGate mkSraConst mkIntParamCat mkIntParamRegCat sysReviewRegressionsBSV}
 compare_bluesim_link_output sysReviewRegressionsBSV
 foreach m {mkSymMem mkSymBitOps mkSatEdge mkCoupled mkSubRet mkCustomBitsMod mkNormOrder mkFlat1 mkFlat2 mkPairT mkPairT_s_12_3 mkEither2 mkClampState mkVarR mkSignedDivGate mkSraConst} {
     elaborate_verilog_defaults_pass $m
@@ -166,4 +170,68 @@ if { $ctest == 1 } {
         sim_output sysUnspecBluesimBSV
         compare_file sysUnspecBluesimBSV.out sysUnspecBluesimBSV.${mode}.out.expected
     }
+}
+
+# =========================================================================
+# 10. Round-2 regressions: coupled/nonlinear provisos, NumEq first-param,
+#     64-bit bounds, quadratic default 257, '1 concat at k=0, SizeOf# in
+#     reg/submod/method, derived Bits struct module args, concrete x << 0
+# =========================================================================
+
+test_c_veri_bsv_modules ReviewRound2BSV {mkHalf mkMat mkMax8 mkEqAB mkMinMul mkMin1 mkSqDef mkPadOnes mkLeafSz mkSubSz mkMethSz mkLeafPkt mkLeafPktW mkLeafPktX mkLeafMaybe mkLeafPair mkConcreteShiftZero mkTAddTSub mkDynExtractNarrow mkMaxMinDepth12}
+compare_verilog_modules {mkHalf mkMat mkMax8 mkEqAB mkSqDef mkLeafPkt mkConcreteShiftZero}
+foreach m {mkHalf mkMat mkMax8 mkEqAB mkMinMul mkMin1 mkSqDef mkPadOnes mkLeafSz mkSubSz mkMethSz mkLeafPkt mkLeafPktW mkLeafPktX mkLeafMaybe mkLeafPair mkTAddTSub mkDynExtractNarrow mkMaxMinDepth12} {
+    elaborate_verilog_defaults_pass $m
+}
+if { $vtest == 1 } {
+    find_n_warning ReviewRound2BSV.bsv.bsc-vcomp-out G0010 0
+    compile_verilog_pass ZeroConstParamBSV.bsv
+}
+
+# =========================================================================
+# 11. Mixed Classic child + BSV parent: Verilog comment determinism across
+#     clean vs incremental rebuilds
+# =========================================================================
+
+if { $vtest == 1 } {
+    erase MixClassicChild.bo
+    erase MixBSVParent.bo
+    erase mkMixClassicChild.v
+    erase mkMixBSVParent.v
+    compile_verilog_pass MixBSVParent.bsv
+    copy mkMixBSVParent.v mkMixBSVParent.clean.v
+    erase MixBSVParent.bo
+    erase mkMixBSVParent.v
+    compile_verilog_pass MixBSVParent.bsv
+    compare_verilog mkMixBSVParent.v mkMixBSVParent.clean.v
+    erase mkMixBSVParent.clean.v
+}
+
+# =========================================================================
+# 12. Same-second shared-directory Bluesim .o invalidation on -sim -c
+# =========================================================================
+
+if { $ctest == 1 } {
+    set sdir "simdir_stale_obj"
+    file delete -force [file join [absolute $srcdir] $subdir $sdir]
+    mkdir $sdir
+    compile_object_pass StaleObjTmpl.bsv "" "-simdir $sdir"
+    compile_object_pass StaleObjReal.bsv "" "-simdir $sdir"
+    link_objects_pass {sysStaleObjReal.ba mkStaleObj_s_8.ba} sysStaleObjReal "-simdir $sdir"
+    sim_output sysStaleObjReal
+    compare_file sysStaleObjReal.out StaleObjReal.out.expected
+
+    gen_modules_pass {sysStaleObjTmpl} "-simdir $sdir"
+    link_objects_pass {sysStaleObjTmpl.ba mkStaleObj.ba} sysStaleObjTmpl "-simdir $sdir"
+    sim_output sysStaleObjTmpl
+    compare_file sysStaleObjTmpl.out StaleObjTmpl.out.expected
+
+    # Re-running -sim -c when specialization contents are unchanged must preserve
+    # the compiled .o so a subsequent link reuses it.
+    gen_modules_pass {sysStaleObjTmpl} "-simdir $sdir"
+    files_exist [list $sdir/mkStaleObj_s_8.o]
+    link_objects_pass {sysStaleObjTmpl.ba mkStaleObj.ba} sysStaleObjTmpl "-simdir $sdir"
+    sim_output sysStaleObjTmpl
+    compare_file sysStaleObjTmpl.out StaleObjTmpl.out.expected
+    file delete -force [file join [absolute $srcdir] $subdir $sdir]
 }

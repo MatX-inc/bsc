@@ -24,8 +24,9 @@ import ListMap(lookupWithDefault)
 import Util
 import FileNameUtil(hasSuf)
 import PFPrint
-import Error(internalError, ErrorHandle, bsWarning,
-             ErrMsg(WSVReservedIdent, WSVStdIdentRenamed, WSVStdIdentExternal))
+import Error(internalError, ErrorHandle, bsWarning, bsError,
+             ErrMsg(WSVReservedIdent, WSVStdIdentRenamed, WSVStdIdentExternal,
+                    ESizeRequirementImpossible))
 import Position(getPosition, Position)
 import Flags(Flags, systemVerilogOutput,
              removeInoutConnect, removeUnusedMods,
@@ -42,7 +43,7 @@ import InlineReg
 import BackendNamingConventions(isInlinedRegInst, isInoutConnect)
 import ForeignFunctions(ForeignFuncMap, mkDPIDeclarations, getDPIInstantiations)
 import qualified GraphWrapper as G
-import SizeDomain(SatResult(..), mkReqDomain, solveReqDomain, reqLowerBound)
+import SizeDomain(SatResult(..), mkReqDomain, solveReqDomain)
 
 --import Debug.Trace
 --import Util(traces)
@@ -64,7 +65,32 @@ import SizeDomain(SatResult(..), mkReqDomain, solveReqDomain, reqLowerBound)
 -- XXX this function is too big
 aVerilog :: ErrorHandle -> Flags -> [PProp] -> ASPackage -> ForeignFuncMap ->
             IO VProgram
-aVerilog errh flags pps aspack ffmap =
+aVerilog errh flags pps aspack ffmap = do
+    let sizeParamIds0 = aspkgSizeParams aspack
+        mi0 = aspkg_name aspack
+    defaultSizeMap <-
+        if null sizeParamIds0
+        then return M.empty
+        else let sizeDomainForDefaults = mkReqDomain sizeParamIds0 (aspkg_size_reqs aspack)
+                 fmtReq r = showSizeReqCond r ++ " (" ++ ppSizeReason (sr_reason r) ++ ")"
+             in  case solveReqDomain sizeDomainForDefaults of
+                   SatWitness m -> return m
+                   UnsatProven bads ->
+                       let msgs = if null bads
+                                  then ["contradictory module size constraints"]
+                                  else map fmtReq bads
+                       in  bsError errh [(getPosition mi0,
+                                          ESizeRequirementImpossible (getIdBaseString mi0) msgs)]
+                   SatUnknown ->
+                       let msgs = "could not find a verified default assignment for Verilog size parameters"
+                                  : map fmtReq (aspkg_size_reqs aspack)
+                       in  bsError errh [(getPosition mi0,
+                                          ESizeRequirementImpossible (getIdBaseString mi0) msgs)]
+    aVerilog' errh flags pps aspack ffmap defaultSizeMap
+
+aVerilog' :: ErrorHandle -> Flags -> [PProp] -> ASPackage -> ForeignFuncMap ->
+             M.Map Id Integer -> IO VProgram
+aVerilog' errh flags pps aspack ffmap defaultSizeMap =
     do let vprog0 = VProgram (map renameInoutPorts mods) dpi_decls comments
        -- Gate the identifier legalization below on a cheap scan of the
        -- positions where a colliding name can originate.  The scan is
@@ -149,8 +175,8 @@ aVerilog errh flags pps aspack ffmap =
             case aspkg_size_reqs aspack of
               []   -> []
               reqs -> "Size parameter requirements:" :
-                      [ "  " ++ showSizeReqCond r ++
-                        " (" ++ ppSizeReason (sr_reason r) ++ ")"
+                      [ "  " ++ showSizeReqCondCanon r ++
+                        " (" ++ ppSizeReasonCanon (sr_reason r) ++ ")"
                       | r <- reqs ]
         comments_list = filter (not . null)
                             [topmod_comments,
@@ -458,11 +484,6 @@ aVerilog errh flags pps aspack ffmap =
         -- XXX might be good to allow the user to specify a default
 
         sizeParamIds = aspkgSizeParams aspack
-        sizeDomainForDefaults = mkReqDomain sizeParamIds (aspkg_size_reqs aspack)
-        defaultSizeMap =
-            case solveReqDomain sizeDomainForDefaults of
-              SatWitness m -> m
-              _            -> M.empty
 
         args :: [VArg]
         args =        [ VAParameter (vId i) r v isStr
@@ -477,8 +498,11 @@ aVerilog errh flags pps aspack ffmap =
                                                      systemVerilogOutput flags)
                                       ATReal -> (Nothing, VEReal 0.0, False)
                                       ATAbstract c [] | c == i ->
-                                          let fallbackVal = max 1 (reqLowerBound sizeDomainForDefaults (SizeVar i))
-                                              defVal = M.findWithDefault fallbackVal i defaultSizeMap
+                                          let defVal = case M.lookup i defaultSizeMap of
+                                                         Just dv -> dv
+                                                         Nothing -> internalError
+                                                             ("AVerilog: missing verified default for size parameter " ++
+                                                              ppReadable i)
                                           in  (Just (VEConst 63, VEConst 0),
                                                sizeToVExpr (SizeConst defVal), False)
                                       _ -> (Nothing, VEConst 0, False) ] ++

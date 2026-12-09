@@ -16,6 +16,7 @@
 //
 //
 // Size parameter requirements:
+//   a + b <= 18446744073709551615 (intermediate integer subexpression must fit in 64 bits)
 //   a >= 1 (method argument width must be at least 1 bit)
 //   b >= 1 (method argument width must be at least 1 bit)
 //

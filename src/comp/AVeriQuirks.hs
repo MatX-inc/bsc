@@ -25,6 +25,7 @@ import BackendNamingConventions(isInlinedRegInst)
 import ForeignFunctions(isAVId, fromAVId)
 -- import AOpt(aOptBoolExpr)
 import SignalNaming
+import SizeDomain(ReqDomain, mkReqDomain, reqSizeEq)
 import Debug.Trace(traceM)
 
 
@@ -48,6 +49,7 @@ data QState = QState {
     qs_useNegate     :: Bool,
     qs_readableMux   :: Bool,
     qs_sizeParams    :: S.Set AId,
+    qs_reqDomain     :: Maybe ReqDomain,
     qs_unsizedParams :: S.Set AId,
     -- True while legalizing a non-inlined submodule parameter expression:
     -- helper defs created via addExpr/mkDefS are tagged DefP_LocalParam so
@@ -116,13 +118,17 @@ aVeriQuirks :: Flags -> ASPackage -> ASPackage
 aVeriQuirks flags pkg =
         evalState action initState
   where
+        sizeParamIds = aspkgSizeParams pkg
         initState =
             QState {
                 qs_keepAddSize = keepAddSize flags,
                 qs_rmPrimModules = removePrimModules flags,
                 qs_useNegate = useNegate flags,
                 qs_readableMux = readableMux flags,
-                qs_sizeParams = S.fromList (aspkgSizeParams pkg),
+                qs_sizeParams = S.fromList sizeParamIds,
+                qs_reqDomain = if null sizeParamIds
+                               then Nothing
+                               else Just (mkReqDomain sizeParamIds (aspkg_size_reqs pkg)),
                 qs_unsizedParams = S.fromList [ i | p@(i, ATAbstract _ _) <- aspkg_parameters pkg
                                                   , not (isSizeParamEntry p) ],
                 qs_inParam = False,
@@ -154,10 +160,17 @@ aQDef (ADef i t e p) = do
 -- whose parameters become expressions in the module body.
 aQInst :: Bool -> AVInst -> QQState AVInst
 aQInst inlinedReg avi = do
-  spset <- gets qs_sizeParams
-  let aQArg (ai, e)
+  let isParamConst (ASInt {})   = True
+      isParamConst (ASReal {})  = True
+      isParamConst (ASStr {})   = True
+      isParamConst (ASAny {})   = True
+      isParamConst (ASParam {}) = True
+      isParamConst (AFunCall _ _ fn False es) | fn == clog2FunName = all isParamConst es
+      isParamConst (APrim _ _ _ es) = all isParamConst es
+      isParamConst _            = False
+      aQArg (ai, e)
         | isSizeParam ai = return e
-        | isParam ai && (not inlinedReg || isConstOrSizeParamExpr spset e) = do
+        | isParam ai && (not inlinedReg || isParamConst e) = do
             prev <- gets qs_inParam
             st <- get
             put st { qs_inParam = True }
@@ -380,26 +393,30 @@ aQExp top (APrim aid t p es) | p == PrimAdd || p == PrimSub = do
 -- evaluates their width-sensitive subexpressions (e.g. negation in
 -- sign-magnitude arithmetic) in the correct narrow context rather than
 -- the wider result context.
-aQExp top x@(APrim aid t p es) | p == PrimMul =
-    if all ((== aSize t) . aSize) es
-    then do
-        spset <- gets qs_sizeParams
-        es' <- if all (isConstOrSizeParamExpr spset) es
-               then mapM (aQExp False) es
-               else mapM mkDefS es
-        return (APrim aid t p es')
-    else if top
-    then if ((aSize t) == (sum (map aSize es)))
-         then do es' <- mapM mkDefS es
-                 return (APrim aid t p es')
-         else internalError ("aQExp: PrimMul result size is ill-typed: " ++ (show x))
-    else do
-        inP <- gets qs_inParam
-        if inP && ((aSize t) == (sum (map aSize es)))
-          then do es' <- mapM mkDefS es
-                  i <- addExpr t (APrim aid t p es')
-                  return (ASDef t i)
-          else internalError ("aQExp: PrimMul does not feed into a def: " ++ (show x))
+aQExp top x@(APrim aid t p es) | p == PrimMul = do
+    mrd <- gets qs_reqDomain
+    let eqSz s1 s2 = case mrd of
+                       Nothing -> s1 == s2
+                       Just rd -> reqSizeEq rd s1 s2
+    if all (eqSz (aSize t) . aSize) es
+      then do
+          spset <- gets qs_sizeParams
+          es' <- if all (isConstOrSizeParamExpr spset) es
+                 then mapM (aQExp False) es
+                 else mapM mkDefS es
+          return (APrim aid t p es')
+      else if top
+      then if eqSz (aSize t) (sum (map aSize es))
+           then do es' <- mapM mkDefS es
+                   return (APrim aid t p es')
+           else internalError ("aQExp: PrimMul result size is ill-typed: " ++ (show x))
+      else do
+          inP <- gets qs_inParam
+          if inP && eqSz (aSize t) (sum (map aSize es))
+            then do es' <- mapM mkDefS es
+                    i <- addExpr t (APrim aid t p es')
+                    return (ASDef t i)
+            else internalError ("aQExp: PrimMul does not feed into a def: " ++ (show x))
 
 -- PrimQuot and PrimRem have the same width-context issue as PrimMul:
 -- when arguments are complex expressions (e.g. sign-magnitude negations),

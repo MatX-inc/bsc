@@ -34,6 +34,8 @@ code generation for mkSraConst starts
 Verilog file created: mkSraConst.v
 code generation for mkIntParamCat starts
 Verilog file created: mkIntParamCat.v
+code generation for mkIntParamRegCat starts
+Verilog file created: mkIntParamRegCat.v
 code generation for sysReviewRegressionsBSV starts
 Verilog file created: sysReviewRegressionsBSV.v
 All packages are up to date.

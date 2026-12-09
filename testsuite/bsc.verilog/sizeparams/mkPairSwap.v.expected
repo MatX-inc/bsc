@@ -15,8 +15,9 @@
 //
 //
 // Size parameter requirements:
-//   a_w >= 1 (required by module context)
-//   b_w >= 1 (required by module context)
+//   a_w + b_w <= 18446744073709551615 (intermediate integer subexpression must fit in 64 bits)
+//   a_w >= 1 (required by module proviso)
+//   b_w >= 1 (required by module proviso)
 //
 //
 

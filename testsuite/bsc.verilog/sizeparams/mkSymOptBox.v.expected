@@ -60,6 +60,8 @@
 //
 //
 // Size parameter requirements:
+//   a + b + c <= 18446744073709551615 (intermediate integer subexpression must fit in 64 bits)
+//   2 * a <= 18446744073709551615 (intermediate integer subexpression must fit in 64 bits)
 //   a >= 3 (literal 4 must fit in Bit)
 //   b >= 2 (literal 1 must fit in Int)
 //   c >= 1 (method argument width must be at least 1 bit)
