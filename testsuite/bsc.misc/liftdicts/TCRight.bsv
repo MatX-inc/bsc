@@ -3,7 +3,7 @@ import TCBase::*;
 
 // The right arm of the diamond defines the specific orphan instance
 // and uses it.
-instance TC#(Maybe#(Bool));
+instance orphan TC#(Maybe#(Bool));
    function tag(x) = 8'd2;
 endinstance
 

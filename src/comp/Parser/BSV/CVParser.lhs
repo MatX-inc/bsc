@@ -1141,13 +1141,19 @@ TYPE CLASSES AND INSTANCES
 >        when (not (allowTypeclass flags))
 >                 (failWithErr (pos, EForbiddenTypeclass (pvpString (stmtContext flags))))
 >        assertEmptyAttributes EAttribsTypeclass atts
->        -- optional coherence annotation, a soft keyword like
+>        -- optional annotations, in either order: "coherent" or
+>        -- "incoherent", and "orphan".  They are soft keywords like
 >        -- "dependencies": unambiguous because typeclass names are
->        -- uppercase (Just True = incoherent, Just False = coherent,
->        -- omitted = follow the -incoherent-instance-matches flag)
->        coherence <- option Nothing
->                       (    (pTheString "incoherent" >> return (Just True))
->                        <|> (pTheString "coherent"   >> return (Just False)))
+>        -- uppercase.  Unless the typeclass is declared "orphan", an
+>        -- orphan instance of it is an error.
+>        let pCoherence =     (pTheString "incoherent" >> return True)
+>                         <|> (pTheString "coherent"   >> return False)
+>            pOrphan = pTheString "orphan" >> return True
+>        annots <- option noCClassAnnots
+>                    (    (CClassAnnots <$> (Just <$> pCoherence)
+>                                       <*> option False pOrphan)
+>                     <|> (flip CClassAnnots <$> pOrphan
+>                                            <*> option Nothing (Just <$> pCoherence)))
 >        (name, params) <- pTypedefConParams <?> "typeclass name"
 >        context <- option [] pProvisos
 >        deps <- option [] pDependencies
@@ -1158,7 +1164,7 @@ TYPE CLASSES AND INSTANCES
 >            functions  = [f | Right f <- items]
 >        pEndClause SV_KW_endtypeclass (Just $ iKName name)
 >        -- XXX dependencies
->        return [ISTypeclass pos coherence name context deps params assocTypes functions]
+>        return [ISTypeclass pos annots name context deps params assocTypes functions]
 
 > pTypeclassModule :: SV_Parser CField
 > pTypeclassModule =
@@ -1272,6 +1278,10 @@ TYPE CLASSES AND INSTANCES
 >        when (not (allowInstanceDecl flags))
 >                 (failWithErr (pos, EForbiddenInstanceDecl (pvpString (stmtContext flags))))
 >        assertEmptyAttributes EAttribsInstance atts
+>        -- optional "orphan", which confirms an orphan instance of a
+>        -- typeclass declared "orphan" (a soft keyword, like the
+>        -- typeclass's)
+>        orphan <- option False (pTheString "orphan" >> return True)
 >        (name, classType) <- pClassNameType
 >        context <- option [] pProvisos
 >        pSemi
@@ -1280,7 +1290,7 @@ TYPE CLASSES AND INSTANCES
 >                                        <|> pInstanceVar))
 >        pEndClause SV_KW_endinstance (Just name)
 >        let classQType = CQType context classType
->        return [ISTypeclassInstance pos classQType functions]
+>        return [ISTypeclassInstance pos orphan classQType functions]
 
 > isClassicDef :: Attribute -> Bool
 > isClassicDef (Attribute name (AVString pos classicText)) =

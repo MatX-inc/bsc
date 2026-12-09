@@ -126,11 +126,9 @@ combined declaration/assignment
 >   | ISInterface Position IdK [IfcPragma] [Id] CFields
 > --  interface #(params) name; methods; endinterface
 > --        return [Cstruct True SInterface name params methods []]
->   | ISTypeclass Position (Maybe Bool) IdK [CPred] [([Id],[Id])] [Id] [CAssocDepFun] CFields
->     -- the Maybe Bool is the coherence annotation:
->     -- Just True = incoherent, Just False = coherent, Nothing = follow the flag
+>   | ISTypeclass Position CClassAnnots IdK [CPred] [([Id],[Id])] [Id] [CAssocDepFun] CFields
 > --        return [Cclass False context name params dependencies assocTypes functions]
->   | ISTypeclassInstance Position CQType [CDefl]
+>   | ISTypeclassInstance Position Bool CQType [CDefl] -- the Bool is whether the instance is declared "orphan"
 >   | ISImport Position [Id] -- imported packages
 >   | ISExport Position [CExport] -- exported identifiers
 >   | ISBVI Position BVIStmt -- statement specific to import "BVI" modules
@@ -934,7 +932,7 @@ get free variables from statement or right-hand-side of assignment
 > getFVIS (ISFunction pos prags def) = snd $ getFVDl def
 > getFVIS (ISExport pos exports) = S.empty
 > getFVIS (ISImport pos imports) = S.empty
-> getFVIS (ISTypeclassInstance pos classtype defs) =
+> getFVIS (ISTypeclassInstance pos _ classtype defs) =
 >     S.unions [getFVIS (ISFunction pos [] def) | def <- defs]
 > getFVIS (ISTypeclass pos _ _ _ _ _ _ methods) = S.empty
 > getFVIS (ISInterface pos _ _ _ methods) = S.empty
@@ -1011,7 +1009,7 @@ get free variables updated by a statement
 > getUFVIS (ISCaseTagged pos exp arms defq) = getUFVtcase arms `S.union` getUFVdef defq
 > getUFVIS (ISExport _ _) = S.empty
 > getUFVIS (ISImport _ _) = S.empty
-> getUFVIS (ISTypeclassInstance _ _ defs) = S.empty
+> getUFVIS (ISTypeclassInstance _ _ _ defs) = S.empty
 > getUFVIS (ISTypeclass _ _ _ _ _ _ _ methods) = S.empty
 > getUFVIS (ISInterface _ _ _ _ methods) = S.empty
 > getUFVIS (ISForeignModule _ _ _ clause _) = S.empty
@@ -1079,7 +1077,7 @@ variables declared earlier in the list)
 >   getPosition (ISActionValue pos _) = pos
 >   getPosition (ISImport pos _) = pos
 >   getPosition (ISExport pos _) = pos
->   getPosition (ISTypeclassInstance pos _ _) = pos
+>   getPosition (ISTypeclassInstance pos _ _ _) = pos
 >   getPosition (ISTypeclass pos _ _ _ _ _ _ _) = pos
 >   getPosition (ISInterface pos _ _ _ _) = pos
 >   getPosition (ISForeignModule pos _ _ _ _) = pos

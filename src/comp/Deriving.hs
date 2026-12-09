@@ -136,7 +136,7 @@ doPrimTypeDer i vs (CTypeclass di)
                         (ppReadable (cTApplys (cTCon i) vs)))
 
 doPrimTypeGeneric :: Id -> [CType] -> CDefn
-doPrimTypeGeneric i vs = Cinstance (CQType [] (TAp (TAp (cTCon idGeneric) ty) rep)) [from, to]
+doPrimTypeGeneric i vs = Cinstance False (CQType [] (TAp (TAp (cTCon idGeneric) ty) rep)) [from, to]
   where ty  = cTApplys (cTCon i) vs
         rep = TAp (cTCon idConcPrim) ty
         from = CLValue idFromNQ [CClause [] [] $ CCon idConcPrim []] []
@@ -178,7 +178,7 @@ doDataDer _ _ xs i vs [cos@(COriginalSummand { cos_arg_types = [CQType _ ty]})] 
   , Just (Cclass _ _ _ [v] _ _ fs) <- lookup (typeclassId di) xs
   = let
         ity = foldl TAp (cTCon i) vs
-        inst = Cinstance (CQType [CPred di [ty]] (TAp (cTCon $ typeclassId di) ity)) (map conv fs)
+        inst = Cinstance False (CQType [CPred di [ty]] (TAp (cTCon $ typeclassId di) ity)) (map conv fs)
         conv (CField { cf_name = f, cf_type = CQType _ t }) =
             CLValue (unQualId f)
                         [CClause [] []
@@ -225,7 +225,7 @@ doStructDer _ _ xs i vs [field] di
   = let
         ity = foldl TAp (cTCon i) vs
         CQType _ type_no_qual = fieldType
-        inst = Cinstance (CQType [CPred di [type_no_qual]]
+        inst = Cinstance False (CQType [CPred di [type_no_qual]]
                           (TAp (cTCon $ typeclassId di) ity)) (map conv fs)
         conv (CField { cf_name = f, cf_type = CQType _ t }) =
                 CLValue (unQualId f) [CClause [] [] (mkConv con coCon tmpVarXIds tv t (CVar f))] []
@@ -326,7 +326,7 @@ doVia xs i vs (di, tgt)
         in CDef fun_name (CQType preds $ uncurry cTApplys tys) [CClause (map (CPVar . snd) vars) [] body]
       mkFun :: CField -> CDefl
       mkFun f = CLValueSign (mkCDef f) []
-    in Right $ pure $ Cinstance (CQType ctx appliedClass) (map mkFun fs)
+    in Right $ pure $ Cinstance False (CQType ctx appliedClass) (map mkFun fs)
 
 doVia _ _ _ (di, tgt) =
   Left (getPosition di, ECannotDerive (pfpString di ++ " via " ++ pfpString tgt))
@@ -336,7 +336,7 @@ doVia _ _ _ (di, tgt) =
 -- | Derive Eq for a struct (product type), and return the instance definition.
 -- Two struct values are equal if all their fields are equal.
 doSEq :: Position -> Id -> [Type] -> CFields -> CDefn
-doSEq dpos ti vs fs = Cinstance (CQType ctx (TAp (cTCon idEq) ty)) [eq, ne]
+doSEq dpos ti vs fs = Cinstance False (CQType ctx (TAp (cTCon idEq) ty)) [eq, ne]
   where ctx = map (\ (CField { cf_type = CQType _ t }) -> CPred (CTypeclass idEq) [t]) fs
         ty = cTApplys (cTCon ti) vs
         qt = CQType [] (ty `fn` ty `fn` tBool)
@@ -359,7 +359,7 @@ doSEq dpos ti vs fs = Cinstance (CQType ctx (TAp (cTCon idEq) ty)) [eq, ne]
 -- constructor args are equal. Enums are handled similarly (but with slight
 -- simplification.)
 doDEq :: Position -> Id -> [Type] -> COSummands -> CSummands -> CDefn
-doDEq dpos i vs ocs cs = Cinstance (CQType ctx (TAp (cTCon idEq) ty)) [eq, ne]
+doDEq dpos i vs ocs cs = Cinstance False (CQType ctx (TAp (cTCon idEq) ty)) [eq, ne]
   where ctx | isEnum ocs = []
             | otherwise = concat [(CPred (CTypeclass idEq) [t] : ps) | oc <- ocs, CQType ps t <- cos_arg_types oc  ]
         ty = cTApplys (cTCon i) vs
@@ -403,7 +403,7 @@ doDEq dpos i vs ocs cs = Cinstance (CQType ctx (TAp (cTCon idEq) ty)) [eq, ne]
 -- | Derive Bits for a struct (product type), and return the instance defn.
 -- Recursively pack/unpack each field, and concatenate/split the results.
 doSBits :: Position -> Id -> [Type] -> CFields -> CDefn
-doSBits dpos ti vs fields = Cinstance (CQType ctx (cTApplys (cTCon idBits) [aty, sz])) [pk, un]
+doSBits dpos ti vs fields = Cinstance False (CQType ctx (cTApplys (cTCon idBits) [aty, sz])) [pk, un]
   where tiPos = getPosition ti
         ctx = bCtx ++ aCtx ++ cCtx
         cCtx = concatMap (\ (CField { cf_type = CQType q _}) -> q) fields
@@ -506,7 +506,7 @@ doDBits dpos enum_name type_vars original_tags tags
         unpack_body = [CClause [] [] (cVar idPrimChr)]
     in  -- instance Bits unpacked_ctype num_bits_ctype where ...
         Right $
-        [Cinstance
+        [Cinstance False
          (CQType [] (cTApplys (cTCon idBits) [unpacked_ctype, num_bits_ctype]))
          [CLValueSign pack_function [], CLValueSign unpack_function []]]
 doDBits dpos type_name type_vars original_tags tags =
@@ -625,7 +625,7 @@ doDBits dpos type_name type_vars original_tags tags =
         vx = CVar id_x
         vy = CVar id_y
     in  Right $
-        [Cinstance (CQType provisos
+        [Cinstance False (CQType provisos
                     (cTApplys (cTCon idBits) [unpacked_ctype,
                                               num_rep_bits_ctype]))
          [CLValueSign pack_function [], CLValueSign unpack_function []]]
@@ -641,7 +641,7 @@ hasSz e s = CHasType e (CQType [] (TAp tBit s))
 -- in braces.
 doSFShow :: Position -> Id -> [Type] -> CFields -> CDefn
 doSFShow dpos ti vs fields =
-    Cinstance (CQType ctx (cTApplys (cTCon idFShow) [aty])) [fshow_function]
+    Cinstance False (CQType ctx (cTApplys (cTCon idFShow) [aty])) [fshow_function]
   where
         ctx = bCtx ++ cCtx
         cCtx = concatMap (\ (CField { cf_type = CQType q _}) -> q) fields
@@ -710,7 +710,7 @@ doDFShow dpos enum_name type_vars original_tags tags
                     CTaskApply (CVar idFormat) [ stringLiteralAt dpos tag_str ]
             in  CClause enum_pattern [] fmt_expr
     in
-        Cinstance
+        Cinstance False
             (CQType [] (cTApplys (cTCon idFShow) [enum_ctype]))
             [fshow_function]
 doDFShow dpos union_name type_vars original_tags tags =
@@ -742,7 +742,7 @@ doDFShow dpos union_name type_vars original_tags tags =
                           cVApply idfshow [CVar id_x] ]
             in  CClause union_pattern [] fmt_expr
     in
-        Cinstance
+        Cinstance False
             (CQType provisos (cTApplys (cTCon idFShow) [union_ctype]))
             [fshow_function]
 
@@ -757,7 +757,7 @@ doDBounded dpos i vs ocs cs =
     --if not (all (null . snd) ocs)
     --then compileError ("Cannot derive Bounded for " ++ show i)
     --else
-        Cinstance (CQType ctx (TAp (cTCon idBounded) aty)) [maxB, minB]
+        Cinstance False (CQType ctx (TAp (cTCon idBounded) aty)) [maxB, minB]
   where -- this is more restrictive than it needs to be (insisting on Bounded for each term, not just the first and last
         -- this is motivated by what Bounded "should" mean rather than the current requirements of the Bounded class
         ctx | isEnum ocs = []
@@ -777,7 +777,7 @@ doDBounded dpos i vs ocs cs =
         maxB = CLValueSign (CDef (idMaxBoundNQ dpos) (CQType [] aty) [CClause [] [] maxBVal]) []
 
 doDDefaultValue :: Position -> Id -> [Type] -> COSummands -> CSummands -> CDefn
-doDDefaultValue dpos i vs ocs (cs : _) = Cinstance (CQType ctx (TAp (cTCon idDefaultValue) ty)) [def]
+doDDefaultValue dpos i vs ocs (cs : _) = Cinstance False (CQType ctx (TAp (cTCon idDefaultValue) ty)) [def]
   where ctx   = [ CPred (CTypeclass idDefaultValue) [getRes (cis_arg_type cs)] ]
         ty    = cTApplys (cTCon i) vs
         body  = CCon1 i (getCISName cs) (CVar id_defaultValue)
@@ -794,7 +794,7 @@ doDGeneric r packageid dpos i vs ocs = mkGenericInstance r packageid dpos i vs T
 -- the instance.
 -- The min/max for a struct is the min/max for each of its fields.
 doSBounded :: Position -> Id -> [Type] -> CFields -> CDefn
-doSBounded dpos i vs fs = Cinstance (CQType ctx (TAp (cTCon idBounded) aty)) [maxB, minB]
+doSBounded dpos i vs fs = Cinstance False (CQType ctx (TAp (cTCon idBounded) aty)) [maxB, minB]
   where aty = cTApplys (cTCon i) vs
         ctx = map (\ (CField {cf_type = CQType _ t}) -> CPred (CTypeclass idBounded) [t]) fs
         minB = mmDef (idMinBoundNQ dpos) idMinBound
@@ -805,7 +805,7 @@ doSBounded dpos i vs fs = Cinstance (CQType ctx (TAp (cTCon idBounded) aty)) [ma
             in        CLValueSign (CDef md (CQType [] aty) [CClause [] [] str]) []
 
 doSDefaultValue :: Position -> Id -> [Type] -> CFields -> CDefn
-doSDefaultValue dpos i vs fs = Cinstance (CQType ctx (TAp (cTCon idDefaultValue) ty)) [def]
+doSDefaultValue dpos i vs fs = Cinstance False (CQType ctx (TAp (cTCon idDefaultValue) ty)) [def]
   where ctx = map (\ (CField {cf_type = CQType _ t}) -> CPred (CTypeclass idDefaultValue) [t]) fs
         ty  = cTApplys (cTCon i) vs
         str = CStruct (Just True) i [ (cf_name f, CVar id_defaultValue) | f <- fs ]
@@ -916,7 +916,7 @@ mkGenericInstance r packageid dpos i vs isData summands =
               Nothing -> CCon cn args
               Just fns -> CStruct (Just (not isData)) cn $ zip fns args
           | (k, (cn, mfns, ftys)) <- zip [0..] summands] []
-        inst = Cinstance (CQType preds (TAp (TAp (cTCon idGeneric) ty) rep)) [from, to]
+        inst = Cinstance False (CQType preds (TAp (TAp (cTCon idGeneric) ty) rep)) [from, to]
 
 -- Build a wrapper struct for generic representation of a polymorphic field.
 -- Otherwise it isn't possible to handle such fields genericly, as the
@@ -939,11 +939,11 @@ mkGenericRepWrap r pos tid isData cid fid ty_vars fty =
    -- Need to generate instances of PrimMakeUninitialized, PrimMakeUndefined and PrimDeepSeqCond
    -- for the wrapper, since the ConcPoly instances call to these through the evaluator primitives
    Right [
-      Cinstance (CQType [] (TAp (cTCon idClsUninitialized) (cTApplys (cTCon i) ty_vars)))
+      Cinstance False (CQType [] (TAp (cTCon idClsUninitialized) (cTApplys (cTCon i) ty_vars)))
         [CLValue idMakeUninitializedNQ
           [CClause [CPVar id_x, CPVar id_y] []
             (CStruct (Just True) i [(idPolyWrapField, CApply (CVar idPrimUninitialized) [CVar id_x, CVar id_y])])] []],
-      Cinstance (CQType [] (TAp (cTCon idUndefined) (cTApplys (cTCon i) ty_vars)))
+      Cinstance False (CQType [] (TAp (cTCon idUndefined) (cTApplys (cTCon i) ty_vars)))
         [CLValue idMakeUndefinedNQ
           [CClause [CPVar id_x, CPVar id_y] []
             (CStruct (Just True) i [(idPolyWrapField, CApply (CVar idBuildUndef) [CVar id_x, CVar id_y])])] []]]]

@@ -81,7 +81,7 @@ import Pragma
 import VModInfo(VPathInfo, VPort)
 import Deriving(derive)
 import SymTab
-import MakeSymTab(mkSymTab, mkSymTabWithWarnings, cConvInst,
+import MakeSymTab(mkSymTab, mkSymTabWithWarnings, cConvInst, mkInstId,
                   getPackagesUsedInTypes)
 import TypeCheck(cCtxReduceIO, cTypeCheck, mergeCATFCaches)
 import PoisonUtils(mkPoisonedCDefn)
@@ -437,6 +437,15 @@ compilePackage
     --putStr (ppReadable mod)
     t <- dump errh flags t DFtypecheck dumpnames mod
 
+    -- Generate the user-visible type signature now, so that its errors
+    -- (such as for orphan instances) come before any code is generated;
+    -- but with -continue-after-errors, generate code first, so that its
+    -- errors are reported too
+    let genUserSign' = genUserSign errh (enablePoisonPills flags) symt mctx
+    early_user_sign <- if enablePoisonPills flags
+                       then return Nothing
+                       else Just <$> genUserSign'
+
     --when (early flags) $ return ()
     let prefix = dirName name ++ "/"
 
@@ -663,8 +672,16 @@ compilePackage
     -- Finally, generate interface files
     start flags DFwriteBin
 
-    -- Generate the user-visible type signature
-    (bi_sig, pkgsUsedInExports) <- genUserSign errh symt mctx
+    -- Generate the user-visible type signature, if not done above
+    (bi_sig, pkgsUsedInExports, orphan_err_insts) <-
+        maybe genUserSign' return early_user_sign
+    -- With -continue-after-errors, poison the instances with orphan errors,
+    -- so that packages compiled against this one are told of the errors
+    let poisonInst im qt@(CQType _ t) = do
+            (idef, _) <- compileCDefToIDef errh flags dumpnames symt im
+                             (mkPoisonedCDefn (mkInstId pkgId t) qt)
+            return (updDef dictBuckets idef im binmods)
+    imodr' <- foldM poisonInst imodr orphan_err_insts
     -- Generate a type signature where everything is visible
     bo_sig <- genEverythingSign errh symt mctx
 
@@ -679,7 +696,7 @@ compilePackage
     -- Generate binary version of the internal tree .bo file
     let bin_filename = putInDir (bdir flags) name binSuffix
     let remapP = remapPositionFile (remapPathPrefix flags)
-    genBinFile errh remapP bin_filename bi_sig bo_sig imodr
+    genBinFile errh remapP bin_filename bi_sig bo_sig imodr'
 
     -- Print one message for the two files
     let rel_binname = getRelativeFilePath bin_filename
@@ -693,7 +710,7 @@ compilePackage
     --     binmap' = ...
     --     hashmap' = ...
 
-    return (success && not tcErrors, binmap, hashmap)
+    return (success && not tcErrors && null orphan_err_insts, binmap, hashmap)
 
 
 genModule ::

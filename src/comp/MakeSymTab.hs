@@ -3,7 +3,7 @@
 module MakeSymTab(
                   mkSymTab, mkSymTabWithWarnings,
                   getPackagesUsedInTypes,
-                  cConvInst,
+                  cConvInst, mkInstId,
                   convCQType, convCQTypeWithAssumps,
                   convCType,
                   ) where
@@ -114,7 +114,7 @@ mkSymTab' warn errh (CPackage mi _ imps impsigs _ ds _) =
         -- instances from this package and from the imports
         -- unsorted because we handle this at the class level
         insts :: QInsts
-        insts = [ QInst mi (qconv qt) | Cinstance qt _ <- ds ] ++
+        insts = [ QInst mi (qconv qt) | Cinstance _ qt _ <- ds ] ++
                 [ QInst mi (qconv qt) | (mi, qt) <- iinstqs ]
 
         -- a symbol table containing all pre-defined items and all items
@@ -180,7 +180,7 @@ mkSymTab' warn errh (CPackage mi _ imps impsigs _ ds _) =
         -- expands type functions in instance heads.
         instHeadCheck = foldr seq ()
             [ checkNoTypeFunInHead errh symT mi c (tyConArgs t)
-            | Cinstance (CQType _ t) _ <- ds
+            | Cinstance _ (CQType _ t) _ <- ds
             , let c = fromJustOrErr "mkSymTab: leftCon" (leftCon t) ]
 
         -- Warn when an instance of a coherent class leaves a
@@ -197,7 +197,7 @@ mkSymTab' warn errh (CPackage mi _ imps impsigs _ ds _) =
             [ (getPosition t,
                WFunDepCoverage (pfpString t) (pfpString c)
                                (map pfpString uncovered))
-            | Cinstance (CQType provisos t) _ <- ds
+            | Cinstance _ (CQType provisos t) _ <- ds
             , Just c <- [leftCon t]
             , Just cls <- [findSClass symT (CTypeclass c)]
             , allowIncoherent cls /= Just True
@@ -583,7 +583,7 @@ checkNoTypeFunInHead errh r mi clsId args =
                 | (pos, tfId) <- found ]
 
 convInst :: ErrorHandle -> Id -> SymTab -> CDefn -> CDefn
-convInst errh mi r di@(Cinstance qt@(CQType _ t) ds) =
+convInst errh mi r di@(Cinstance _ qt@(CQType _ t) ds) =
     let c = fromJustOrErr "convInst: leftCon" (leftCon t)
         cls = mustFindClass r (CTypeclass c)
         instanceArgs = tyConArgs t
@@ -895,13 +895,13 @@ mkTypeSyms errh mkQuals maybePackageName src_pkg iks defs qts s =
     let importedTypeInfos = concatMap (getTI errh maybePackageName src_pkg r iks) defs
         (cls, errss) =
             unzip $
-              [ getCls errh maybePackageName src_pkg iks r incoh ps ik vs fds ats ifs Nothing qts
-                    | Cclass  incoh ps ik vs fds ats ifs <- defs ] ++
+              [ getCls errh maybePackageName src_pkg iks r annots ps ik vs fds ats ifs Nothing qts
+                    | Cclass  annots ps ik vs fds ats ifs <- defs ] ++
               -- The class's fields are hidden, but CIclass threads the
               -- defining package's sort member list so tyConOf carries
               -- the same TIstruct SClass payload as the defining compile.
-              [ getCls errh maybePackageName src_pkg iks r incoh ps ik vs fds ats [] (Just ms) qts
-                    | CIclass incoh ps ik vs fds ats ms _ <- defs ]
+              [ getCls errh maybePackageName src_pkg iks r annots ps ik vs fds ats [] (Just ms) qts
+                    | CIclass annots ps ik vs fds ats ms _ <- defs ]
         r = addClasses mkQuals (addTypes mkQuals s importedTypeInfos) cls
     in  (r, concat errss)
 
@@ -1103,13 +1103,13 @@ overlapErrors pairCmp tagged trie = nub errs
 
 getCls :: ErrorHandle -> Maybe Id -> Maybe Id -> M.Map Id Kind -> SymTab ->
           -- class components
-          Maybe Bool -> [CPred] -> IdK -> [Id] -> CFunDeps -> [CAssocDepFun] ->
+          CClassAnnots -> [CPred] -> IdK -> [Id] -> CFunDeps -> [CAssocDepFun] ->
           CFields ->
           -- sort member list override: for CIclass (fields hidden), the
           -- defining package's list threaded through the signature
           Maybe [Id] ->
           QInsts -> (Class, [EMsg])
-getCls errh mi src_pkg iks r incoh ps ik vs fds ats ifs msort qts =
+getCls errh mi src_pkg iks r annots ps ik vs fds ats ifs msort qts =
     let k = getK iks ik
         i = iKName ik
         ks = getNK (genericLength vs) k
@@ -1163,7 +1163,8 @@ getCls errh mi src_pkg iks r incoh ps ik vs fds ats ifs msort qts =
             funDeps = bss,
             funDeps2 = bss2,
             inputPositions = pureInputPositions bss (length tvs),
-            allowIncoherent = incoh,
+            allowIncoherent = cca_incoherent annots,
+            allowOrphan = cca_orphan annots,
             isComm = False,
             pkg_src = src_pkg,
             assocTypes = atf_infos
