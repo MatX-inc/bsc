@@ -1058,6 +1058,8 @@ instance Bin SizeReason where
     writeBytes (SRTypeOp s)       = do putI 3; toBin s
     writeBytes SRExtractBounds    = putI 4
     writeBytes (SRChildReq m r)   = do putI 5; toBin m; toBin r
+    writeBytes (SRSymFit k s)     = do putI 6; toBin k; toBin s
+    writeBytes (SRIntermWidth w)  = do putI 7; toBin w
     readBytes = do
         i <- getI
         case i of
@@ -1067,6 +1069,8 @@ instance Bin SizeReason where
           3 -> do s <- fromBin; return (SRTypeOp s)
           4 -> return SRExtractBounds
           5 -> do m <- fromBin; r <- fromBin; return (SRChildReq m r)
+          6 -> do k <- fromBin; s <- fromBin; return (SRSymFit k s)
+          7 -> do w <- fromBin; return (SRIntermWidth w)
           n -> internalError $ "BinData.Bin(SizeReason).readBytes: " ++ show n
 
 instance Bin SizeReq where

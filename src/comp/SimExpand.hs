@@ -2549,7 +2549,6 @@ instantiateTemplates errh topname hiermap instmap filemap modinfos_used_by_name
                                 Nothing -> internalError ("instantiateTemplates: missing mod " ++ cur_name)
                           orig_apkg = abmi_apkg orig_cur_abi
                           cur_apkg  = abmi_apkg cur_abi
-                          orig_dmap = M.fromList [ (i, e) | ADef i _ e _ <- apkg_local_defs orig_apkg ]
 
                           stepInst (st_acc, work_acc) (orig_avi, spec_avi) =
                               let child_name = getVNameString (vName (avi_vmi orig_avi))
@@ -2565,7 +2564,7 @@ instantiateTemplates errh topname hiermap instmap filemap modinfos_used_by_name
                                                else let st1 = st_acc { is_mods = M.insert child_name (child_abi, child_ver) (is_mods st_acc) }
                                                         w1  = work_acc |> (child_name, M.empty, child_abi)
                                                     in  ((st1, w1), spec_avi)
-                                          else specializeInst st_acc work_acc orig_dmap parent_env
+                                          else specializeInst st_acc work_acc parent_env
                                                               orig_avi spec_avi child_name instPos
                                                               child_abi child_ver ps
 
@@ -2599,12 +2598,11 @@ instantiateTemplates errh topname hiermap instmap filemap modinfos_used_by_name
                                     }
                       in  go work2 st3
 
-          specializeInst st_acc work_acc orig_dmap parent_env
+          specializeInst st_acc work_acc parent_env
                          orig_avi spec_avi child_name instPos
                          child_abi child_ver ps =
-              let orig_pairs = zip (vArgs (avi_vmi orig_avi)) (avi_iargs orig_avi)
-                  size_arg_map = M.fromList
-                      [ (pname, expr) | (SizeParam (VName pname), expr) <- orig_pairs ]
+              let size_arg_map = M.fromList
+                      [ (pname, sz) | (VName pname, sz) <- avi_size_args orig_avi ]
                   spec_pairs = zip (vArgs (avi_vmi spec_avi)) (avi_iargs spec_avi)
                   (kept_vargs, kept_iargs) =
                       unzip [ pair | pair@(vai, _) <- spec_pairs, not (isSizeParam vai) ]
@@ -2619,33 +2617,24 @@ instantiateTemplates errh topname hiermap instmap filemap modinfos_used_by_name
                                           "missing size parameter argument (stale .ba file?)"
                                           ("Instantiation does not provide size parameter `" ++ pname ++ "'.")
                                           (getPosition p))
-                            Just arg_expr ->
-                                case aExprToSizeExprWith (\i -> M.lookup i orig_dmap) arg_expr of
-                                  Nothing ->
+                            Just sz ->
+                                case evalSizeConcrete parent_env sz of
+                                  Left evalErr ->
                                       Left (instPos,
                                             ESizeRequirementViolated child_name
                                                 (pname ++ " >= 0")
-                                                "size argument could not be evaluated statically"
-                                                ("Unsupported size expression for `" ++ pname ++ "': " ++ ppString arg_expr)
+                                                "size argument evaluation failed"
+                                                (formatSizeEvalError evalErr)
                                                 (getPosition p))
-                                  Just sz ->
-                                      case evalSizeConcrete parent_env sz of
-                                        Left evalErr ->
-                                            Left (instPos,
-                                                  ESizeRequirementViolated child_name
-                                                      (pname ++ " >= 0")
-                                                      "size argument evaluation failed"
-                                                      (formatSizeEvalError evalErr)
-                                                      (getPosition p))
-                                        Right v
-                                          | v < 0 ->
-                                              Left (instPos,
-                                                    ESizeRequirementViolated child_name
-                                                        (pname ++ " >= 0")
-                                                        "size parameter must be non-negative"
-                                                        ("Evaluated " ++ pname ++ " = " ++ show v ++ ", which is negative.")
-                                                        (getPosition p))
-                                          | otherwise -> Right v
+                                  Right v
+                                    | v < 0 ->
+                                        Left (instPos,
+                                              ESizeRequirementViolated child_name
+                                                  (pname ++ " >= 0")
+                                                  "size parameter must be non-negative"
+                                                  ("Evaluated " ++ pname ++ " = " ++ show v ++ ", which is negative.")
+                                                  (getPosition p))
+                                    | otherwise -> Right v
 
                   pnames_set = S.fromList (map getIdBaseString ps)
                   extra_errs =
@@ -2700,8 +2689,9 @@ instantiateTemplates errh topname hiermap instmap filemap modinfos_used_by_name
                                                   , vArgs     = kept_vargs
                                                   , vSizeReqs = []
                                                   }
-                                      avi' = spec_avi { avi_vmi   = vmi'
-                                                      , avi_iargs = kept_iargs
+                                      avi' = spec_avi { avi_vmi       = vmi'
+                                                      , avi_iargs     = kept_iargs
+                                                      , avi_size_args = []
                                                       }
                                   in  if M.member spec_name (is_mods st_acc)
                                       then ((st_acc, work_acc), avi')
@@ -3147,6 +3137,8 @@ specializeAPackageWith spec_name ps vals apkg =
                                | (ins, men, outs) <- avi_meth_types avi ]
             , avi_port_types = M.map (specIType nameEnv) (avi_port_types avi)
             , avi_iargs      = map (resolveConst . specExpr) (avi_iargs avi)
+            , avi_size_args  = [ (vn, substSizeExpr sizeMap sz)
+                               | (vn, sz) <- avi_size_args avi ]
             }
 
     specDef (ADef i ty e props) =

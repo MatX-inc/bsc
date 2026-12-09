@@ -719,6 +719,7 @@ data GOutput a = GOutput { go_clock_domains :: [(ClockDomain, [HClock])],
                            go_ffcallNo :: Int,
                            go_atfCache :: IATFCache,
                            go_size_reqs :: [SizeReq],
+                           go_size_domain :: SizeDomain,
                            goutput :: a }
 
 runG :: ErrorHandle -> Flags ->
@@ -777,6 +778,7 @@ runG errh flags symt alldefs atf_cache defId is_noinlined_func pps gFn =
                      go_ffcallNo = ffcallNo gs',
                      go_atfCache = atfCache gs',
                      go_size_reqs = getSizeReqs (g_size_domain gs'),
+                     go_size_domain = g_size_domain gs',
                      goutput = retval
                     })
 

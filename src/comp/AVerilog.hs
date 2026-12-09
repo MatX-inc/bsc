@@ -473,7 +473,9 @@ aVerilog errh flags pps aspack ffmap =
                                                      systemVerilogOutput flags)
                                       ATReal -> (Nothing, VEReal 0.0, False)
                                       ATAbstract c [] | c == i ->
-                                          (Nothing, VEConst (M.findWithDefault 1 i defaultSizeMap), False)
+                                          let defVal = M.findWithDefault 1 i defaultSizeMap
+                                          in  (Just (VEConst 63, VEConst 0),
+                                               sizeToVExpr (SizeConst defVal), False)
                                       _ -> (Nothing, VEConst 0, False) ] ++
                 [ VAInput (vId i) (vSize t)
                      | (i, t) <- is ] ++

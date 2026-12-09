@@ -8,6 +8,7 @@ module BackendNamingConventions
      isRegInst, isClockCrossingRegInst, isInlinedRegInst,
      isRegN, isRegUN, isRegA, isRegAligned,
      getRegClock, getRegReset, getRegInit, getRegWidth,
+     getInstDataWidth,
      mkDIN, mkEN, mkQOUT,
      qoutPortStr,
      regReadResId, regWriteEnId, regWriteArgId,
@@ -281,6 +282,25 @@ getRegInit ,getRegWidth :: AVInst -> AExpr
 getRegInit = findParam initParamName
 getRegWidth = findParam widthParamName
 
+-- Extract the exact symbolic/concrete data bit-width of an inlined primitive
+-- instance (RegN/UN/A, CRegN5/UN5/A5, RWire, BypassWire) from its method port
+-- types rather than decoding its lowered Verilog parameter expression.
+getInstDataWidth :: AVInst -> Maybe ASize
+getInstDataWidth avi =
+    let dataPorts = [VName "Q_OUT", VName "Q_OUT_0", VName "WGET"]
+        fromMeths =
+            [ sz
+            | (Method _ _ _ _ _ [(vn, _)] _, (_, _, [ATBit sz]))
+                  <- zip (vFields (avi_vmi avi)) (avi_meth_types avi)
+            , vn `elem` dataPorts ]
+    in  case fromMeths of
+          (sz : _) -> Just sz
+          [] -> case avi_type avi of
+                  ATAbstract _ [sz] -> Just sz
+                  _ -> case avi_iargs avi of
+                         (e : _) -> aExprToSizeExpr e
+                         []      -> Nothing
+
 -- ----------
 -- method ports
 
@@ -440,6 +460,7 @@ cregToReg old_avi =
                , avi_port_types = new_port_types
                , avi_vmi = new_vmi
                , avi_iargs = avi_iargs old_avi
+               , avi_size_args = avi_size_args old_avi
                , avi_iarray = []
                }
 

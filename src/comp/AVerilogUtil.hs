@@ -756,6 +756,10 @@ vExpr vco (APrim _ _ PrimConcat es@(e:_)) | allSame es = VERepeat (VEConst (gene
 vExpr vco (APrim _ _ PrimConcat es) = VEConcat (map (vExpr vco) es)
 -- Avoid repetition syntax for strings
 vExpr vco (APrim _ _ PrimStringConcat es) = VEConcat (map (vExpr vco) es)
+vExpr vco (APrim _ t PrimExtract [e1, e2, e3])
+    | aSize (aType e1) == SizeConst 1
+    , aSize t == SizeConst 1
+    , e2 == e3 || isExactPartSelect t e2 e3 = vExpr vco e1
 vExpr vco (APrim _ t PrimExtract [e1, e2, e3]) | e2 == e3 && aSize t == SizeConst 1 = VESelect1 (vExpr vco e1) (vExprC vco e2)
 vExpr vco (APrim _ t PrimExtract [e1, e2, e3]) | isExactPartSelect t e2 e3 = VESelect (vExpr vco e1) (vExprC vco e2) (vExprC vco e3)
 vExpr vco (APrim _ _ PrimIf [e1, e2, e3]) = VEIf (vExpr vco e1) (vExpr vco e2) (vExpr vco e3)
@@ -973,15 +977,27 @@ vState  flags rewire_map avinst =
                                     Just i' <- M.lookup i rewire_map = ASPort t i'
         rewire_inout e = e
 
+        size_arg_map = M.fromList (avi_size_args avinst)
+
         -- list of (parameter or port name, assigned expression)
         -- e.g., (port (CLK, [clock]),    CLK)
         --       (param width;,           32'd32)
         -- make sure to filter-out 0-width ports and parameters
         -- we also rewire inout ports that might have been renamed
         -- because of a connection
-        arges = [(vai, vExpr vco e') | (vai, e) <- zip (vArgs vi) es,
-                                       let e' = rewire_inout e,
-                                       isNotZeroSized (aType e) ]
+        arges = [ (vai, ve)
+                | (vai, e) <- zip (vArgs vi) es
+                , let e' = rewire_inout e
+                , case vai of
+                    SizeParam _ -> True
+                    _           -> isNotZeroSized (aType e)
+                , let ve = case vai of
+                             SizeParam vn ->
+                                 case M.lookup vn size_arg_map of
+                                   Just sz -> sizeToVExpr sz
+                                   Nothing -> internalError ("AVerilogUtil.vState: missing size arg " ++
+                                                             ppReadable (v_inst_name, vn))
+                             _ -> vExpr vco e' ]
 
         -- Below, we construct info on the method:
         --   arguments, return values, and enables
@@ -1178,7 +1194,11 @@ isNotZeroSized atb@(ATAbstract { ata_sizes = [n]}) = 0 /= n
 isNotZeroSized _                  = True
 
 sizeToVExpr :: ASize -> VExpr
-sizeToVExpr (SizeConst n) = VEConst n
+sizeToVExpr (SizeConst n)
+    | n > 2147483647 =
+        let w = max 64 (log2 (n + 1))
+        in  VEWConst (mkVId (itos n)) w 10 n
+    | otherwise = VEConst n
 sizeToVExpr (SizeVar v)   = VEVar (vId v)
 sizeToVExpr (SizeAdd a b) = mkVEOp (sizeToVExpr a) VAdd (sizeToVExpr b)
 sizeToVExpr (SizeSub a b) = mkVEOp (sizeToVExpr a) VSub (sizeToVExpr b)
@@ -1187,7 +1207,7 @@ sizeToVExpr (SizeDiv a b) =
     -- TDiv#(a, b) rounds up; Verilog / rounds down (see sizeDivNumerator).
     mkVEOp (sizeToVExpr (sizeDivNumerator a b)) VQuot (sizeToVExpr b)
 sizeToVExpr (SizeLog2 a)  = VEFctCall (mkVId "$clog2") [sizeToVExpr a]
-sizeToVExpr (SizeExp2 a)  = mkVEOp (VEConst 1) VShL (sizeToVExpr a)
+sizeToVExpr (SizeExp2 a)  = mkVEOp (VEWConst (mkVId "1") 64 10 1) VShL (sizeToVExpr a)
 sizeToVExpr (SizeMax a b) =
     let va = sizeToVExpr a
         vb = sizeToVExpr b

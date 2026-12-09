@@ -89,9 +89,9 @@ aInlineCReg pkg@(ASPackage { aspkg_state_instances = vs,
                 i = avi_vname avi
 
                 width =
-                    case (avi_iargs avi) of
-                      (e : _) | Just n <- aExprToSizeExpr e -> n
-                      as -> internalError ("aInlineCReg: " ++ ppReadable as)
+                    case getInstDataWidth avi of
+                      Just n  -> n
+                      Nothing -> internalError ("aInlineCReg: " ++ ppReadable (avi_iargs avi))
 
                 dataTy = ATBit width
 

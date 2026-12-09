@@ -415,6 +415,8 @@ data SizeReason
     = SRNonZeroWidth !String
     | SRLiteralFit !LitKind !Integer
     | SRNarrowing !LitKind !Integer
+    | SRSymFit !LitKind !ASize
+    | SRIntermWidth !Integer
     | SRTypeOp !String
     | SRExtractBounds
     | SRChildReq !String !SizeReason
@@ -424,6 +426,8 @@ instance NFData SizeReason where
     rnf (SRNonZeroWidth s) = rnf s
     rnf (SRLiteralFit k v) = rnf2 k v
     rnf (SRNarrowing k w)  = rnf2 k w
+    rnf (SRSymFit k s)     = rnf2 k s
+    rnf (SRIntermWidth w)  = rnf w
     rnf (SRTypeOp s)       = rnf s
     rnf SRExtractBounds    = ()
     rnf (SRChildReq m r)   = rnf2 m r
@@ -470,6 +474,10 @@ ppSizeReason (SRLiteralFit lk v)   =
     "literal " ++ itos v ++ " must fit in " ++ litKindName lk
 ppSizeReason (SRNarrowing lk w)    =
     "size expression must fit in " ++ litKindName lk ++ "#(" ++ itos w ++ ")"
+ppSizeReason (SRSymFit lk s)       =
+    "size expression must fit in " ++ litKindName lk ++ "#(" ++ ppString s ++ ")"
+ppSizeReason (SRIntermWidth w)     =
+    "intermediate integer subexpression must fit in " ++ itos w ++ " bits"
 ppSizeReason (SRTypeOp op)         = op ++ " operand must be in domain"
 ppSizeReason SRExtractBounds       = "bit-slice bounds must be valid"
 ppSizeReason (SRChildReq m r)      = "required by submodule " ++ m ++ " (" ++ ppSizeReason r ++ ")"

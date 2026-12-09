@@ -115,8 +115,8 @@ import Error(internalError, EMsg, ErrMsg(..))
 import PFPrint
 import IStateLoc(IStateLoc)
 import IType
-import ASize(SizeReq)
-import SizeDomain(SymSize)
+import ASize(ASize, SizeReq)
+import SizeDomain(SymSize, SizeDomain)
 
 -- ============================================================
 -- IPackage, IModule
@@ -173,7 +173,9 @@ data IModule a
                 -- comments on submodule instantiations
                 imod_instance_comments :: [(Id, [String])],
                 -- numeric size parameter requirements accumulated during elaboration
-                imod_size_reqs :: [SizeReq]
+                imod_size_reqs :: [SizeReq],
+                -- numeric size parameter domain (proviso facts + requirements)
+                imod_size_domain :: SizeDomain
           }
          deriving (Show)
 
@@ -235,6 +237,7 @@ data IStateVar a = IStateVar {
     isv_uid :: Int,               -- unique number
     isv_vmi :: VModInfo,          -- foreign module info
     isv_iargs :: [IExpr a],       -- params + arguments
+    isv_size_args :: [(VName, ASize)], -- exact SizeParam arguments
     isv_type :: IType,            -- type of the svar (like "Prelude.VReg")
     -- The next list corresponds to vFields in the VModInfo, but cannot be
     -- stored there, because VModInfo is created before types are known:
@@ -1062,7 +1065,7 @@ instance PPrint (IPackage a) where
   where sep a b c = b $+$ a $+$ c
 
 instance PPrint (IModule a) where
- pPrint d p (IModule mi fmod be wi ps ks as clks rsts vs pts ds rs ifc ffcalNo cmap sreqs) =
+ pPrint d p (IModule mi fmod be wi ps ks as clks rsts vs pts ds rs ifc ffcalNo cmap sreqs _sd) =
         (text "IModule" <+> ppId d mi <> if fmod then text " -- function" else text "") $+$
         (case be of
              Nothing -> empty
@@ -1138,7 +1141,7 @@ instance PPrint IAbstractInput where
         text "inout {" <+> pPrint d 0 r <> text"[" <> pPrint d 0 n <> text"]" <+> text "}"
 
 instance PPrint (IStateVar a) where
-    pPrint d p sv@(IStateVar _ _ _ vi xs t _ _ _ _) =
+    pPrint d p sv@(IStateVar _ _ _ vi xs _sargs t _ _ _ _) =
         let ps = [e | (i,e) <- zip (vArgs vi) xs, isParam i]
             as = [(v,e) | (Port (v,_) _ _, e) <- zip (vArgs vi) xs]
             ppPortConnection (VName s,e) =
@@ -1244,8 +1247,8 @@ instance NFData (IPackage a) where
     rnf (IPackage i lps ps ds atfCache) = rnf5 i ps lps ds atfCache
 
 instance NFData (IModule a) where
-    rnf (IModule x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17) =
-        rnf17 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17
+    rnf (IModule x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18) =
+        rnf17 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 `seq` rnf x18
 
 instance NFData (IEFace a) where
     rnf (IEFace x1 x2 x3 x4 x5 x6) = rnf6 x1 x2 x3 x4 x5 x6
@@ -1492,7 +1495,7 @@ showTypelessCI (ICPred {iPred = p}) = "(ICPred _ " ++ (show p) ++ ")"
 showTypelessCI (ICSize {iSizeVal = s}) = "(ICSize _ " ++ (show s) ++ ")"
 
 showTypelessStateVar :: IStateVar a -> String
-showTypelessStateVar (IStateVar b ui i v es ts mts ncs nrs l) =
+showTypelessStateVar (IStateVar b ui i v es _sargs ts mts ncs nrs l) =
     "(IStateVar " ++ (show b) ++ " "
     ++ (show i)
     ++ " <vmodinfo> "

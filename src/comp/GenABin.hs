@@ -34,7 +34,7 @@ import qualified Data.ByteString as B
 -- .ba file tag -- change this whenever the .ba format changes
 -- See also GenBin.header
 header :: [Byte]
-header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-ba-20261208-1"
+header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-ba-20261209-1"
 
 headerBS :: B.ByteString
 headerBS = B.pack header
@@ -269,13 +269,13 @@ instance Bin ForeignFunction where
 -- Bin AVInst
 
 instance Bin AVInst where
-    writeBytes (AVInst i t ui ms pts vmi ias iarr) =
+    writeBytes (AVInst i t ui ms pts vmi ias sargs iarr) =
         section "AVInst" $
         do toBin i; toBin t; toBin ui; toBin ms; toBin pts;
-           toBin vmi; toBin ias; toBin iarr
+           toBin vmi; toBin ias; toBin sargs; toBin iarr
     readBytes = do i <- fromBin; t <- fromBin; ui <- fromBin; ms <- fromBin;
-                   pts <- fromBin; vmi <- fromBin; ias <- fromBin; iarr <- fromBin;
-                   return (AVInst i t ui ms pts vmi ias iarr)
+                   pts <- fromBin; vmi <- fromBin; ias <- fromBin; sargs <- fromBin; iarr <- fromBin;
+                   return (AVInst i t ui ms pts vmi ias sargs iarr)
 
 -- ----------
 -- Bin ARule

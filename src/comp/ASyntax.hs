@@ -19,6 +19,7 @@ module ASyntax(
         iTypeToSizeExpr,
         aExprToSizeExpr,
         aExprToSizeExprWith,
+        aExprToSizeExprIn,
         ARule(..),
         AAssumption(..),
         ARuleId,
@@ -59,6 +60,8 @@ module ASyntax(
         aRuleName,
         aRulePred,
         aTNat,
+        aTSize,
+        aSizeNat,
         aTAction,
         aTClock,
         aTReset,
@@ -488,10 +491,12 @@ instance HasPosition AType where
     getPosition _                          = noPosition
 
 
-aTZero, aTBool, aTNat :: AType
+aTZero, aTBool, aTNat, aTSize :: AType
 aTZero = ATBit 0
 aTBool = ATBit 1
 aTNat = ATBit 32
+-- Width of synthesized size parameters in ASyntax / Verilog (parameter [63:0]).
+aTSize = ATBit 64
 
 aTAction, aTClock, aTReset :: AType
 aTAction = ATAbstract idPrimAction []
@@ -640,6 +645,9 @@ data AVInst = AVInst {
     avi_port_types :: M.Map VName IType,
     avi_vmi :: VModInfo,     -- Verilog names, conflict info, etc.
     avi_iargs :: [AExpr],    -- list of instantiation arguments
+    -- Exact symbolic/concrete size arguments for SizeParam entries in vArgs
+    -- (carried directly as ASize rather than round-tripped through AExpr).
+    avi_size_args :: [(VName, ASize)],
     -- The number of used copies of each method (up to the max multiplicity)
     -- To ensure correlation, it is a pair of the method id to its
     -- number of used copies.  (The total multiplicity is in the VFieldInfo.)
@@ -1377,30 +1385,90 @@ aXSBool b = aSBool b
 aNat :: Integer -> AExpr
 aNat i = ASInt defaultAId aTNat (ilDec i)
 
+aSizeNat :: Integer -> AExpr
+aSizeNat i = ASInt defaultAId aTSize (ilDec i)
+
 sizeToAExpr :: ASize -> AExpr
-sizeToAExpr (SizeConst n) = aNat n
-sizeToAExpr (SizeVar v)   = ASParam aTNat v
-sizeToAExpr (SizeAdd a b) = APrim defaultAId aTNat PrimAdd [sizeToAExpr a, sizeToAExpr b]
-sizeToAExpr (SizeSub a b) = APrim defaultAId aTNat PrimSub [sizeToAExpr a, sizeToAExpr b]
-sizeToAExpr (SizeMul a b) = APrim defaultAId aTNat PrimMul [sizeToAExpr a, sizeToAExpr b]
+sizeToAExpr (SizeConst n) = aSizeNat n
+sizeToAExpr (SizeVar v)   = ASParam aTSize v
+sizeToAExpr (SizeAdd a b) = APrim defaultAId aTSize PrimAdd [sizeToAExpr a, sizeToAExpr b]
+sizeToAExpr (SizeSub a b) = APrim defaultAId aTSize PrimSub [sizeToAExpr a, sizeToAExpr b]
+sizeToAExpr (SizeMul a b) = APrim defaultAId aTSize PrimMul [sizeToAExpr a, sizeToAExpr b]
 sizeToAExpr (SizeDiv a b) =
     -- TDiv#(a, b) rounds up (ceil(a / b)), so encode as (a + b - 1) / b
     -- for ASyntax/Verilog truncating division (PrimQuot).
     let num = sizeToAExpr (sizeDivNumerator a b)
-    in  APrim defaultAId aTNat PrimQuot [num, sizeToAExpr b]
-sizeToAExpr (SizeLog2 a)  = AFunCall aTNat defaultAId "$clog2" False [sizeToAExpr a]
-sizeToAExpr (SizeExp2 a)  = APrim defaultAId aTNat PrimSL [aNat 1, sizeToAExpr a]
+    in  APrim defaultAId aTSize PrimQuot [num, sizeToAExpr b]
+sizeToAExpr (SizeLog2 a)  = AFunCall aTSize defaultAId "$clog2" False [sizeToAExpr a]
+sizeToAExpr (SizeExp2 a)  = APrim defaultAId aTSize PrimSL [aSizeNat 1, sizeToAExpr a]
 sizeToAExpr (SizeMax a b) =
     let ea = sizeToAExpr a
         eb = sizeToAExpr b
-    in  APrim defaultAId aTNat PrimIf [APrim defaultAId aTBool PrimULT [ea, eb], eb, ea]
+    in  APrim defaultAId aTSize PrimIf [APrim defaultAId aTBool PrimULT [ea, eb], eb, ea]
 sizeToAExpr (SizeMin a b) =
     let ea = sizeToAExpr a
         eb = sizeToAExpr b
-    in  APrim defaultAId aTNat PrimIf [APrim defaultAId aTBool PrimULT [ea, eb], ea, eb]
+    in  APrim defaultAId aTSize PrimIf [APrim defaultAId aTBool PrimULT [ea, eb], ea, eb]
 
 aExprToSizeExpr :: AExpr -> Maybe ASize
 aExprToSizeExpr = aExprToSizeExprWith (const Nothing)
+
+-- Recover a symbolic ASize strictly from a sizeToAExpr expression whose
+-- ASParam variables belong to the module's size parameter set `spset` and
+-- whose compound operators carry aTSize. Ordinary value parameters (not in
+-- `spset`) and narrow modular bit-vector arithmetic return Nothing.
+aExprToSizeExprIn :: S.Set AId -> AExpr -> Maybe ASize
+aExprToSizeExprIn spset = go
+  where
+    go (ASInt _ (ATBit _) (IntLit _ _ n)) = Just (SizeConst n)
+    go (ASParam ty v)
+      | ty == aTSize && S.member v spset  = Just (SizeVar v)
+    go (APrim _ ty PrimAdd (e:es))
+      | ty == aTSize =
+        (\x xs -> L.foldl' (+) x xs) <$> go e <*> mapM go es
+    go (APrim _ ty PrimSub [a, b])
+      | ty == aTSize = (-) <$> go a <*> go b
+    go (APrim _ ty PrimMul (e:es))
+      | ty == aTSize =
+        (\x xs -> L.foldl' (*) x xs) <$> go e <*> mapM go es
+    go (APrim _ ty PrimQuot [a, b])
+      | ty == aTSize = do
+        num <- go a
+        den <- go b
+        return (sizeDiv (num + 1 - den) den)
+    go (AFunCall ty _ "$clog2" False [a])
+      | ty == aTSize = sizeLog2 <$> go a
+    go (APrim _ ty PrimSL [a, b])
+      | ty == aTSize =
+        case (a, b) of
+          (ASInt _ _ (IntLit _ _ 1), _)          -> sizeExp2 <$> go b
+          (_, ASInt _ _ (IntLit _ _ k)) | k >= 0 -> (* SizeConst (2 ^ k)) <$> go a
+          _                                      -> Nothing
+    go (APrim _ ty PrimIf [cond, et, ef])
+      | ty == aTSize =
+        case cond of
+          APrim _ _ op [ea, eb]
+            | op == PrimULT || op == PrimULE -> do
+                sa <- go ea
+                sb <- go eb
+                st <- go et
+                sf <- go ef
+                if st == sb && sf == sa then Just (sizeMax sa sb)
+                else if st == sa && sf == sb then Just (sizeMin sa sb)
+                else Nothing
+          APrim _ _ PrimBNot [APrim _ _ op [ea, eb]]
+            | op == PrimULT || op == PrimULE -> do
+                sa <- go ea
+                sb <- go eb
+                st <- go et
+                sf <- go ef
+                if st == sa && sf == sb then Just (sizeMax sa sb)
+                else if st == sb && sf == sa then Just (sizeMin sa sb)
+                else Nothing
+          _ -> Nothing
+    go (APrim _ ty PrimZeroExt [a])
+      | ty == aTSize = go a
+    go _ = Nothing
 
 -- Recover a symbolic ASize from an AExpr emitted by sizeToAExpr (with optional
 -- local-def lookup so CSE'd subexpressions and conditions are resolved).
@@ -1538,15 +1606,15 @@ instance PPrint AAbstractInput where
         text "inout {" <+> pPrint d 0 r <> text"[" <> pPrint d 0 n <> text"]" <+> text "}"
 
 instance PPrint AVInst where
-    pPrint d _ (AVInst i t ui mts pts vi es ns) =
+    pPrint d _ (AVInst i t ui mts pts vi es _sargs ns) =
         pPrint d 0 i <+> text "::" <+>
         pPrint d 0 t <+> text "=" <+> (ppVTI d (vi, es, ns) $+$
         text "meth types=" <> pPrint d 0 mts $+$
         text "port types=" <> pPrint d 0 pts)
 
 instance NFData AVInst where
-    rnf (AVInst vn typ ui mts pts vmi args arr) =
-        rnf8 vn typ ui mts pts vmi args arr
+    rnf (AVInst vn typ ui mts pts vmi args sargs arr) =
+        rnf8 vn typ ui mts pts vmi args sargs `seq` rnf arr
 
 ppVTI :: PDetail -> (VModInfo, [AExpr], [(AId, Integer)]) -> Doc
 ppVTI d (vi, es, ns) = sep [pPrint d 0 (vName vi), pPrint d 0 vi, pPrint d 0 es, pPrint d 0 ns]
@@ -1881,7 +1949,7 @@ ppeAPackage lim d apkg@(APackage { apkg_local_defs = ds }) =
         pPrint d 0 (apkg_proof_obligations apkg)
 
 ppeVI :: PExpandDef -> PDetail -> AVInst -> Doc
-ppeVI m d (AVInst i t ui mts pts vi es ns) =
+ppeVI m d (AVInst i t ui mts pts vi es _sargs ns) =
     pPrint d 0 i <+> text "::" <+>
     pPrint d 0 t <+> text "=" <+> (ppeVTI m d (vi, es, ns) $+$
     text "meth types=" <> pPrint d 0 mts $+$

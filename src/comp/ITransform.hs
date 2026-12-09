@@ -763,9 +763,10 @@ iTrAp ctx (ICon _ (ICPrim _ PrimULE)) [_] [c, _] | isZero    c = (iTrue, True)
 
 -- e < 0 (signed)   ==> sign-bit
 -- e <= -1 (signed) ==> sign-bit
-iTrAp ctx (ICon i (ICPrim _ PrimSLT)) [t] [e, c] | t /= ITNum 0 && isZero c = iTrAp2 ctx sel [ITNum 1, iTSubT t (ITNum 1), t] [e]
+-- Only valid when width is concrete and > 0 (symbolic widths may be 0).
+iTrAp ctx (ICon i (ICPrim _ PrimSLT)) [t@(ITNum k)] [e, c] | k > 0 && isZero c = iTrAp2 ctx sel [ITNum 1, ITNum (k - 1), t] [e]
   where sel = icSelect (getIdPosition i)
-iTrAp ctx (ICon i (ICPrim _ PrimSLE)) [t] [e, c] | t /= ITNum 0 && isAllOnes c = iTrAp2 ctx sel [ITNum 1, iTSubT t (ITNum 1), t] [e]
+iTrAp ctx (ICon i (ICPrim _ PrimSLE)) [t@(ITNum k)] [e, c] | k > 0 && isAllOnes c = iTrAp2 ctx sel [ITNum 1, ITNum (k - 1), t] [e]
   where sel = icSelect (getIdPosition i)
 
 -- Bit fields of size 0 always have the value 0.  Proceed accordingly.
@@ -779,9 +780,10 @@ iTrAp ctx (ICon _ (ICPrim _ p)) [ITNum 0] _ | eqOp p = (iTrue, True)
 iTrAp ctx (ICon _ (ICPrim _ p)) [ITNum 0] _ | ltOp p = (iFalse, True)
   where ltOp p = p `elem` [PrimULT, PrimSLT]
 iTrAp ctx (ICon _ (ICPrim _ PrimSignExt)) [_, ITNum 0, s] _ = (mkZero s, True)
-iTrAp ctx (ICon _ (ICPrim _ PrimSignExt)) ts@[_, _, s] [e]
+iTrAp ctx (ICon _ (ICPrim _ PrimSignExt)) ts@[_, s_in, s] [e]
   | not (all isNumConT ts) && isZero (expVal e) = (mkZero s, True)
-  | not (all isNumConT ts) && isAllOnes (expVal e) = (mkAllOnes s, True)
+  -- signExtend('1) is 0 when source width is 0, so only fold when source width is provably > 0.
+  | not (all isNumConT ts), ITNum k <- s_in, k > 0, isAllOnes (expVal e) = (mkAllOnes s, True)
 
 -- --e --> e
 -- ~~e --> e
@@ -793,8 +795,10 @@ iTrAp ctx (ICon _ (ICPrim _ PrimSignExt)) ts@[_, _, s] [e]
 iTrAp ctx cneg@(ICon _ (ICPrim _ p)) [ty] [exp] | p == PrimNeg || p == PrimInv =
     case expVal exp of
     ICon _ (ICInt { iVal = IntLit { ilValue = v } })
-      | not (isNumConT ty) && p == PrimNeg -> (iMkLit (aitBit ty) (-v), True)
-      | not (isNumConT ty) && p == PrimInv -> (iMkLit (aitBit ty) (-1 - v), True)
+      -- Only fold PrimNeg when v >= 0; folding -(-k) to +k can exceed the
+      -- bit width guaranteed for -k (e.g. -(~1) = 2 at w = 1).
+      | not (isNumConT ty) && p == PrimNeg && v >= 0 -> (iMkLit (aitBit ty) (-v), True)
+      | not (isNumConT ty) && p == PrimInv           -> (iMkLit (aitBit ty) (-1 - v), True)
     IAps cneg2@(ICon _ (ICPrim _ p')) [ty] [e] | p' == p -> (e, True)
     IAps cif@(ICon _ (ICPrim _ PrimIf)) [tif] [c, t, e] | isIConInt t || isIConInt e ->
         iTrAp2 ctx cif [tif] [c, iTrApExp ctx cneg [ty] [t], iTrApExp ctx cneg [ty] [e]]
@@ -1419,17 +1423,23 @@ noRefs (IRefT {})    = False
 noRefs (IAps f _ es) = all noRefs (f:es)
 noRefs _             = True
 
--- Guard bit-slice strength reductions on parameter arithmetic expressions
+-- Guard bit-slice strength reductions on symbolic size expressions
 -- (so size expressions like 2 * w stay algebraic rather than becoming
--- bit-extract concatenations {w[k-2:0], 1'b0}). Do not look inside
--- PrimConcat, where packed bit-vector constructions like Vector.pack
--- rely on constant-shift/slice simplification to collapse into a flat
--- concatenation.
+-- bit-extract concatenations {w[k-2:0], 1'b0}), without affecting ordinary
+-- concrete-width value parameters. Do not look inside PrimConcat, where
+-- packed bit-vector constructions like Vector.pack rely on constant-shift/slice
+-- simplification to collapse into a flat concatenation.
 hasModParam :: IExpr a -> Bool
 hasModParam e0 = fst (go S.empty e0)
   where
+    isSymType (ITVar _)        = True
+    isSymType (ITAp f a)       = isSymType f || isSymType a
+    isSymType (ITForAll _ _ t) = isSymType t
+    isSymType _                = False
+
     go :: S.Set Id -> IExpr a -> (Bool, S.Set Id)
-    go vis (ICon _ (ICModParam _)) = (True, vis)
+    go vis (ICon _ (ICSize {})) = (True, vis)
+    go vis (ICon _ (ICModParam t)) = (isSymType t, vis)
     go vis (ICon i (ICValue { iValDef = e }))
       | S.member i vis = (False, vis)
       | otherwise      = go (S.insert i vis) e

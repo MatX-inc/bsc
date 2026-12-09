@@ -121,6 +121,7 @@ isConstIExpr (ICon _ (ICInt {} )) = True       -- constant number
 isConstIExpr (ICon _ (ICReal {} )) = True      -- constant number
 isConstIExpr (ICon _ (ICString {} )) = True    -- constant string
 isConstIExpr (ICon _ (ICModParam {} )) = True  -- parameter reference
+isConstIExpr (ICon _ (ICSize {} )) = True      -- symbolic size expression
 isConstIExpr (ICon _ (ICUndet {} )) =
     -- Undetermined values will become constant values
     True

@@ -59,20 +59,25 @@ module SizeDomain (
     checkSizeReqsConcrete,
     checkSizeReqsConcreteByName,
     propagateSizeReqs,
-    propagateSizeReqsByName
+    propagateSizeReqsByName,
+    -- Symbolic integer lowering width planning (shared by IExpand and AConv)
+    planNonModOpWidth,
+    planShiftCountWidth,
+    symSizeIntermReqs
 ) where
 
 #if defined(__GLASGOW_HASKELL__) && (__GLASGOW_HASKELL__ >= 804)
 import Prelude hiding ((<>))
 #endif
 
+import Data.Bits (shiftL)
 import qualified Data.List as L
 import qualified Data.Map.Strict as M
 import Data.Maybe (mapMaybe)
 import qualified Data.Set as S
 
 import ASize
-import Eval (NFData(..), rnf2)
+import Eval (NFData(..), rnf2, rnf5)
 import Id (Id, getIdBaseString, getIdQualString)
 import IdPrint ()
 import IType (IType(..))
@@ -350,21 +355,71 @@ symSizeToASize msd (SymSize lf) = do
     convAtom (SAExp2 a)   = sizeExp2 <$> symSizeToASize msd a
     convAtom (SAMax a b)  = sizeMax <$> symSizeToASize msd a <*> symSizeToASize msd b
     convAtom (SAMin a b)  = sizeMin <$> symSizeToASize msd a <*> symSizeToASize msd b
-    convAtom (SAQuot a b) = convNonNegFloor a b
-    convAtom (SADiv a b)  = convNonNegFloor a b
-    convAtom (SARem _ _)  = Nothing
-    convAtom (SAMod _ _)  = Nothing
+    convAtom (SAQuot a b) = convQuot a b
+    convAtom (SARem a b)  = convRem a b
+    convAtom (SADiv a b)  = convDiv a b
+    convAtom (SAMod a b)  = convMod a b
 
-    convNonNegFloor a b = do
+    -- Floor division a `div` b for any a :: Integer and b >= 1:
+    --   divC (a + 1 - b) b = ((a + 1 - b) + b - 1) `div` b = a `div` b.
+    floorDivPosB aa bb = sizeDiv (aa + SizeConst 1 - bb) bb
+
+    -- Truncating quotient a `quot` b for b >= 1.
+    quotPosB aLo aHi aa bb
+        | maybe False (>= 0) aLo = floorDivPosB aa bb
+        | maybe False (<= 0) aHi = SizeConst 0 - floorDivPosB (SizeConst 0 - aa) bb
+        | otherwise =
+            floorDivPosB (sizeMax aa (SizeConst 0)) bb -
+            floorDivPosB (sizeMax (SizeConst 0 - aa) (SizeConst 0)) bb
+
+    convDiv a b = do
         sd <- msd
-        let Itv la _ = evalItv sd a
-            Itv lb _ = evalItv sd b
-        case (la, lb) of
-          (Just aLo, Just bLo) | aLo >= 0 && bLo >= 1 -> do
-              aa <- symSizeToASize msd a
-              bb <- symSizeToASize msd b
-              return (sizeDiv (aa + 1 - bb) bb)
-          _ -> Nothing
+        let Itv bLo bHi = evalItv sd b
+        aa <- symSizeToASize msd a
+        bb <- symSizeToASize msd b
+        if maybe False (>= 1) bLo
+          then Just (floorDivPosB aa bb)
+          else if maybe False (<= -1) bHi
+               then Just (floorDivPosB (SizeConst 0 - aa) (SizeConst 0 - bb))
+               else Nothing
+
+    convMod a b = do
+        sd <- msd
+        let Itv bLo bHi = evalItv sd b
+        aa <- symSizeToASize msd a
+        bb <- symSizeToASize msd b
+        if maybe False (>= 1) bLo
+          then Just (aa - bb * floorDivPosB aa bb)
+          else if maybe False (<= -1) bHi
+               then let naa = SizeConst 0 - aa
+                        nbb = SizeConst 0 - bb
+                    in  Just (SizeConst 0 - (naa - nbb * floorDivPosB naa nbb))
+               else Nothing
+
+    convQuot a b = do
+        sd <- msd
+        let Itv aLo aHi = evalItv sd a
+            Itv bLo bHi = evalItv sd b
+        aa <- symSizeToASize msd a
+        bb <- symSizeToASize msd b
+        if maybe False (>= 1) bLo
+          then Just (quotPosB aLo aHi aa bb)
+          else if maybe False (<= -1) bHi
+               then Just (SizeConst 0 - quotPosB aLo aHi aa (SizeConst 0 - bb))
+               else Nothing
+
+    convRem a b = do
+        sd <- msd
+        let Itv aLo aHi = evalItv sd a
+            Itv bLo bHi = evalItv sd b
+        aa <- symSizeToASize msd a
+        bb <- symSizeToASize msd b
+        if maybe False (>= 1) bLo
+          then Just (aa - bb * quotPosB aLo aHi aa bb)
+          else if maybe False (<= -1) bHi
+               then let nbb = SizeConst 0 - bb
+                    in  Just (aa - nbb * quotPosB aLo aHi aa nbb)
+               else Nothing
 
 symSizeVars :: SymSize -> S.Set Id
 symSizeVars (SymSize lf) = S.unions (map (atomVars . fst) (termsLF lf))
@@ -595,6 +650,13 @@ data SizeFact
     | SFEq !SymSize !SymSize    -- lhs == rhs
     deriving (Eq, Show)
 
+instance NFData Itv where
+    rnf (Itv lo hi) = rnf2 lo hi
+
+instance NFData SizeFact where
+    rnf (SFGe l r) = rnf2 l r
+    rnf (SFEq l r) = rnf2 l r
+
 data SizeDomain = SizeDomain {
     sd_params   :: ![Id],
     sd_paramSet :: !(S.Set Id),
@@ -602,6 +664,9 @@ data SizeDomain = SizeDomain {
     sd_facts    :: ![SizeFact],
     sd_reqs     :: ![SizeReq]
 } deriving (Eq, Show)
+
+instance NFData SizeDomain where
+    rnf (SizeDomain ps pset bnds fs rs) = rnf5 ps pset bnds fs rs
 
 data CmpOp = CmpEQ | CmpLE | CmpLT
     deriving (Eq, Show)
@@ -947,9 +1012,11 @@ decideCmpDepth sd depth op a b =
     in  case direct of
           Just r -> Just r
           Nothing | depth > 0 && op == CmpLE ->
-              -- Structural TMax/TMin monotonicity for a <= b:
+              -- Structural TMax/TMin/TLog monotonicity for a <= b:
               --   a <= TMax#(x, y) if a <= x || a <= y
               --   TMin#(x, y) <= b if x <= b || y <= b
+              --   TLog#(x) <= b    if b >= 0 && x <= b + 1 (since 2^b >= b + 1)
+              --   TLog#(2^e + 1) <= b if e >= 0 && e <= b - 1 (since 2^e + 1 <= 2^b)
               case termsLF (unSymSize b) of
                 [(SAMax x y, 1)] | constPartLF (unSymSize b) == 0
                   && (decideCmpDepth sd (depth - 1) CmpLE a x == Just True
@@ -960,6 +1027,16 @@ decideCmpDepth sd depth op a b =
                          && (decideCmpDepth sd (depth - 1) CmpLE x b == Just True
                           || decideCmpDepth sd (depth - 1) CmpLE y b == Just True) ->
                            Just True
+                       [(SALog2 x, 1)] | constPartLF (unSymSize a) == 0
+                         && decideCmpDepth sd (depth - 1) CmpLE (ssConst 0) b == Just True ->
+                           if decideCmpDepth sd (depth - 1) CmpLE x (ssAdd b (ssConst 1)) == Just True
+                           then Just True
+                           else case (termsLF (unSymSize x), constPartLF (unSymSize x)) of
+                                  ([(SAExp2 e, 1)], c) | c <= 1
+                                    && decideCmpDepth sd (depth - 1) CmpLE (ssConst 0) e == Just True
+                                    && decideCmpDepth sd (depth - 1) CmpLE e (ssSub b (ssConst 1)) == Just True ->
+                                      Just True
+                                  _ -> Nothing
                        _ -> Nothing
           Nothing -> Nothing
 
@@ -1415,3 +1492,109 @@ propagateSizeReqsByName instPos childName nameSubst reqs sd0 =
                                                    (M.lookup (getIdBaseString v) nameSubst))
                                        (S.toList vars))
     in  propagateSizeReqs instPos childName idSubst reqs sd0
+
+-- ==============================
+-- Symbolic integer lowering width planning (shared by IExpand and AConv)
+
+-- Plan the concrete evaluation bit width for a non-modular SymSize operation
+-- with operands `xs` targeting `targetSz`.
+--   * Bounded operands use the exact width required by their interval (at least
+--     max 32 targetBits).
+--   * Unbounded operands use max 64 targetBits and emit exact SRIntermWidth
+--     requirements ensuring no silent intermediate overflow.
+--   * If an unbounded operand cannot be converted to ASize (so no contract can
+--     guard against overflow), returns Nothing.
+planNonModOpWidth :: SizeDomain -> Position -> ASize -> Bool -> [SymSize]
+                  -> Maybe (Integer, [SizeReq])
+planNonModOpWidth sd pos targetSz needSigned xs = do
+    let minW = case targetSz of
+                 SizeConst k | k > 32 -> k
+                 _                    -> 32
+        defaultUnboundedW = max 64 minW
+        widthOf x =
+            case evalItv sd x of
+              Itv (Just lo) (Just hi) ->
+                  let reqW
+                        | needSigned = 1 + log2 (max (abs lo) (abs hi) + 1)
+                        | otherwise  = if hi <= 0 then 1 else log2 (hi + 1)
+                  in  Just (max minW reqW, False)
+              _ -> do
+                  _ <- symSizeToASize (Just sd) x
+                  Just (defaultUnboundedW, True)
+    widths <- mapM widthOf xs
+    let w = maximum (minW : map fst widths)
+        mkReqs (x, isUnbounded)
+          | not isUnbounded = Just []
+          | otherwise = do
+              sz <- symSizeToASize (Just sd) x
+              if needSigned
+                then let lim = (1 `shiftL` fromInteger (w - 1)) - 1
+                     in  Just [ SizeReq sz (SizeConst (-lim)) pos (SRIntermWidth w)
+                              , SizeReq (SizeConst lim) sz pos (SRIntermWidth w)
+                              ]
+                else let lim = (1 `shiftL` fromInteger w) - 1
+                     in  Just [ SizeReq (SizeConst lim) sz pos (SRIntermWidth w) ]
+    reqLists <- mapM mkReqs (zip xs (map snd widths))
+    Just (w, concat reqLists)
+
+-- Plan the evaluation width for a shift count (SAExp2 exponent).
+-- Keeps routine shift counts at 32 bits with an explicit upper bound when unbounded.
+planShiftCountWidth :: SizeDomain -> Position -> SymSize -> Maybe (Integer, [SizeReq])
+planShiftCountWidth sd pos e =
+    case evalItv sd e of
+      Itv (Just _) (Just hi) ->
+          let reqW = if hi <= 0 then 1 else log2 (hi + 1)
+          in  Just (max 32 reqW, [])
+      _ -> do
+          sz <- symSizeToASize (Just sd) e
+          let lim = (1 `shiftL` (32 :: Int)) - 1
+          Just (32, [SizeReq (SizeConst lim) sz pos (SRIntermWidth 32)])
+
+-- Collect all intermediate-width SizeReqs needed to soundly lower `ss` into
+-- `targetSz`. Returns Nothing if any non-modular intermediate cannot be proved
+-- or constrained against overflow.
+symSizeIntermReqs :: SizeDomain -> Position -> ASize -> SymSize -> Maybe [SizeReq]
+symSizeIntermReqs sd pos = go
+  where
+    isNonNeg x = case evalItv sd x of { Itv (Just lo) _ -> lo >= 0; _ -> False }
+    isPos    x = case evalItv sd x of { Itv (Just lo) _ -> lo >= 1; _ -> False }
+
+    go dstSz (SymSize lf) =
+        concat <$> mapM (goAtom dstSz . fst) (termsLF lf)
+
+    goAtom _     (SAVar _)    = Just []
+    goAtom dstSz (SAMul a b)  = (++) <$> go dstSz a <*> go dstSz b
+    goAtom dstSz (SACDiv a b) = do
+        let num = ssAdd (ssAdd a b) (ssConst (-1))
+        (w, rs) <- planNonModOpWidth sd pos dstSz False [num, b]
+        rs1 <- go (SizeConst w) num
+        rs2 <- go (SizeConst w) b
+        Just (rs ++ rs1 ++ rs2)
+    goAtom dstSz (SAQuot a b) = goDivOp dstSz a b
+    goAtom dstSz (SARem a b)  = goDivOp dstSz a b
+    goAtom dstSz (SADiv a b)  = goDivOp dstSz a b
+    goAtom dstSz (SAMod a b)  = goDivOp dstSz a b
+    goAtom dstSz (SALog2 a)   = do
+        (w, rs) <- planNonModOpWidth sd pos dstSz False [a]
+        rs1 <- go (SizeConst w) a
+        Just (rs ++ rs1)
+    goAtom _     (SAExp2 a)   = do
+        (sw, rs) <- planShiftCountWidth sd pos a
+        rs1 <- go (SizeConst sw) a
+        Just (rs ++ rs1)
+    goAtom dstSz (SAMax a b)  = goMinMaxOp dstSz a b
+    goAtom dstSz (SAMin a b)  = goMinMaxOp dstSz a b
+
+    goDivOp dstSz a b = do
+        let needSigned = not (isNonNeg a && isPos b)
+        (w, rs) <- planNonModOpWidth sd pos dstSz needSigned [a, b]
+        rs1 <- go (SizeConst w) a
+        rs2 <- go (SizeConst w) b
+        Just (rs ++ rs1 ++ rs2)
+
+    goMinMaxOp dstSz a b = do
+        let needSigned = not (isNonNeg a && isNonNeg b)
+        (w, rs) <- planNonModOpWidth sd pos dstSz needSigned [a, b]
+        rs1 <- go (SizeConst w) a
+        rs2 <- go (SizeConst w) b
+        Just (rs ++ rs1 ++ rs2)

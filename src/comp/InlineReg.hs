@@ -75,9 +75,9 @@ mkRegInstInfo errh flags avi =
         reg_id = vId (mkQOUT avi)
         din_id = vId (mkDIN avi)
         en_id = vId (mkEN avi)
-        reg_size = case aExprToSizeExpr (getRegWidth avi) of
+        reg_size = case getInstDataWidth avi of
                        Just n -> vSize (ATBit n)
-                       -- the parameter expression should be constant or size expression
+                       -- the register should carry a concrete or symbolic width
                        Nothing -> internalError ("mkRegInstInfo: " ++ ppReadable (getRegWidth avi))
         en_size = Nothing  -- no range means one bit
         -- find the special inputs (note that RegUN doesn't have a RST)
@@ -162,7 +162,7 @@ mkInitialAssignments flags avis =
                 (_, vminst, _) = vState flags M.empty avi
                 qout = VLId (VId (getIdString id) id (Just vminst))
                 -- the same bits as -unspecified-to A (see mkVEAAAA)
-                val = case aExprToSizeExpr (getRegWidth avi) of
+                val = case getInstDataWidth avi of
                         -- XXX use the ASInt ae_objid?
                         Just (SizeConst width) -> mkVEAAAA 16 width
                         Just sz -> mkVEAAAASym (sizeToVExpr sz)
