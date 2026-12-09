@@ -24,6 +24,7 @@ import Pragma (PProp(..))
 -- on modules with synthesized numeric size parameters.
 data SizePolyReason
     = SPRDynIndexSymLen
+    | SPRSymVecPack
     | SPRForeignVerilogFn
     | SPRDPIImport
     | SPRBitBlast
@@ -40,6 +41,10 @@ sizePolyReasonText reason =
           SPRDynIndexSymLen ->
               ( "Dynamic indexing into a Vector whose length depends on a synthesized size parameter"
               , "A Vector of symbolic length can be stored and passed whole, or remove " ++
+                attrWord ++ " so the module is specialized per call site." )
+          SPRSymVecPack ->
+              ( "Packing a transformed symbolic-length Vector into a flat bit vector"
+              , "Select elements from the Vector directly, pass an unpacked Vector through unchanged, or remove " ++
                 attrWord ++ " so the module is specialized per call site." )
           SPRForeignVerilogFn ->
               ( "Classic `foreign' Verilog function with a port list applied at a symbolic bit width"

@@ -50,6 +50,7 @@ package Prelude(
         chkClockDomain,
 
         isStaticValue,
+        isStaticInteger,
         impCondOf,
 
         primZeroExt, primSignExt, primTrunc,
@@ -221,6 +222,9 @@ package Prelude(
         Array(..),
         primArrayNew,
         primArrayNewU,
+        primArraySelect,
+        primArrayGen,
+        primArrayPack,
         arrayLength,
         primArrayInitialize,
         primArrayCheck,
@@ -3847,6 +3851,8 @@ primitive primArrayDynSelect :: Array a -> Bit n -> a
 primitive primArrayUpdate :: Array a -> Integer -> a -> Array a
 primitive primArrayDynUpdate :: Array a -> Bit n -> a -> Array a
 primitive primArrayLength :: Array a -> Integer
+primitive primArrayGen :: Integer -> (Integer -> a) -> Array a
+primitive primArrayPack :: Array (Bit sa) -> Bit vsz
 
 primitive primMarkArrayInitialized :: Array a -> Array a
 
@@ -3865,11 +3871,14 @@ instance Functor Array
   where
     fmap :: (a -> b) -> Array a -> Array b
     fmap f v =
-      let buildResult :: Integer -> Array b -> Array b
+      let ln = primArrayLength v
+          buildResult :: Integer -> Array b -> Array b
           buildResult i arr =
             if i < 0 then arr
             else buildResult (i - 1) (primArrayUpdate arr i (f (primArraySelect v i)))
-      in buildResult (primArrayLength v - 1) (primArrayNewU (primArrayLength v))
+      in if isStaticInteger ln
+         then buildResult (ln - 1) (primArrayNewU ln)
+         else primArrayGen ln (\i -> f (primArraySelect v i))
 
 instance PrimSelectable (Array a) a
   where
@@ -3929,7 +3938,7 @@ instance (PrimDeepSeqCond a) => PrimDeepSeqCond (Array a) where
            in if (i >= l)
               then b
               else primDeepSeqCond x (seqCells (i+1) b)
-     in seqCells 0
+     in if isStaticInteger l then seqCells 0 else id
 
 primArrayInitialize :: List a -> Array a
 primArrayInitialize l =

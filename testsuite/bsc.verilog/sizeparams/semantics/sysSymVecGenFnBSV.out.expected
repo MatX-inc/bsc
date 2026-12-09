@@ -1,0 +1,10 @@
+s1 raw0=11 head=11 last=44 map2=34 zip2=34 gv2=35 rev0=44 revrev1=22 gw3=0a rep2=07
+s1 cons0=aa appSC1=22 appSS2=33 tail0=22 init2=33 rot0=22 rotR0=44 sh0_0=ee shN_2=44
+s1 dupd=99 supd=88 mux=33 concat1=22 tr20=33
+s1 pack=44332211 44332211 44332211 tail=443322 init=332211
+s1 wide0=010000000000000001 wideRev0=030000000000000003 wideDupdHit=05123456789abcdef0
+s1 tlog=ad flag=1 packF=1010 one=5a
+s2 raw3=44 cons2=22 appSC5=cc appSS4=44 rot3=11 rotR1=11 sh0_1=11 shN_3=ff
+s2 dupdMiss=22 supd2=33 muxF=55 concat4=44 tr21=34
+s2 wide2=030000000000000003 wideDupdOob=020000000000000002 tlog0=ef flag2=0
+s3 dupdOob=22

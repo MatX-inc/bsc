@@ -1,0 +1,43 @@
+package SymVecGenFnBH where
+
+import Vector
+
+interface SymVecBHIfc n w =
+    load     :: Bit (TMul n w) -> Action
+    selCons  :: Bit w -> Bit 4 -> Bit w
+    selRev   :: Bit 4 -> Bit w
+    selZip   :: Bit 4 -> Bit w
+    selUpd   :: Bit 4 -> Bit w -> Bit 4 -> Bit w
+    packRt   :: Bit (TMul n w)
+
+{-# verilog mkSymVecGenFnBH #-}
+mkSymVecGenFnBH :: (Add 2 _n n, Add 1 _w w, Mul n w nw, Add 1 n np1) => Module (SymVecBHIfc n w)
+mkSymVecGenFnBH =
+  module
+    r :: Reg (Vector n (Bit w)) <- mkReg (unpack 0)
+    interface
+      load raw = r := unpack raw
+      selCons x i = select (x :> r) i
+      selRev i = select (reverse r) i
+      selZip i = select (zipWith (\a k -> a + fromInteger k) r genVector) i
+      selUpd ui uv ri = select (update r ui uv) ri
+      packRt = pack (reverse (reverse r))
+
+{-# verilog sysSymVecGenFnBH #-}
+sysSymVecGenFnBH :: Module Empty
+sysSymVecGenFnBH =
+  module
+    dut :: SymVecBHIfc 4 8 <- mkSymVecGenFnBH
+    st :: Reg (Bit 4) <- mkReg 0
+    rules
+      "step0": when st == 0 ==> do
+        dut.load 0x44332211
+        st := 1
+      "step1": when st == 1 ==> do
+        $display "bh1 cons=%h rev=%h zip=%h upd=%h pack=%h"
+          (dut.selCons 0xAA 0) (dut.selRev 0) (dut.selZip 2) (dut.selUpd 1 0x99 1) dut.packRt
+        st := 2
+      "step2": when st == 2 ==> do
+        $display "bh2 cons=%h rev=%h zip=%h upd=%h"
+          (dut.selCons 0xAA 3) (dut.selRev 2) (dut.selZip 3) (dut.selUpd 7 0x99 1)
+        $finish 0

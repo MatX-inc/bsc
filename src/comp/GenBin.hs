@@ -654,6 +654,8 @@ instance Bin (IConInfo a) where
         internalError "GenBin.Bin(IConInfo).writeBytes: ICInout"
     writeBytes (ICLazyArray _ _ _) =
         internalError "GenBin.Bin(IConInfo).writeBytes: ICLazyArray"
+    writeBytes (ICSymArray {}) =
+        internalError "GenBin.Bin(IConInfo).writeBytes: ICSymArray"
     writeBytes (ICLazyPack {}) =
         internalError "GenBin.Bin(IConInfo).writeBytes: ICLazyPack"
     writeBytes (ICLazyUnpack {}) =

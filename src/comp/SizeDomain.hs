@@ -62,13 +62,17 @@ module SizeDomain (
     formatSizeEvalError,
     formatReqViolationDetail,
     checkSizeReqsConcreteByName,
-    propagateSizeReqsByName
+    propagateSizeReqsByName,
+    projectBoundedSize,
+    projectBoundedReq,
+    decideCmpBounded
 ) where
 
 #if defined(__GLASGOW_HASKELL__) && (__GLASGOW_HASKELL__ >= 804)
 import Prelude hiding ((<>))
 #endif
 
+import Control.Monad (foldM)
 import Data.Bits (shiftL)
 import qualified Data.List as L
 import qualified Data.Map.Strict as M
@@ -1529,3 +1533,139 @@ propagateSizeReqsByName instPos childName nameSubst reqs sd0 =
                 addOne (Right s) r = recordReq r s
             in  L.foldl' addOne (Right sd) (opReqs ++ [req'])
     in  L.foldl' step (Right sd0) reqs
+
+-- Sound universal min/max projection over bounded index variables
+-- (e.g. `0 <= v <= n - 1`). Returns (minExpr, maxExpr) free of all keys in bmap
+-- such that for every valid valuation of bmap, minExpr <= expr <= maxExpr.
+projectBoundedSize :: SizeDomain
+                   -> M.Map Id (ASize, ASize)
+                   -> ASize
+                   -> Maybe (ASize, ASize)
+projectBoundedSize sd bmap expr
+    | M.null bmap || S.disjoint (freeSizeVars expr) bkeys = Just (expr, expr)
+    | otherwise = projectLin expr
+  where
+    bkeys = M.keysSet bmap
+    isNonNegExpr s = case evalItv sd s of { Itv (Just lo) _ -> lo >= 0; _ -> False }
+    isPosExpr s    = case evalItv sd s of { Itv (Just lo) _ -> lo >= 1; _ -> False }
+
+    projectLin s = do
+        let lf = toSizeLin s
+            c0 = SizeConst (constPartLF lf)
+        foldM stepTerm (c0, c0) (termsLF lf)
+      where
+        stepTerm (accLo, accHi) (atom, k) = do
+            (aLo, aHi) <- projectAtom atom
+            let kc = SizeConst k
+            if k >= 0
+              then Just (normSizeExpr (accLo + kc * aLo), normSizeExpr (accHi + kc * aHi))
+              else Just (normSizeExpr (accLo + kc * aHi), normSizeExpr (accHi + kc * aLo))
+
+    projectAtom (SizeConst c) = Just (SizeConst c, SizeConst c)
+    projectAtom (SizeVar v)   = Just (M.findWithDefault (SizeVar v, SizeVar v) v bmap)
+    projectAtom (SizeMul a b) = do
+        (aLo, aHi) <- projectLin a
+        (bLo, bHi) <- projectLin b
+        if isNonNegExpr aLo && isNonNegExpr bLo
+          then Just (normSizeExpr (aLo * bLo), normSizeExpr (aHi * bHi))
+          else let corners = [ normSizeExpr (x * y) | x <- [aLo, aHi], y <- [bLo, bHi] ]
+               in  case corners of
+                     (c:cs) -> Just (L.foldl' sizeMin c cs, L.foldl' sizeMax c cs)
+                     []     -> Nothing
+    projectAtom (SizeMax a b) = do
+        (aLo, aHi) <- projectLin a
+        (bLo, bHi) <- projectLin b
+        Just (sizeMax aLo bLo, sizeMax aHi bHi)
+    projectAtom (SizeMin a b) = do
+        (aLo, aHi) <- projectLin a
+        (bLo, bHi) <- projectLin b
+        Just (sizeMin aLo bLo, sizeMin aHi bHi)
+    projectAtom (SizeDiv a b) = do
+        (aLo, aHi) <- projectLin a
+        (bLo, bHi) <- projectLin b
+        if isNonNegExpr aLo && isPosExpr bLo
+          then Just (sizeDiv aLo bHi, sizeDiv aHi bLo)
+          else Nothing
+    projectAtom (SizeLog2 a) = do
+        (aLo, aHi) <- projectLin a
+        if isPosExpr aLo
+          then Just (sizeLog2 aLo, sizeLog2 aHi)
+          else Nothing
+    projectAtom (SizeExp2 a) = do
+        (aLo, aHi) <- projectLin a
+        if isNonNegExpr aLo
+          then Just (sizeExp2 aLo, sizeExp2 aHi)
+          else Nothing
+    projectAtom (SizeIDiv kind a b) = do
+        (aLo, aHi) <- projectLin a
+        (bLo, bHi) <- projectLin b
+        if isNonNegExpr aLo && isPosExpr bLo
+          then case kind of
+                 IDiv  -> Just (sizeIDiv IDiv  aLo bHi, divHiBound aHi bLo)
+                 IQuot -> Just (sizeIDiv IQuot aLo bHi, divHiBound aHi bLo)
+                 IMod  -> Just (SizeConst 0, normSizeExpr (bHi - SizeConst 1))
+                 IRem  -> Just (SizeConst 0, normSizeExpr (bHi - SizeConst 1))
+          else Nothing
+      where
+        -- Exact simplification: if aHi + 1 == q * b with b >= 1, then
+        -- floor(aHi / b) = q - 1 (crucial for Vector.concat indexing).
+        divHiBound aH bL =
+            case normSizeExpr (aH + SizeConst 1) of
+              SizeMul x y | x == bL -> normSizeExpr (y - SizeConst 1)
+                          | y == bL -> normSizeExpr (x - SizeConst 1)
+              _ -> sizeIDiv IDiv aH bL
+    projectAtom s = projectLin s
+
+-- Decide a comparison `s1 <op> s2` universally over bounded index variables
+-- in `bmap` (e.g. `0 <= i <= n - 1`). Falls back to `decideCmp` when no
+-- bounded variables appear.
+decideCmpBounded :: SizeDomain
+                 -> M.Map Id (ASize, ASize)
+                 -> CmpOp
+                 -> ASize
+                 -> ASize
+                 -> Maybe Bool
+decideCmpBounded sd bmap op s1 s2
+    | M.null bmap || S.disjoint (S.union (freeSizeVars s1) (freeSizeVars s2)) (M.keysSet bmap) =
+        decideCmp sd op s1 s2
+    | otherwise =
+        case projectBoundedSize sd bmap (normSizeExpr (SizeSub s1 s2)) of
+          Nothing -> Nothing
+          Just (dLo, dHi) ->
+              case op of
+                CmpEQ
+                  | dLo == SizeConst 0 && dHi == SizeConst 0 -> Just True
+                  | decideCmp sd CmpLE (SizeConst 1) dLo == Just True -> Just False
+                  | decideCmp sd CmpLE dHi (SizeConst (-1)) == Just True -> Just False
+                  | otherwise -> Nothing
+                CmpLE
+                  | decideCmp sd CmpLE dHi (SizeConst 0) == Just True -> Just True
+                  | decideCmp sd CmpLE (SizeConst 1) dLo == Just True -> Just False
+                  | otherwise -> Nothing
+                CmpLT
+                  | decideCmp sd CmpLE dHi (SizeConst (-1)) == Just True -> Just True
+                  | decideCmp sd CmpLE (SizeConst 0) dLo == Just True -> Just False
+                  | otherwise -> Nothing
+
+-- Universally project a SizeReq (lhs >= rhs) over bounded index variables so
+-- recorded module contracts contain only module size parameters.
+projectBoundedReq :: SizeDomain
+                  -> M.Map Id (ASize, ASize)
+                  -> SizeReq
+                  -> Maybe SizeReq
+projectBoundedReq sd bmap req
+    | M.null bmap = Just req
+    | S.disjoint (S.union (freeSizeVars l) (freeSizeVars r)) bkeys = Just req
+    | S.disjoint (freeSizeVars l) bkeys = do
+        (_, rHi) <- projectBoundedSize sd bmap r
+        Just (req { sr_rhs = normSizeExpr rHi })
+    | S.disjoint (freeSizeVars r) bkeys = do
+        (lLo, _) <- projectBoundedSize sd bmap l
+        Just (req { sr_lhs = normSizeExpr lLo })
+    | otherwise = do
+        (minDiff, _) <- projectBoundedSize sd bmap (normSizeExpr (SizeSub l r))
+        Just (req { sr_lhs = normSizeExpr minDiff, sr_rhs = SizeConst 0 })
+  where
+    l = sr_lhs req
+    r = sr_rhs req
+    bkeys = M.keysSet bmap

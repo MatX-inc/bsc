@@ -59,6 +59,7 @@ module IExpandUtils(
         getSizeDomain, setSizeDomain, getBranchSizeDomain,
         getBranchHeapFloor, withBranchFacts, recordSizeReqG,
         getSymCmpIfs, setSymCmpIfs, getSymCmpVisits, setSymCmpVisits,
+        getDynInts, setDynInts, freshDynInt, withBoundedIdxVar, getBoundedVarMap,
         cleanupFinalRules,
         heapCellToHExpr,
         canLiftCond,
@@ -90,9 +91,9 @@ import Error(internalError, EMsg, ErrMsg(..), ErrorHandle, MsgContext,
              bsError, bsWarning, bsErrorWithContext, bsWarningWithContext,
              bsErrorWithContextNoExit, exitFail, closeOpenHandles)
 import Position
-import ASize(SizeReq(..), SizeFact(..), freeSizeVars)
+import ASize(ASize(..), SizeReq(..), SizeFact(..), freeSizeVars)
 import SizeDomain(SizeDomain, CmpOp(..), sdParams, sdParamSet, emptySizeDomain,
-                  addSizeFacts, isDomainEmpty, decideCmp, recordReq, getSizeReqs)
+                  addSizeFacts, isDomainEmpty, decideCmp, recordReq, getSizeReqs, projectBoundedReq)
 import SymTab(SymTab, getIfcFlatMethodNames)
 import PreStrings(s_unnamed)
 import FStringCompat
@@ -333,6 +334,8 @@ canLiftCond' m (ICon _ (ICMethArg _)) = (False, m)
 -- other arrays are unexpected
 canLiftCond' m (ICon _ (ICLazyArray arr_ty arr u)) =
     internalError ("IExpandUtils.canLiftCond: unexpected array")
+canLiftCond' m (ICon _ (ICSymArray {})) =
+    internalError ("IExpandUtils.canLiftCond: unexpected symbolic array")
 -- held pack/unpack coercions should have been squeezed out by the
 -- condition-handling paths (doIf, evalStaticOp', walkNF) before any
 -- condition-liftability question is asked; this cannot force them (pure
@@ -635,7 +638,11 @@ data GState = GState {
         -- (detects recursive static loops over valueOf(w) without diverging)
         g_sym_cmp_ifs :: !(M.Map Position (Int, HExpr)),
         -- total active sub-visits under each guarded PrimIf position
-        g_sym_cmp_visits :: !(M.Map Position Int)
+        g_sym_cmp_visits :: !(M.Map Position Int),
+        -- bounded index variables (for dynamic select on ICSymArray and symbolic
+        -- generating-function inspection): maps fresh Id -> (Maybe (idxHExpr, idxWidthType), lo, hi)
+        g_dyn_ints :: !(M.Map Id (Maybe (HExpr, IType), ASize, ASize)),
+        g_dyn_int_next :: !Int
         }
 
 initGState :: ErrorHandle -> Flags ->
@@ -701,7 +708,9 @@ initGState errh flags symt alldefs atf_cache defId is_noinlined_func pps =
                       g_branch_sd = Nothing,
                       g_branch_heap_floor = Nothing,
                       g_sym_cmp_ifs = M.empty,
-                      g_sym_cmp_visits = M.empty
+                      g_sym_cmp_visits = M.empty,
+                      g_dyn_ints = M.empty,
+                      g_dyn_int_next = 0
  }
     in  gs
 
@@ -762,20 +771,60 @@ getSymCmpVisits = gets g_sym_cmp_visits
 setSymCmpVisits :: M.Map Position Int -> G ()
 setSymCmpVisits m = modify (\s -> s { g_sym_cmp_visits = m })
 
+getDynInts :: G (M.Map Id (Maybe (HExpr, IType), ASize, ASize))
+getDynInts = gets g_dyn_ints
+
+setDynInts :: M.Map Id (Maybe (HExpr, IType), ASize, ASize) -> G ()
+setDynInts m = modify (\s -> s { g_dyn_ints = m })
+
+getBoundedVarMap :: G (M.Map Id (ASize, ASize))
+getBoundedVarMap = do
+    m <- gets g_dyn_ints
+    return (M.map (\(_, lo, hi) -> (lo, hi)) m)
+
+freshDynInt :: Position -> HExpr -> IType -> ASize -> ASize -> G Id
+freshDynInt pos idxExpr idxWTy lo hi = do
+    n <- gets g_dyn_int_next
+    let vid = mkId pos (mkFString ("__dyn_idx_" ++ show n))
+    modify (\s -> s { g_dyn_int_next = n + 1
+                    , g_dyn_ints = M.insert vid (Just (idxExpr, idxWTy), lo, hi) (g_dyn_ints s) })
+    return vid
+
+withBoundedIdxVar :: Position -> ASize -> ASize -> (Id -> G a) -> G a
+withBoundedIdxVar pos lo hi act = do
+    n <- gets g_dyn_int_next
+    let vid = mkId pos (mkFString ("__gen_idx_" ++ show n))
+    oldMap <- gets g_dyn_ints
+    modify (\s -> s { g_dyn_int_next = n + 1
+                    , g_dyn_ints = M.insert vid (Nothing, lo, hi) oldMap })
+    res <- act vid
+    modify (\s -> s { g_dyn_ints = M.delete vid (g_dyn_ints s) })
+    return res
+
 recordSizeReqG :: SizeReq -> G ()
-recordSizeReqG req = do
+recordSizeReqG req0 = do
     s <- get
     let sd = g_size_domain s
-    case g_branch_sd s of
-      Just bsd
-        | isDomainEmpty bsd -> return ()
-        | decideCmp bsd CmpLE (sr_rhs req) (sr_lhs req) == Just True -> return ()
-      _ ->
-        case recordReq req sd of
-          Right sd' -> setSizeDomain sd'
-          Left bad  -> do
-              modName <- getModuleName
-              errG (sr_pos bad, ESizeRequirementImpossible modName [ppReadable bad])
+    bmap <- getBoundedVarMap
+    let bkeys = M.keysSet bmap
+        reqVars = S.union (freeSizeVars (sr_lhs req0)) (freeSizeVars (sr_rhs req0))
+        recordFinal req =
+            case g_branch_sd s of
+              Just bsd
+                | isDomainEmpty bsd -> return ()
+                | decideCmp bsd CmpLE (sr_rhs req) (sr_lhs req) == Just True -> return ()
+              _ ->
+                case recordReq req sd of
+                  Right sd' -> setSizeDomain sd'
+                  Left bad  -> do
+                      modName <- getModuleName
+                      errG (sr_pos bad, ESizeRequirementImpossible modName [ppReadable bad])
+    case projectBoundedReq sd bmap req0 of
+      Just req -> recordFinal req
+      Nothing
+        -- Never leak an internal bounded index variable into module SizeReqs.
+        | not (S.disjoint reqVars bkeys) -> return ()
+        | otherwise -> recordFinal req0
 
 data GOutput a = GOutput { go_clock_domains :: [(ClockDomain, [HClock])],
                            go_resets   :: [HReset],

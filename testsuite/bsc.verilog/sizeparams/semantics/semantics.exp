@@ -361,3 +361,23 @@ if { $vtest == 1 } {
     find_n_warning SymVecIndexReviewBSV.bsv.bsc-vcomp-out G0036 0
     find_n_warning SymVecIndexReviewBSV.bsv.bsc-vcomp-out G0117 0
 }
+
+# =========================================================================
+# 17. Generating-function representation of symbolic-length Vectors
+#     (BSV + Classic BH, pure combinators, dynamic/static select & update,
+#     wide >64-bit, TLog index, n = 1, and pack/unpack/slice cancellation)
+# =========================================================================
+
+test_c_veri_bsv_modules SymVecGenFnBSV {mkSymVecGenFn mkSymVecTLog mkSymVecSingle}
+compare_compile_output SymVecGenFnBSV.bsv
+compare_verilog_modules {mkSymVecGenFn mkSymVecTLog mkSymVecSingle sysSymVecGenFnBSV}
+compare_bluesim_link_output sysSymVecGenFnBSV
+foreach m {mkSymVecGenFn mkSymVecTLog mkSymVecSingle} {
+    elaborate_verilog_defaults_pass $m
+}
+
+test_c_veri_bs_modules SymVecGenFnBH {mkSymVecGenFnBH}
+compare_compile_output SymVecGenFnBH.bs
+compare_verilog_modules {mkSymVecGenFnBH sysSymVecGenFnBH}
+compare_bluesim_link_output sysSymVecGenFnBH
+elaborate_verilog_defaults_pass mkSymVecGenFnBH

@@ -83,8 +83,8 @@ compile_verilog_fail_error_output BadParContradictBSV.bsv G0140
 # Non-parameterized post-elab G0141 ("Module", not "Size-parameterized module").
 compile_verilog_fail_error_output BadConcSubBSV.bsv G0141
 
-# Dynamic select into a Vector whose length depends on a size parameter.
-compile_verilog_fail_error_output BadVecSymLenIdxBSV.bsv G0143
+# Packing a transformed symbolic-length Vector into a flat bit vector.
+compile_verilog_fail_error_output BadSymVecPackBSV.bsv G0143
 
 # Action and ActionValue polymorphic BDPI at symbolic width under -use-dpi.
 compile_verilog_fail_error_output BadBdpiActionDpiBSV.bsv G0143 2 "" "-use-dpi"

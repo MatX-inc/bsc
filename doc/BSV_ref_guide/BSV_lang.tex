@@ -3340,6 +3340,15 @@ The following can be used in a size-parameterized synthesized module:
   vectors and vectors of state or interfaces such as \te{Reg} and \te{FIFO})
   using symbolic-width indices (for example \te{Bit\#(w)}, \te{UInt\#(w)},
   or \te{Bit\#(TMax\#(1, TLog\#(n)))});
+\item symbolic-length \te{Vector\#(n, a)} values represented as generating
+  functions, supporting pure combinators (\te{genWith}, \te{genVector},
+  \te{replicate}, \te{map}, \te{zip}/\te{unzip}, \te{zipWith}, \te{reverse},
+  \te{cons}, \te{append}, \te{concat}, \te{take}/\te{drop}/\te{takeAt},
+  \te{tail}/\te{init}, \te{rotate}/\te{rotateR},
+  \te{shiftInAt0}/\te{shiftInAtN}, \te{transpose}), static and dynamic
+  element selection and update, and \te{pack}/\te{unpack} cancellation
+  (including contiguous slice packing such as \te{pack(tail(v))} and
+  \te{pack(init(v))});
 \item instantiating other size-parameterized synthesized modules at sizes
   that are expressions over the size parameters.
 \end{itemize}
@@ -3389,8 +3398,9 @@ size-parameterized modules:
 \item calling a polymorphic \te{import "BDPI"} function at a symbolic
   width with \te{-use-dpi} (omit \te{-use-dpi} or wrap with fixed widths),
   classic \te{foreign} {\veri} functions with a port list at symbolic
-  widths, dynamic indexing into a \te{Vector} whose length depends on a
-  synthesized size parameter, the \te{bit\_blast} attribute, and the
+  widths, packing a transformed symbolic-length \te{Vector} whose elements
+  cannot cancel to a slice of an existing bit vector, the \te{bit\_blast}
+  attribute, and the
   \te{-synthesize} pass (error G0143); the \te{-ddumpLambdaCalculus} and
   \te{-ddumpSAL} dumps emit warning G0144 and are skipped;
 \item name clashes between a size parameter and a module parameter, port,

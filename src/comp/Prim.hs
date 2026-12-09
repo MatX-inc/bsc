@@ -314,6 +314,8 @@ data PrimOp =
         | PrimArrayUpdate
         | PrimArrayDynSelect
         | PrimArrayDynUpdate
+        | PrimArrayGen
+        | PrimArrayPack
         | PrimBuildArray -- only exists after IExpand and in ASyntax
 
         | PrimSetSelPosition
@@ -572,6 +574,8 @@ toPrim i = tp (getIdBaseString i)                -- XXXXX
         tp "primArrayUpdate" = PrimArrayUpdate
         tp "primArrayDynSelect" = PrimArrayDynSelect
         tp "primArrayDynUpdate" = PrimArrayDynUpdate
+        tp "primArrayGen" = PrimArrayGen
+        tp "primArrayPack" = PrimArrayPack
         tp "primBuildArray" = PrimBuildArray
 
         tp "primSetSelPosition" = PrimSetSelPosition
@@ -882,6 +886,8 @@ instance NFData PrimOp where
     rnf PrimArrayUpdate = ()
     rnf PrimArrayDynSelect = ()
     rnf PrimArrayDynUpdate = ()
+    rnf PrimArrayGen = ()
+    rnf PrimArrayPack = ()
     rnf PrimBuildArray = ()
     rnf PrimSetSelPosition = ()
     rnf PrimGetParamName = ()
