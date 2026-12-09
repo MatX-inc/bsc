@@ -524,9 +524,10 @@ findSymVecIfcField = go S.empty
         (Just vcon, [lenTy, elemTy]) | qualEq vcon idVector || qualEq vcon idListN ->
             case lenTy of
               TCon (TyNum _ _) -> go visited elemTy
-              _ -> do
+              _ | not (null (tv lenTy)) -> do
                 isIfcElem <- chkInterfaceVectorElementType elemTy
                 return [ (fld, lenTy) | isIfcElem ]
+              _ -> go visited elemTy
         _ -> go visited ft'
 
 -- Post-deriving check for synthesized modules: reject any KNum type variable
