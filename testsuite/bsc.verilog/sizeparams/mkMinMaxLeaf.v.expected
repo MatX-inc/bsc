@@ -21,8 +21,8 @@
 //
 // Size parameter requirements:
 //   TMax x y <= 255 (size expression must fit in Bit 8)
-//   x >= 1 (TSub operand must be in domain)
-//   y >= 1 (TSub operand must be in domain)
+//   x >= 1 (required by module context)
+//   y >= 1 (required by module context)
 //
 //
 

@@ -20,7 +20,7 @@
 //
 // Size parameter requirements:
 //   in_w >= 2 (bit-slice bounds must be valid)
-//   out_w >= in_w (TSub operand must be in domain)
+//   out_w >= in_w (required by module context)
 //
 //
 

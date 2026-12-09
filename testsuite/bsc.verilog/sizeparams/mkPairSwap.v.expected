@@ -15,8 +15,8 @@
 //
 //
 // Size parameter requirements:
-//   a_w >= 1 (TSub operand must be in domain)
-//   b_w >= 1 (TSub operand must be in domain)
+//   a_w >= 1 (required by module context)
+//   b_w >= 1 (required by module context)
 //
 //
 

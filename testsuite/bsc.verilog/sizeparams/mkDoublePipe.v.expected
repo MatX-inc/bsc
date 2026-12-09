@@ -19,7 +19,7 @@
 //
 // Size parameter requirements:
 //   width <= 4294967231 (required by submodule mkPipe (size expression must fit in Bit 32))
-//   width >= 1 (TSub operand must be in domain)
+//   width >= 1 (required by module context)
 //
 //
 

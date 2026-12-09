@@ -17,7 +17,7 @@
 //
 // Size parameter requirements:
 //   k >= 1 (method argument width must be at least 1 bit)
-//   w >= 8 (TSub operand must be in domain)
+//   w >= 8 (required by module proviso)
 //
 //
 

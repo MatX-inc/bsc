@@ -15,7 +15,7 @@
 //
 //
 // Size parameter requirements:
-//   n >= 8 (TSub operand must be in domain)
+//   n >= 8 (required by module proviso)
 //
 //
 

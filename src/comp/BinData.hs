@@ -588,13 +588,13 @@ instance Bin Word32 where
 instance {-# OVERLAPPABLE #-} (Bin a) => Bin [a] where
   writeBytes []     = putI 0
   writeBytes (x:xs) = do { putI 1; toBin x; toBin xs }
-  readBytes = do i <- getI
-                 case i of
-                   0 -> return []
-                   1 -> do x <- fromBin
-                           rest <- fromBin
-                           return (x:rest)
-                   n -> internalError $ "BinData.Bin([a]).readBytes: " ++ show n
+  readBytes = go []
+    where go acc = do i <- getI
+                      case i of
+                        0 -> return (reverse acc)
+                        1 -> do x <- fromBin
+                                go (x:acc)
+                        n -> internalError ("BinData.Bin([a]).readBytes: " ++ show n)
 
 -- For array types, we use a length + values representation
 instance {-# OVERLAPPABLE #-} (IArray arr a, Ix i, Num i, Integral i, Bin a) => Bin (arr i a) where

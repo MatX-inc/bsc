@@ -19,7 +19,7 @@
 //
 //
 // Size parameter requirements:
-//   alpha_w >= 1 (TSub operand must be in domain)
+//   alpha_w >= 1 (required by module proviso)
 //   zeta_w >= 1 (port width must be at least 1 bit)
 //
 //

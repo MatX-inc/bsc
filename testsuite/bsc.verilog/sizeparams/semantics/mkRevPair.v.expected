@@ -19,8 +19,8 @@
 // Size parameter requirements:
 //   a <= 4294967295 (size expression must fit in Bit#(32))
 //   b <= 4294967295 (size expression must fit in Bit#(32))
-//   a >= 1 (TSub operand must be in domain)
-//   b >= 1 (TSub operand must be in domain)
+//   a >= 1 (required by module proviso)
+//   b >= 1 (required by module proviso)
 //
 //
 

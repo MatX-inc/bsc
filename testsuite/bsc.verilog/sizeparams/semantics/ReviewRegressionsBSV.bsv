@@ -192,6 +192,113 @@ module mkPairT_s_12_3(LeafTIfc#(w));
    method Bit#(w) idBits(Bit#(w) x) = x;
 endmodule
 
+// 12. Tagged union with two symbolic-width members (flattened VEUnknownSym "A").
+typedef union tagged {
+   Bit#(a) First;
+   Bit#(b) Second;
+} Either2#(numeric type a, numeric type b) deriving (Bits);
+
+interface Either2Ifc#(numeric type a, numeric type b);
+   method Either2#(a, b) mkFirst(Bit#(a) x);
+   method Either2#(a, b) mkSecond(Bit#(b) y);
+endinterface
+
+(* synthesize *)
+module mkEither2(Either2Ifc#(a, b))
+   provisos (Add#(1, _a, a), Add#(1, _b, b));
+   method mkFirst(x)  = tagged First x;
+   method mkSecond(y) = tagged Second y;
+endmodule
+
+// 13. Clamped width TMin#(TMax#(w, 8), 8) on inlined Reg, CReg, and RWire.
+interface ClampStateIfc#(numeric type w);
+   method Action write(Bit#(TMin#(TMax#(w, 8), 8)) v);
+   method Bit#(TMin#(TMax#(w, 8), 8)) read;
+endinterface
+
+(* synthesize *)
+module mkClampState(ClampStateIfc#(w))
+   provisos (Add#(1, _w, w));
+   Reg#(Bit#(TMin#(TMax#(w, 8), 8))) r <- mkReg(0);
+   Reg#(Bit#(TMin#(TMax#(w, 8), 8))) cr[2] <- mkCReg(2, 0);
+   RWire#(Bit#(TMin#(TMax#(w, 8), 8))) rw <- mkRWire;
+   method Action write(Bit#(TMin#(TMax#(w, 8), 8)) v);
+      r <= v;
+      cr[0] <= v ^ 'h0F;
+      rw.wset(v);
+   endmethod
+   method read = r ^ cr[1] ^ fromMaybe(0, rw.wget);
+endmodule
+
+// 14. Size parameter named `r` (must not collide with class Generic a r).
+interface VarRIfc#(numeric type w);
+   method Bit#(w) get;
+   method Action set(Bit#(w) x);
+endinterface
+
+(* synthesize *)
+module mkVarR(VarRIfc#(r))
+   provisos (Add#(1, _r, r));
+   Reg#(Bit#(r)) q <- mkReg(0);
+   method get = q;
+   method Action set(Bit#(r) x); q <= x; endmethod
+endmodule
+
+// 15. Signed Int#(w) / 3 and (en_r && wide) || frc_r rule guard in Bluesim.
+interface SignedDivGateIfc#(numeric type w);
+   method Int#(w) div3(Int#(w) x);
+   method Bit#(w) cnt;
+endinterface
+
+(* synthesize *)
+module mkSignedDivGate(SignedDivGateIfc#(w))
+   provisos (Add#(3, _w, w));
+   Reg#(Bit#(w)) c <- mkReg(0);
+   Reg#(Bool) en_r <- mkReg(False);
+   Reg#(Bool) frc_r <- mkReg(False);
+   Bit#(32) wv = fromInteger(valueOf(w));
+   Bool wide = wv > 16;
+   rule tick ((en_r && wide) || frc_r);
+      c <= c + 1;
+   endrule
+   method Int#(w) div3(Int#(w) x) = x / 3;
+   method cnt = c;
+endmodule
+
+// 16. Signed constant arithmetic shift right by >= instantiated width.
+interface SraConstIfc#(numeric type w);
+   method Bit#(w) sraConst;
+   method Bit#(w) sraDyn(Bit#(w) x);
+endinterface
+
+(* synthesize *)
+module mkSraConst(SraConstIfc#(w))
+   provisos (Add#(1, _w, w));
+   Int#(w) m = unpack('1);
+   method Bit#(w) sraConst = pack(m >> 4);
+   method Bit#(w) sraDyn(Bit#(w) x);
+      Int#(w) sx = unpack(x);
+      return pack(sx >> 4);
+   endmethod
+endmodule
+
+// 17. Ordinary Integer value parameter truncated into a concatenation.
+interface IntCatIfc;
+   method Bit#(8) catLo(Bit#(4) a);
+endinterface
+
+(* synthesize *)
+module mkIntParamCat#(parameter Integer val)(IntCatIfc);
+   Bit#(4) v = fromInteger(val);
+   method Bit#(8) catLo(Bit#(4) a) = {a, v};
+endmodule
+
+// 18. Polymorphic function with SizeOf#(Bit#(TMul#(2, n))) (CtxRed regression).
+function Bit#(1) topBitMul2(Bit#(TMul#(2, n)) x)
+   provisos (Add#(1, k, SizeOf#(Bit#(TMul#(2, n)))));
+   return truncateLSB(x);
+endfunction
+
 (* synthesize *)
 module sysReviewRegressionsBSV(Empty);
    MemIfc#(12) m12 <- mkSymMem;
@@ -209,6 +316,16 @@ module sysReviewRegressionsBSV(Empty);
    FlatPair#(6, 1) fp2 <- mkFlat2(6'h2A);
    PairTIfc#(12, 3) pt <- mkPairT;
    LeafTIfc#(4) lt <- mkPairT_s_12_3;
+   Either2Ifc#(8, 4) e84 <- mkEither2;
+   Either2Ifc#(3, 7) e37 <- mkEither2;
+   Either2Ifc#(5, 5) e55 <- mkEither2;
+   ClampStateIfc#(4) cs4 <- mkClampState;
+   VarRIfc#(6) vr6 <- mkVarR;
+   SignedDivGateIfc#(8) sd8 <- mkSignedDivGate;
+   SraConstIfc#(3) sra3 <- mkSraConst;
+   SraConstIfc#(4) sra4 <- mkSraConst;
+   SraConstIfc#(8) sra8 <- mkSraConst;
+   IntCatIfc ipc <- mkIntParamCat(15);
 
    Reg#(Bit#(3)) step <- mkReg(0);
 
@@ -219,6 +336,8 @@ module sysReviewRegressionsBSV(Empty);
       m70.reqBram(True, 3'd4, 70'h2A_0123_4567_89AB_CDEF);
       s1.setX(1'b1);
       s8.setX(8'd1);
+      cs4.write(8'hA3);
+      vr6.set(6'h2B);
       step <= 1;
    endrule
 
@@ -257,6 +376,29 @@ module sysReviewRegressionsBSV(Empty);
    rule r3 (step == 3);
       $display("sat2 z1=%b,%b",
                s1.eqZeroAndAllOnes(1'b1), s8.eqZeroAndAllOnes(8'd0));
+      $display("late e=%b,%b,%b,%b,%b,%b cs=%02h vr=%02h sd0=%0d,cnt=%0d sra=%b,%b,%b,%b ipc=%02h tb=%b",
+               pack(e84.mkFirst(8'hA5)), pack(e84.mkSecond(4'hD)),
+               pack(e37.mkFirst(3'h5)), pack(e37.mkSecond(7'h5A)),
+               pack(e55.mkFirst(5'h15)), pack(e55.mkSecond(5'h0E)),
+               cs4.read, vr6.get,
+               sd8.div3(-41), sd8.cnt,
+               sra3.sraConst, sra4.sraConst, sra8.sraConst, sra3.sraDyn(3'b111),
+               ipc.catLo(4'd1), topBitMul2(6'h29));
+      step <= 4;
+   endrule
+
+   rule r4 (step == 4);
+      $display("sd1=%0d,%0d", sd8.div3(0), sd8.cnt);
+      step <= 5;
+   endrule
+
+   rule r5 (step == 5);
+      $display("sd2=%0d,%0d", sd8.div3(41), sd8.cnt);
+      step <= 6;
+   endrule
+
+   rule r6 (step == 6);
+      $display("sd3=%0d,%0d", sd8.div3(82), sd8.cnt);
       $finish(0);
    endrule
 endmodule

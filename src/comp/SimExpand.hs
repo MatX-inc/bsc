@@ -5,7 +5,7 @@ import Data.Maybe (isNothing, isJust, catMaybes, mapMaybe, maybeToList,
                    fromMaybe, listToMaybe)
 import Data.List (partition, union, nub, sort, sortBy, delete, intercalate)
 import qualified Data.List as L
-import Data.Bits (shiftL)
+import Data.Bits (shiftL, testBit)
 import Data.Either (partitionEithers)
 import Data.Sequence (Seq, ViewL(..), (|>))
 import qualified Data.Sequence as Seq
@@ -2935,6 +2935,22 @@ specializeAPackageWith spec_name ps vals apkg =
                     c | isTrue c  -> resolveConst thn
                       | isFalse c -> resolveConst els
                     _             -> expr'
+              (PrimBAnd, _) ->
+                  let rargs = map resolveConst args'
+                  in  if any isFalse rargs
+                      then ASInt oid aTBool (ilBin 0)
+                      else case [ a | (a, r) <- zip args' rargs, not (isTrue r) ] of
+                             []  -> ASInt oid aTBool (ilBin 1)
+                             [x] -> x
+                             xs  -> APrim oid ty' PrimBAnd xs
+              (PrimBOr, _) ->
+                  let rargs = map resolveConst args'
+                  in  if any isTrue rargs
+                      then ASInt oid aTBool (ilBin 1)
+                      else case [ a | (a, r) <- zip args' rargs, not (isFalse r) ] of
+                             []  -> ASInt oid aTBool (ilBin 0)
+                             [x] -> x
+                             xs  -> APrim oid ty' PrimBOr xs
               (PrimCase, idx : dflt : rest)
                 | ASInt _ (ATBit (SizeConst widx)) lidx <- resolveConst idx ->
                     let target = maskToWidth widx (ilValue lidx)
@@ -3021,12 +3037,20 @@ specializeAPackageWith spec_name ps vals apkg =
                                   shiftL acc (fromInteger wk) + maskToWidth wk (ilValue lk)
                               step acc _ = acc
                           in  mkSizedLit oid w (L.foldl' step 0 rargs)
-                      PrimBAnd ->
-                          let bs = [ ilValue l /= 0 | ASInt _ _ l <- rargs ]
-                          in  ASInt oid aTBool (ilBin (if and bs then 1 else 0))
-                      PrimBOr ->
-                          let bs = [ ilValue l /= 0 | ASInt _ _ l <- rargs ]
-                          in  ASInt oid aTBool (ilBin (if or bs then 1 else 0))
+                      PrimSRA ->
+                          case [ maskToWidth wk (ilValue l)
+                               | ASInt _ (ATBit (SizeConst wk)) l <- rargs ] of
+                            [v, shft] | shft >= w ->
+                                if w > 0 && testBit v (fromInteger (w - 1))
+                                then mkSizedLit oid w ((2 ^ w) - 1)
+                                else mkSizedLit oid w 0
+                            vals' ->
+                                case getOpSizes op (APrim oid ty' op rargs) of
+                                  Just ss ->
+                                      case evalPrim op ss vals' of
+                                        Right res -> mkSizedLit oid w res
+                                        Left _    -> expr'
+                                  Nothing -> expr'
                       _ | op `elem` [PrimAdd, PrimAnd, PrimOr, PrimXor] ->
                             case [ maskToWidth w (ilValue l) | ASInt _ _ l <- rargs ] of
                               (v0 : vs) ->

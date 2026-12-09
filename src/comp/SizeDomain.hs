@@ -281,7 +281,7 @@ mkSizeDomain modPos params auxRhsTypes provisos =
             [ SizeReq l r modPos (SRTypeOp "proviso")
             , SizeReq r l modPos (SRTypeOp "proviso") ]
         opReqs = concatMap (iTypeOpReqs modPos) auxRhsTypes
-        seedReqs = opReqs ++ concatMap factToReqs facts
+        seedReqs = concatMap factToReqs facts ++ opReqs
     in  L.foldl' (flip seedReq) sd0 seedReqs
 
 -- Reconstruct a SizeDomain from its immutable proviso facts and accumulated

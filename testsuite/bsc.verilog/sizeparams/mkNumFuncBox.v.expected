@@ -35,10 +35,10 @@
 //
 //
 // Size parameter requirements:
-//   TMax a b <= 32 (TSub operand must be in domain)
+//   TMax a b <= 32 (required by module context)
 //   TExp b <= 255 (size expression must fit in Bit 8)
-//   a >= b + 1 (TSub operand must be in domain)
-//   b >= 1 (TSub operand must be in domain)
+//   a >= b + 1 (required by module context)
+//   b >= 1 (required by module context)
 //   TMax a b >= TLog (TDiv a b + TLog a + 1) (size expression must fit in Bit (TMax a b))
 //
 //

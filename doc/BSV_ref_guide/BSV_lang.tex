@@ -3252,7 +3252,7 @@ registers and wires are expressions over the size parameters:
 \begin{verbatim}
    // Size parameter requirements:
    //   size_t <= 4294967295 (size expression must fit in Bit#(32))
-   //   size_t >= 1 (TSub operand must be in domain)
+   //   size_t >= 1 (required by module proviso)
    module mkGCD(CLK,
                 RST_N,
 

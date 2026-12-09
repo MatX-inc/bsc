@@ -126,11 +126,11 @@ elaborate_verilog_defaults_pass mkBdpiSym
 #    proviso/GenWrap ergonomics, and -no-inline-reg)
 # =========================================================================
 
-test_c_veri_bsv_modules ReviewRegressionsBSV {mkSymMem mkSymBitOps mkSatEdge mkCoupled mkSubRet mkCustomBitsMod mkNormOrder mkFlat1 mkFlat2 mkPairT mkPairT_s_12_3}
+test_c_veri_bsv_modules ReviewRegressionsBSV {mkSymMem mkSymBitOps mkSatEdge mkCoupled mkSubRet mkCustomBitsMod mkNormOrder mkFlat1 mkFlat2 mkPairT mkPairT_s_12_3 mkEither2 mkClampState mkVarR mkSignedDivGate mkSraConst mkIntParamCat}
 compare_compile_output ReviewRegressionsBSV.bsv
-compare_verilog_modules {mkSymMem mkSymBitOps mkSatEdge mkCoupled mkSubRet mkCustomBitsMod mkNormOrder mkFlat1 mkFlat2 mkPairT mkPairT_s_12_3 sysReviewRegressionsBSV}
+compare_verilog_modules {mkSymMem mkSymBitOps mkSatEdge mkCoupled mkSubRet mkCustomBitsMod mkNormOrder mkFlat1 mkFlat2 mkPairT mkPairT_s_12_3 mkEither2 mkClampState mkVarR mkSignedDivGate mkSraConst mkIntParamCat sysReviewRegressionsBSV}
 compare_bluesim_link_output sysReviewRegressionsBSV
-foreach m {mkSymMem mkSymBitOps mkSatEdge mkCoupled mkSubRet mkCustomBitsMod mkNormOrder mkFlat1 mkFlat2 mkPairT mkPairT_s_12_3} {
+foreach m {mkSymMem mkSymBitOps mkSatEdge mkCoupled mkSubRet mkCustomBitsMod mkNormOrder mkFlat1 mkFlat2 mkPairT mkPairT_s_12_3 mkEither2 mkClampState mkVarR mkSignedDivGate mkSraConst} {
     elaborate_verilog_defaults_pass $m
 }
 if { $vtest == 1 } {

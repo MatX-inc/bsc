@@ -502,7 +502,9 @@ ppSizeReason (SRSymFit lk s)       =
     "size expression must fit in " ++ fmtLitType lk (ppString s)
 ppSizeReason (SRIntermWidth w)     =
     "intermediate integer subexpression must fit in " ++ itos w ++ " bits"
-ppSizeReason (SRTypeOp op)         = op ++ " operand must be in domain"
+ppSizeReason (SRTypeOp "proviso")    =
+    if isClassic() then "required by module context" else "required by module proviso"
+ppSizeReason (SRTypeOp op)           = op ++ " operand must be in domain"
 ppSizeReason SRExtractBounds       = "bit-slice bounds must be valid"
 ppSizeReason (SRChildReq m r)      = "required by submodule " ++ m ++ " (" ++ ppSizeReason r ++ ")"
 

@@ -50,8 +50,8 @@
 // Size parameter requirements:
 //   aw <= 62 (TExp operand must be in domain)
 //   4 * w <= 4294967296 (size expression must fit in Bit#(32))
-//   aw >= 1 (TSub operand must be in domain)
-//   w >= 8 (TSub operand must be in domain)
+//   aw >= 1 (required by module proviso)
+//   w >= 8 (required by module proviso)
 //
 //
 

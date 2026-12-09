@@ -429,7 +429,7 @@ ctxRedCQType' isInstHead cqt = do
     (trim_point, _) <- newTVarId "ctxRedCQType" KStar cqt
 
     -- core context reduction
-    let dvs = filter (not . isGeneratedTVar) (tv vqs) ++ prev_bound_tvs
+    let dvs = (tv vqs) ++ prev_bound_tvs
     SolveResult ps _ s <- reducePredsAggressive (Just dvs) [] vqs
 
     let t' = apSub s t

@@ -3497,8 +3497,8 @@ synthesizes to a Verilog module with parameters {\bf\tt a\_w} and
 // Size parameter requirements:
 //   a_w <= 4294967295 (size expression must fit in Bit#(32))
 //   b_w <= 4294967295 (size expression must fit in Bit#(32))
-//   a_w >= 1 (TSub operand must be in domain)
-//   b_w >= 1 (TSub operand must be in domain)
+//   a_w >= 1 (required by module proviso)
+//   b_w >= 1 (required by module proviso)
 module mkPair(CLK, RST_N, put_a, put_b, EN_put, RDY_put, both, RDY_both);
   parameter [63 : 0] a_w = 1;
   parameter [63 : 0] b_w = 1;

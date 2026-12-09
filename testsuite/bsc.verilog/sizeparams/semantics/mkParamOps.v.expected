@@ -38,7 +38,7 @@
 //
 // Size parameter requirements:
 //   w <= 4294967295 (size expression must fit in Bit 32)
-//   w >= 1 (TSub operand must be in domain)
+//   w >= 1 (required by module context)
 //
 //
 

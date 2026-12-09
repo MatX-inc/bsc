@@ -22,6 +22,18 @@ code generation for mkPairT starts
 Verilog file created: mkPairT.v
 code generation for mkPairT_s_12_3 starts
 Verilog file created: mkPairT_s_12_3.v
+code generation for mkEither2 starts
+Verilog file created: mkEither2.v
+code generation for mkClampState starts
+Verilog file created: mkClampState.v
+code generation for mkVarR starts
+Verilog file created: mkVarR.v
+code generation for mkSignedDivGate starts
+Verilog file created: mkSignedDivGate.v
+code generation for mkSraConst starts
+Verilog file created: mkSraConst.v
+code generation for mkIntParamCat starts
+Verilog file created: mkIntParamCat.v
 code generation for sysReviewRegressionsBSV starts
 Verilog file created: sysReviewRegressionsBSV.v
 All packages are up to date.

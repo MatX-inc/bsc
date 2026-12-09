@@ -21,7 +21,7 @@
 //
 // Size parameter requirements:
 //   2 * w <= 65535 (size expression must fit in Bit#(16))
-//   w >= 1 (TSub operand must be in domain)
+//   w >= 1 (required by module proviso)
 //
 //
 
