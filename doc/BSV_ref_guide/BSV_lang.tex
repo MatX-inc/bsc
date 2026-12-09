@@ -3339,7 +3339,7 @@ The following can be used in a size-parameterized synthesized module:
 \item dynamic indexing and update of fixed-length \te{Vector}s (both value
   vectors and vectors of state or interfaces such as \te{Reg} and \te{FIFO})
   using symbolic-width indices (for example \te{Bit\#(w)}, \te{UInt\#(w)},
-  or \te{Bit\#(TLog\#(n))});
+  or \te{Bit\#(TMax\#(1, TLog\#(n)))});
 \item instantiating other size-parameterized synthesized modules at sizes
   that are expressions over the size parameters.
 \end{itemize}

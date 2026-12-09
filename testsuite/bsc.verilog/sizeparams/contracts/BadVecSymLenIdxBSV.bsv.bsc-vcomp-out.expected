@@ -1,7 +1,7 @@
 checking package dependencies
 compiling BadVecSymLenIdxBSV.bsv
 code generation for mkBadSymLenIdx starts
-Error: "BadVecSymLenIdxBSV.bsv", line 9, column 8: (G0143)
+Error: "Prelude.bs", line 442, column 11: (G0143)
   Dynamic indexing into a Vector whose length depends on a synthesized size
   parameter is currently not supported with synthesized size parameter `n'.
   

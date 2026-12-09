@@ -31,13 +31,14 @@ module mkSymRegVec(SymRegVecIfc#(w))
    Reg#(Bit#(w)) satIdx <- mkReg(0);
    Reg#(Bit#(8)) satOut <- mkReg(0);
 
-   // Disjoint rules indexing regs with symbolic Bit#(w) guarded by satIdx == 0
-   // vs satIdx == 1: both Yices and STP must discharge with 0 G0010 warnings.
-   rule rSat0 (satGo && satIdx == 0);
+   // Disjoint rules exclusive ONLY through a symbolic-index select
+   // (regs[satIdx] == 8'h10 vs regs[satIdx] == 8'hC2): both Yices and STP
+   // must prove disjointness with 0 G0010 warnings.
+   rule rSat0 (satGo && regs[satIdx] == 8'h10);
       satOut <= regs[satIdx] + 1;
       satGo  <= False;
    endrule
-   rule rSat1 (satGo && satIdx == 1);
+   rule rSat1 (satGo && regs[satIdx] == 8'hC2);
       satOut <= regs[satIdx] + 2;
       satGo  <= False;
    endrule
@@ -61,6 +62,7 @@ interface SymValVecIfc#(numeric type w, numeric type m);
    method Bit#(m) updAndRead(Bit#(w) updIdx, Bit#(m) updVal, Bit#(w) rdIdx);
    method Bit#(m) rdSym(Bit#(w) idx);
    method Bit#(m) rdConc(Bit#(3) idx);
+   method Vector#(5, Bit#(m)) rdAll;
 endinterface
 
 (* synthesize *)
@@ -89,6 +91,7 @@ module mkSymValVec(SymValVecIfc#(w, m))
 
    method Bit#(m) rdSym(Bit#(w) idx)  = rv[idx];
    method Bit#(m) rdConc(Bit#(3) idx) = rv[idx];
+   method Vector#(5, Bit#(m)) rdAll   = rv;
 endmodule
 
 interface SymOneVecIfc#(numeric type w, numeric type m);
@@ -199,13 +202,24 @@ module sysSymVecIndexBSV(Empty);
       vv70.upd1(70'd4, (70'h1 << 66) | 70'h5A);
       ov1.wr(1'd0, 8'h99);
       ov4.wr(4'd0, 10'h2AA);
-      fv3.enqAt(3'd2, 8'hE2);
+      fv3.enqAt(3'd0, 8'hE0);
       fv4.enqAt(4'd1, 12'h3F1);
       step <= 1;
    endrule
 
    rule s1 (step == 1);
-      // Out-of-bounds writes & FIFO enq must be no-ops (never corrupt any element!).
+      fv3.enqAt(3'd1, 8'hE1);
+      step <= 2;
+   endrule
+
+   rule s2 (step == 2);
+      fv3.enqAt(3'd2, 8'hE2);
+      step <= 3;
+   endrule
+
+   rule s3 (step == 3);
+      fv3.enqAt(3'd3, 8'hE3);
+      // Out-of-bounds writes must be no-ops (never corrupt any element!).
       rv4.wr(4'd5, 8'hFF);
       rv70.wr((70'h1 << 66) | 70'd2, 8'hEE);
       vv3.upd1(3'd6, 12'hFFF);
@@ -213,36 +227,59 @@ module sysSymVecIndexBSV(Empty);
       vv70.upd1((70'h1 << 65) | 70'd4, 70'hBAD);
       ov1.wr(1'd1, 8'hFF);
       ov4.wr(4'd5, 10'h3FF);
-      fv3.enqAt(3'd6, 8'hFF);
-      // Arm SAT-disjoint rule on rv4 and FIFO index-queue pops on fv3 & fv4.
-      rv4.triggerSat(4'd1);
-      fv3.pushIdx(3'd2);
+      // Arm SAT-disjoint rule on rv4 (regs[2] == 0xC2 triggers rSat1) and FIFO pops.
+      rv4.triggerSat(4'd2);
       fv4.pushIdx(4'd1);
-      step <= 2;
+      step <= 4;
    endrule
 
-   rule s2 (step == 2);
-      // Wait one cycle for rv4 rSat1 & fv3/fv4 popViaIdxQ.
-      $display("vv3_0=%03h vv3_raw_hit=%03h",
-               vv3.rdSym(3'd0), vv3.updAndRead(3'd2, 12'h222, 3'd2));
-      step <= 3;
+   rule s4 (step == 4);
+      // All 4 fv3 FIFOs are now non-empty: exercise deqAt(3'd0) and OOB enqAt(3'd6, 8'hFF)
+      // (which must not alias FIFO 2!).
+      let d0 <- fv3.deqAt(3'd0);
+      fv3.enqAt(3'd6, 8'hFF);
+      fv3.pushIdx(3'd2);
+      $display("vv3_0=%03h vv3_raw_hit=%03h fv3_deq0=%02h rdu_oob=%02h tl_oob=%02h",
+               vv3.rdSym(3'd0), vv3.updAndRead(3'd2, 12'h222, 3'd2), d0,
+               rv4.rdUInt(5), tl16.sel(4'd5));
+      step <= 5;
    endrule
 
-   rule s3 (step == 3);
+   rule s5 (step == 5);
+      // Enqueue a second item to fv3[2] after popViaIdxQ pops E2; second pop must observe E4 (not FF).
+      fv3.enqAt(3'd2, 8'hE4);
+      step <= 6;
+   endrule
+
+   rule s6 (step == 6);
+      $display("fv3_pop1=%02h", fv3.lastPopped);
+      fv3.pushIdx(3'd2);
+      step <= 7;
+   endrule
+
+   rule s7 (step == 7);
+      // Wait one cycle for popViaIdxQ to pop the second item (E4) from fv3[2].
+      step <= 8;
+   endrule
+
+   rule s8 (step == 8);
+      let a3 = vv3.rdAll;
+      let a6 = vv6.rdAll;
       $display("rv1=%08h rd1=%02h", rv1.dumpAll, rv1.rd(1'd1));
       $display("rv2=%08h rd3=%02h", rv2.dumpAll, rv2.rd(2'd3));
-      $display("rv4=%08h rd2=%02h rdu2=%02h sat=%02h", rv4.dumpAll, rv4.rd(4'd2), rv4.rdUInt(2), rv4.satRes);
+      $display("rv4=%08h rd2=%02h rdu2=%02h sat=%02h",
+               rv4.dumpAll, rv4.rd(4'd2), rv4.rdUInt(2), rv4.satRes);
       $display("rv70=%08h rd2=%02h", rv70.dumpAll, rv70.rd(70'd2));
       $display("vv1=%02h,%02h raw=%02h", vv1.rdConc(0), vv1.rdSym(1'd1), vv1.updAndRead(1'd0, 8'hAB, 1'd0));
-      $display("vv3=%03h,%03h raw_oob=%03h",
-               vv3.rdConc(2), vv3.rdSym(3'd4),
+      $display("vv3=%03h,%03h,%03h,%03h,%03h raw_oob=%03h",
+               a3[0], a3[1], a3[2], a3[3], vv3.rdSym(3'd4),
                vv3.updAndRead(3'd6, 12'h999, 3'd4));
-      $display("vv6=%02h,%02h raw=%02h",
-               vv6.rdSym(6'd3), vv6.rdConc(4),
+      $display("vv6=%02h,%02h,%02h,%02h,%02h raw=%02h",
+               a6[0], a6[1], a6[2], vv6.rdSym(6'd3), a6[4],
                vv6.updAndRead(6'd1, 8'h88, 6'd1));
       $display("vv70=%018h,%018h", vv70.rdSym(70'd4), vv70.rdConc(1));
       $display("ov1=%02h,%02h ov4=%03h,%03h", ov1.peek0, ov1.rd(1'd0), ov4.peek0, ov4.rd(4'd0));
-      $display("fv3_pop=%02h fv4_pop=%03h", fv3.lastPopped, fv4.lastPopped);
+      $display("fv3_pop2=%02h fv4_pop=%03h", fv3.lastPopped, fv4.lastPopped);
       $display("tl=%02h,%02h,%02h", tl2.sel(1'd1), tl4.sel(2'd3), tl16.sel(4'd2));
       $finish(0);
    endrule

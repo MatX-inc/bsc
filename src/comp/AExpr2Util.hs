@@ -13,7 +13,10 @@ module AExpr2Util(
   satBitSize,
   satConcreteWidth,
   satArrayMaxIdx,
-  satPrimUsesConcreteOrStructural
+  satPrimUsesConcreteOrStructural,
+  matchSatClampIndex,
+  matchSatClampedEq,
+  matchSatZeroExtCmp
 ) where
 
 import Control.Monad (when)
@@ -24,7 +27,7 @@ import Data.List(find, genericIndex)
 import ErrorUtil(internalError)
 import PPrint
 import Id(qualEq)
-import IntLit(ilDec)
+import IntLit(IntLit(..), ilDec)
 import ASyntax
 import Prim (PrimOp(..))
 import SizeDomain (ReqDomain, reqLowerBound, reqCanonicalSize)
@@ -113,11 +116,17 @@ initSymSatState sd = SymSatState {
 satSymSpareBits :: Integer
 satSymSpareBits = 32
 
+-- Maximum upper bound (exclusive) supported by symbolic saturated-index
+-- recognition (leaves > 2^31 spare slots above [0 .. maxSatClampBound - 1]).
+maxSatClampBound :: Integer
+maxSatClampBound = 1 `shiftL` 20
+
 -- Maximum number of distinct solver leaf variables (ports, params, unknowns,
 -- anys) for which order-preserving width compression into cap + satSymSpareBits
--- bits is guaranteed injective for every legal concrete width w >= minW.
+-- bits is guaranteed injective for every legal concrete width w >= minW, even
+-- when saturated-index clamping fixes [0 .. maxSatClampBound - 1].
 satSymMaxTerms :: Integer
-satSymMaxTerms = (1 `shiftL` fromInteger satSymSpareBits) - 1
+satSymMaxTerms = (1 `shiftL` fromInteger satSymSpareBits) - maxSatClampBound - 1
 
 symSatValid :: Integer -> Integer -> SymSatState expr ty -> Bool
 symSatValid anyCnt unkCnt s =
@@ -272,6 +281,154 @@ satConcreteWidth tag t = internalError (tag ++ ": " ++ ppReadable t)
 satArrayMaxIdx :: String -> AType -> Integer
 satArrayMaxIdx _ (ATBit (SizeConst sz)) = (1 `shiftL` fromInteger (min sz 64)) - 1
 satArrayMaxIdx tag ty = internalError (tag ++ ": non-concrete idx_ty: " ++ ppReadable ty)
+
+-- Peel ASDef indirections up to a small bounded depth.
+peelSatDef :: M.Map AId ADef -> Int -> AExpr -> AExpr
+peelSatDef _ 0 e = e
+peelSatDef dmap d (ASDef _ i) =
+    case M.lookup i dmap of
+      Just (ADef { adef_expr = e' }) -> peelSatDef dmap (d - 1) e'
+      Nothing                        -> ASDef aTBool i
+peelSatDef _ _ e = e
+
+isSymBitExpr :: AExpr -> Bool
+isSymBitExpr e =
+    case ae_type e of
+      ATBit sz -> not (isConcreteSize sz)
+      _        -> False
+
+-- Peel zero-extension wrappers (PrimZeroExt or PrimConcat with leading 0 literals)
+-- down to an underlying symbolic-width Bit expression.
+peelZeroExtSym :: M.Map AId ADef -> Int -> AExpr -> Maybe AExpr
+peelZeroExtSym _ 0 _ = Nothing
+peelZeroExtSym dmap d e0 =
+    case peelSatDef dmap 8 e0 of
+      APrim _ _ PrimZeroExt [x] ->
+          peelZeroExtOrSelf dmap (d - 1) x
+      APrim _ _ PrimConcat es ->
+          case dropWhile isZeroLit es of
+            [x] | length es > 1 -> peelZeroExtOrSelf dmap (d - 1) x
+            _                   -> Nothing
+      _ -> Nothing
+  where
+    isZeroLit (ASInt _ _ (IntLit { ilValue = 0 })) = True
+    isZeroLit _                                    = False
+
+peelZeroExtOrSelf :: M.Map AId ADef -> Int -> AExpr -> Maybe AExpr
+peelZeroExtOrSelf dmap d e0 =
+    case peelZeroExtSym dmap d e0 of
+      Just x -> Just x
+      Nothing ->
+          let e1 = peelSatDef dmap 8 e0
+          in  if isSymBitExpr e1 then Just e1 else Nothing
+
+-- Match `ext <= hi`, `ext < hi + 1`, or `ext == 0` where `ext` is a
+-- zero-extended (or direct) symbolic-width Bit expression and `hi < maxSatClampBound`.
+matchSymUpperBound :: M.Map AId ADef -> AExpr -> Maybe (AExpr, Integer)
+matchSymUpperBound dmap e0 =
+    case peelSatDef dmap 8 e0 of
+      APrim _ _ PrimULE [src, ASInt _ _ (IntLit { ilValue = hi })]
+        | hi >= 0 && hi < maxSatClampBound ->
+            fmap (\x -> (x, hi)) (peelZeroExtOrSelf dmap 4 src)
+      APrim _ _ PrimULT [src, ASInt _ _ (IntLit { ilValue = hi1 })]
+        | hi1 >= 1 && hi1 <= maxSatClampBound ->
+            fmap (\x -> (x, hi1 - 1)) (peelZeroExtOrSelf dmap 4 src)
+      APrim _ _ PrimEQ [src, ASInt _ _ (IntLit { ilValue = 0 })] ->
+          fmap (\x -> (x, 0)) (peelZeroExtOrSelf dmap 4 src)
+      APrim _ _ PrimEQ [ASInt _ _ (IntLit { ilValue = 0 }), src] ->
+          fmap (\x -> (x, 0)) (peelZeroExtOrSelf dmap 4 src)
+      _ -> Nothing
+
+-- Match a low-bit extract `ext[w-1:0]` (or zero-padded low extract / trunc)
+-- from a zero-extended or direct symbolic-width Bit expression.
+matchSymLowExtract :: M.Map AId ADef -> AExpr -> Maybe (AExpr, Integer)
+matchSymLowExtract dmap e0 =
+    case peelSatDef dmap 8 e0 of
+      APrim _ _ PrimExtract [src, ASInt _ _ (IntLit { ilValue = hiB }), ASInt _ _ (IntLit { ilValue = 0 })]
+        | hiB >= 0 && hiB < 20 ->
+            fmap (\x -> (x, hiB + 1)) (peelZeroExtOrSelf dmap 4 src)
+      APrim _ (ATBit (SizeConst w)) PrimTrunc [src]
+        | w >= 1 && w <= 20 ->
+            fmap (\x -> (x, w)) (peelZeroExtOrSelf dmap 4 src)
+      APrim _ _ PrimConcat es ->
+          case dropWhile isZeroLit es of
+            [rest] | length es > 1 -> matchSymLowExtract dmap rest
+            _                      -> Nothing
+      _ -> Nothing
+  where
+    isZeroLit (ASInt _ _ (IntLit { ilValue = 0 })) = True
+    isZeroLit _                                    = False
+
+-- Recognize a saturated dynamic-index expression:
+--   if (ext <= hi) then ext[k_sat-1:0] else sentinel
+-- returning (orig_sym_idx, hi, sentinel, k_sat) so the SAT solver can lower it
+-- directly in terms of orig_sym_idx's solver variable.
+matchSatClampIndex :: M.Map AId ADef -> AType -> [AExpr] -> Maybe (AExpr, Integer, Integer, Integer)
+matchSatClampIndex dmap (ATBit (SizeConst k_sat)) [c, t, f]
+    | k_sat >= 1 && k_sat <= 20 = do
+        sent <- case peelSatDef dmap 8 f of
+                  ASInt _ _ (IntLit { ilValue = s }) -> Just s
+                  _                                  -> Nothing
+        (x1, hi) <- matchSymUpperBound dmap c
+        (x2, wLow) <- matchSymLowExtract dmap t
+        if x1 == x2 && hi < (1 `shiftL` fromInteger k_sat) && hi < (1 `shiftL` fromInteger wLow)
+          then Just (x1, hi, sent, k_sat)
+          else Nothing
+matchSatClampIndex _ _ _ = Nothing
+
+-- Recognize a PrimBAnd containing both `ext <= hi` and `ext[w-1:0] == lit`
+-- (as produced when AOpt pushes `== lit` into a saturated-index PrimIf).
+-- Returns (orig_sym_idx, lit, lit <= hi, remaining_conjuncts).
+matchSatClampedEq :: M.Map AId ADef -> [AExpr] -> Maybe (AExpr, Integer, Bool, [AExpr])
+matchSatClampedEq dmap args = go [] args
+  where
+    matchLowEq e =
+        case peelSatDef dmap 8 e of
+          APrim _ _ PrimEQ [lhs, ASInt _ _ (IntLit { ilValue = v })] ->
+              fmap (\(x, w) -> (x, w, v)) (matchSymLowExtract dmap lhs)
+          APrim _ _ PrimEQ [ASInt _ _ (IntLit { ilValue = v }), rhs] ->
+              fmap (\(x, w) -> (x, w, v)) (matchSymLowExtract dmap rhs)
+          _ -> Nothing
+    go _ [] = Nothing
+    go prev (a:rest) =
+        case matchSymUpperBound dmap a of
+          Just (x1, hi) ->
+            case findMatch x1 hi (reverse prev) rest of
+              Just (v, remArgs) -> Just (x1, v, v >= 0 && v <= hi, remArgs)
+              Nothing           -> go (a:prev) rest
+          Nothing -> go (a:prev) rest
+    findMatch x1 hi before after =
+        case splitFirst (isMatch x1 hi) before of
+          Just (v, before') -> Just (v, before' ++ after)
+          Nothing ->
+            case splitFirst (isMatch x1 hi) after of
+              Just (v, after') -> Just (v, before ++ after')
+              Nothing          -> Nothing
+    isMatch x1 hi e =
+        case matchLowEq e of
+          Just (x2, wLow, v) | x1 == x2 && hi < (1 `shiftL` fromInteger wLow) -> Just v
+          _ -> Nothing
+    splitFirst _ [] = Nothing
+    splitFirst p (e:es) =
+        case p e of
+          Just v  -> Just (v, es)
+          Nothing -> fmap (\(v, es') -> (v, e:es')) (splitFirst p es)
+
+-- Recognize a comparison (`==`, `<=`, `<`) between a zero-extended symbolic
+-- bit-vector and a small concrete literal (< maxSatClampBound), returning
+-- (orig_sym_idx, lit, swapped) so the solver compares orig_sym_idx directly.
+matchSatZeroExtCmp :: M.Map AId ADef -> PrimOp -> [AExpr] -> Maybe (AExpr, Integer, Bool)
+matchSatZeroExtCmp dmap op [a1, a2]
+    | op `elem` [PrimEQ, PrimULE, PrimULT] =
+        case (peelZeroExtSym dmap 4 a1, peelSatDef dmap 8 a2) of
+          (Just x, ASInt _ _ (IntLit { ilValue = v }))
+            | v >= 0 && v < maxSatClampBound -> Just (x, v, False)
+          _ ->
+            case (peelSatDef dmap 8 a1, peelZeroExtSym dmap 4 a2) of
+              (ASInt _ _ (IntLit { ilValue = v }), Just x)
+                | v >= 0 && v < maxSatClampBound -> Just (x, v, True)
+              _ -> Nothing
+matchSatZeroExtCmp _ _ _ = Nothing
 
 -- -------------------------
 

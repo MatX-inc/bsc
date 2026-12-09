@@ -124,27 +124,30 @@ module mkSymFifoVec(CLK,
   wire WILL_FIRE_RL_popViaIdxQ;
 
   // remaining internal signals
-  reg CASE_0_CONCAT_idxQ_first_BITS_1_TO_0_0_fs_0_i__ETC___d11;
-  wire [w + 1 : 0] _0_CONCAT_deqAt_idx__q1,
-		   _0_CONCAT_enqAt_idx__q3,
-		   _0_CONCAT_idxQD_OUT__q2;
-  wire _0_CONCAT_deqAt_idx_6_ULE_3___d49,
-       _0_CONCAT_enqAt_idx_9_ULE_3___d32,
-       _0_CONCAT_idxQ_first_ULE_3___d4;
+  reg CASE_IF_0_CONCAT_idxQ_first_ULE_3_THEN_0_CONCA_ETC___d11;
+  wire [w + 2 : 0] _0_CONCAT_deqAt_idx__q3,
+		   _0_CONCAT_enqAt_idx__q2,
+		   _0_CONCAT_idxQD_OUT__q1;
+  wire [2 : 0] IF_0_CONCAT_deqAt_idx_7_ULE_3_8_THEN_0_CONCAT__ETC___d40,
+	       IF_0_CONCAT_enqAt_idx_3_ULE_3_4_THEN_0_CONCAT__ETC___d26,
+	       IF_0_CONCAT_idxQ_first_ULE_3_THEN_0_CONCAT_idx_ETC___d6;
 
   // action method enqAt
   assign RDY_enqAt =
 	     fs_0$FULL_N && fs_1$FULL_N && fs_2$FULL_N && fs_3$FULL_N ;
 
   // actionvalue method deqAt
-  always@(_0_CONCAT_deqAt_idx__q1 or
+  always@(IF_0_CONCAT_deqAt_idx_7_ULE_3_8_THEN_0_CONCAT__ETC___d40 or
 	  fs_0$D_OUT or fs_1$D_OUT or fs_2$D_OUT or fs_3$D_OUT)
   begin
-    case (_0_CONCAT_deqAt_idx__q1[1:0])
-      2'd0: deqAt = fs_0$D_OUT;
-      2'd1: deqAt = fs_1$D_OUT;
-      2'd2: deqAt = fs_2$D_OUT;
-      2'd3: deqAt = fs_3$D_OUT;
+    case (IF_0_CONCAT_deqAt_idx_7_ULE_3_8_THEN_0_CONCAT__ETC___d40)
+      3'd0: deqAt = fs_0$D_OUT;
+      3'd1: deqAt = fs_1$D_OUT;
+      3'd2: deqAt = fs_2$D_OUT;
+      3'd3: deqAt = fs_3$D_OUT;
+      default: deqAt =
+		   { {(m % 2){1'b0}},
+		     {(m / 2){2'b10}} } /* unspecified value */ ;
     endcase
   end
   assign RDY_deqAt =
@@ -215,19 +218,21 @@ module mkSymFifoVec(CLK,
   // rule RL_popViaIdxQ
   assign WILL_FIRE_RL_popViaIdxQ =
 	     idxQ$EMPTY_N &&
-	     (!_0_CONCAT_idxQ_first_ULE_3___d4 ||
-	      CASE_0_CONCAT_idxQ_first_BITS_1_TO_0_0_fs_0_i__ETC___d11) &&
+	     CASE_IF_0_CONCAT_idxQ_first_ULE_3_THEN_0_CONCA_ETC___d11 &&
 	     !EN_deqAt ;
 
   // register outR
-  always@(_0_CONCAT_idxQD_OUT__q2 or
+  always@(IF_0_CONCAT_idxQ_first_ULE_3_THEN_0_CONCAT_idx_ETC___d6 or
 	  fs_0$D_OUT or fs_1$D_OUT or fs_2$D_OUT or fs_3$D_OUT)
   begin
-    case (_0_CONCAT_idxQD_OUT__q2[1:0])
-      2'd0: outR$D_IN = fs_0$D_OUT;
-      2'd1: outR$D_IN = fs_1$D_OUT;
-      2'd2: outR$D_IN = fs_2$D_OUT;
-      2'd3: outR$D_IN = fs_3$D_OUT;
+    case (IF_0_CONCAT_idxQ_first_ULE_3_THEN_0_CONCAT_idx_ETC___d6)
+      3'd0: outR$D_IN = fs_0$D_OUT;
+      3'd1: outR$D_IN = fs_1$D_OUT;
+      3'd2: outR$D_IN = fs_2$D_OUT;
+      3'd3: outR$D_IN = fs_3$D_OUT;
+      default: outR$D_IN =
+		   { {(m % 2){1'b0}},
+		     {(m / 2){2'b10}} } /* unspecified value */ ;
     endcase
   end
   assign outR$EN = WILL_FIRE_RL_popViaIdxQ ;
@@ -235,53 +240,57 @@ module mkSymFifoVec(CLK,
   // submodule fs_0
   assign fs_0$D_IN = enqAt_val ;
   assign fs_0$ENQ =
-	     EN_enqAt && _0_CONCAT_enqAt_idx__q3[1:0] == 2'd0 &&
-	     _0_CONCAT_enqAt_idx_9_ULE_3___d32 ;
+	     EN_enqAt &&
+	     IF_0_CONCAT_enqAt_idx_3_ULE_3_4_THEN_0_CONCAT__ETC___d26 ==
+	     3'd0 ;
   assign fs_0$DEQ =
-	     EN_deqAt && _0_CONCAT_deqAt_idx__q1[1:0] == 2'd0 &&
-	     _0_CONCAT_deqAt_idx_6_ULE_3___d49 ||
+	     EN_deqAt &&
+	     IF_0_CONCAT_deqAt_idx_7_ULE_3_8_THEN_0_CONCAT__ETC___d40 ==
+	     3'd0 ||
 	     WILL_FIRE_RL_popViaIdxQ &&
-	     _0_CONCAT_idxQD_OUT__q2[1:0] == 2'd0 &&
-	     _0_CONCAT_idxQ_first_ULE_3___d4 ;
+	     IF_0_CONCAT_idxQ_first_ULE_3_THEN_0_CONCAT_idx_ETC___d6 == 3'd0 ;
   assign fs_0$CLR = 1'b0 ;
 
   // submodule fs_1
   assign fs_1$D_IN = enqAt_val ;
   assign fs_1$ENQ =
-	     EN_enqAt && _0_CONCAT_enqAt_idx__q3[1:0] == 2'd1 &&
-	     _0_CONCAT_enqAt_idx_9_ULE_3___d32 ;
+	     EN_enqAt &&
+	     IF_0_CONCAT_enqAt_idx_3_ULE_3_4_THEN_0_CONCAT__ETC___d26 ==
+	     3'd1 ;
   assign fs_1$DEQ =
-	     EN_deqAt && _0_CONCAT_deqAt_idx__q1[1:0] == 2'd1 &&
-	     _0_CONCAT_deqAt_idx_6_ULE_3___d49 ||
+	     EN_deqAt &&
+	     IF_0_CONCAT_deqAt_idx_7_ULE_3_8_THEN_0_CONCAT__ETC___d40 ==
+	     3'd1 ||
 	     WILL_FIRE_RL_popViaIdxQ &&
-	     _0_CONCAT_idxQD_OUT__q2[1:0] == 2'd1 &&
-	     _0_CONCAT_idxQ_first_ULE_3___d4 ;
+	     IF_0_CONCAT_idxQ_first_ULE_3_THEN_0_CONCAT_idx_ETC___d6 == 3'd1 ;
   assign fs_1$CLR = 1'b0 ;
 
   // submodule fs_2
   assign fs_2$D_IN = enqAt_val ;
   assign fs_2$ENQ =
-	     EN_enqAt && _0_CONCAT_enqAt_idx__q3[1:0] == 2'd2 &&
-	     _0_CONCAT_enqAt_idx_9_ULE_3___d32 ;
+	     EN_enqAt &&
+	     IF_0_CONCAT_enqAt_idx_3_ULE_3_4_THEN_0_CONCAT__ETC___d26 ==
+	     3'd2 ;
   assign fs_2$DEQ =
-	     EN_deqAt && _0_CONCAT_deqAt_idx__q1[1:0] == 2'd2 &&
-	     _0_CONCAT_deqAt_idx_6_ULE_3___d49 ||
+	     EN_deqAt &&
+	     IF_0_CONCAT_deqAt_idx_7_ULE_3_8_THEN_0_CONCAT__ETC___d40 ==
+	     3'd2 ||
 	     WILL_FIRE_RL_popViaIdxQ &&
-	     _0_CONCAT_idxQD_OUT__q2[1:0] == 2'd2 &&
-	     _0_CONCAT_idxQ_first_ULE_3___d4 ;
+	     IF_0_CONCAT_idxQ_first_ULE_3_THEN_0_CONCAT_idx_ETC___d6 == 3'd2 ;
   assign fs_2$CLR = 1'b0 ;
 
   // submodule fs_3
   assign fs_3$D_IN = enqAt_val ;
   assign fs_3$ENQ =
-	     EN_enqAt && _0_CONCAT_enqAt_idx__q3[1:0] == 2'd3 &&
-	     _0_CONCAT_enqAt_idx_9_ULE_3___d32 ;
+	     EN_enqAt &&
+	     IF_0_CONCAT_enqAt_idx_3_ULE_3_4_THEN_0_CONCAT__ETC___d26 ==
+	     3'd3 ;
   assign fs_3$DEQ =
-	     EN_deqAt && _0_CONCAT_deqAt_idx__q1[1:0] == 2'd3 &&
-	     _0_CONCAT_deqAt_idx_6_ULE_3___d49 ||
+	     EN_deqAt &&
+	     IF_0_CONCAT_deqAt_idx_7_ULE_3_8_THEN_0_CONCAT__ETC___d40 ==
+	     3'd3 ||
 	     WILL_FIRE_RL_popViaIdxQ &&
-	     _0_CONCAT_idxQD_OUT__q2[1:0] == 2'd3 &&
-	     _0_CONCAT_idxQ_first_ULE_3___d4 ;
+	     IF_0_CONCAT_idxQ_first_ULE_3_THEN_0_CONCAT_idx_ETC___d6 == 3'd3 ;
   assign fs_3$CLR = 1'b0 ;
 
   // submodule idxQ
@@ -291,31 +300,39 @@ module mkSymFifoVec(CLK,
   assign idxQ$CLR = 1'b0 ;
 
   // remaining internal signals
-  assign _0_CONCAT_deqAt_idx_6_ULE_3___d49 =
-	     { 2'd0, deqAt_idx } <= { {w{1'b0}}, 2'd3 } ;
-  assign _0_CONCAT_deqAt_idx__q1 = { 2'd0, deqAt_idx } ;
-  assign _0_CONCAT_enqAt_idx_9_ULE_3___d32 =
-	     { 2'd0, enqAt_idx } <= { {w{1'b0}}, 2'd3 } ;
-  assign _0_CONCAT_enqAt_idx__q3 = { 2'd0, enqAt_idx } ;
-  assign _0_CONCAT_idxQD_OUT__q2 = { 2'd0, idxQ$D_OUT } ;
-  assign _0_CONCAT_idxQ_first_ULE_3___d4 =
-	     { 2'd0, idxQ$D_OUT } <= { {w{1'b0}}, 2'd3 } ;
-  always@(_0_CONCAT_idxQD_OUT__q2 or
+  assign IF_0_CONCAT_deqAt_idx_7_ULE_3_8_THEN_0_CONCAT__ETC___d40 =
+	     ({ 3'd0, deqAt_idx } <= { {(w + 1){1'b0}}, 2'd3 }) ?
+	       _0_CONCAT_deqAt_idx__q3[2:0] :
+	       3'd4 ;
+  assign IF_0_CONCAT_enqAt_idx_3_ULE_3_4_THEN_0_CONCAT__ETC___d26 =
+	     ({ 3'd0, enqAt_idx } <= { {(w + 1){1'b0}}, 2'd3 }) ?
+	       _0_CONCAT_enqAt_idx__q2[2:0] :
+	       3'd4 ;
+  assign IF_0_CONCAT_idxQ_first_ULE_3_THEN_0_CONCAT_idx_ETC___d6 =
+	     ({ 3'd0, idxQ$D_OUT } <= { {(w + 1){1'b0}}, 2'd3 }) ?
+	       _0_CONCAT_idxQD_OUT__q1[2:0] :
+	       3'd4 ;
+  assign _0_CONCAT_deqAt_idx__q3 = { 3'd0, deqAt_idx } ;
+  assign _0_CONCAT_enqAt_idx__q2 = { 3'd0, enqAt_idx } ;
+  assign _0_CONCAT_idxQD_OUT__q1 = { 3'd0, idxQ$D_OUT } ;
+  always@(IF_0_CONCAT_idxQ_first_ULE_3_THEN_0_CONCAT_idx_ETC___d6 or
 	  fs_0$EMPTY_N or fs_1$EMPTY_N or fs_2$EMPTY_N or fs_3$EMPTY_N)
   begin
-    case (_0_CONCAT_idxQD_OUT__q2[1:0])
-      2'd0:
-	  CASE_0_CONCAT_idxQ_first_BITS_1_TO_0_0_fs_0_i__ETC___d11 =
+    case (IF_0_CONCAT_idxQ_first_ULE_3_THEN_0_CONCAT_idx_ETC___d6)
+      3'd0:
+	  CASE_IF_0_CONCAT_idxQ_first_ULE_3_THEN_0_CONCA_ETC___d11 =
 	      fs_0$EMPTY_N;
-      2'd1:
-	  CASE_0_CONCAT_idxQ_first_BITS_1_TO_0_0_fs_0_i__ETC___d11 =
+      3'd1:
+	  CASE_IF_0_CONCAT_idxQ_first_ULE_3_THEN_0_CONCA_ETC___d11 =
 	      fs_1$EMPTY_N;
-      2'd2:
-	  CASE_0_CONCAT_idxQ_first_BITS_1_TO_0_0_fs_0_i__ETC___d11 =
+      3'd2:
+	  CASE_IF_0_CONCAT_idxQ_first_ULE_3_THEN_0_CONCA_ETC___d11 =
 	      fs_2$EMPTY_N;
-      2'd3:
-	  CASE_0_CONCAT_idxQ_first_BITS_1_TO_0_0_fs_0_i__ETC___d11 =
+      3'd3:
+	  CASE_IF_0_CONCAT_idxQ_first_ULE_3_THEN_0_CONCA_ETC___d11 =
 	      fs_3$EMPTY_N;
+      default: CASE_IF_0_CONCAT_idxQ_first_ULE_3_THEN_0_CONCA_ETC___d11 =
+		   1'd1;
     endcase
   end
 

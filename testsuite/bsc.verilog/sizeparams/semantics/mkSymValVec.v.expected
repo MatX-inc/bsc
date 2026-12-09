@@ -12,6 +12,8 @@
 // RDY_rdSym                      O     1 const
 // rdConc                         O     m
 // RDY_rdConc                     O     1 const
+// rdAll                          O 5 * m reg
+// RDY_rdAll                      O     1 const
 // CLK                            I     1 clock
 // RST_N                          I     1 reset
 // upd1_idx                       I     w
@@ -36,6 +38,7 @@
 //
 // Size parameter requirements:
 //   5 * m <= 4294967295 (size expression must fit in Bit#(32))
+//   w <= 18446744073709551612 (intermediate integer subexpression must fit in 64 bits)
 //   m >= 4 (required by module proviso)
 //   w >= 1 (required by module proviso)
 //
@@ -81,7 +84,10 @@ module mkSymValVec(CLK,
 
 		   rdConc_idx,
 		   rdConc,
-		   RDY_rdConc);
+		   RDY_rdConc,
+
+		   rdAll,
+		   RDY_rdAll);
   parameter [63 : 0] w = 1;
   parameter [63 : 0] m = 4;
   input  CLK;
@@ -118,6 +124,10 @@ module mkSymValVec(CLK,
   output [m - 1 : 0] rdConc;
   output RDY_rdConc;
 
+  // value method rdAll
+  output [5 * m - 1 : 0] rdAll;
+  output RDY_rdAll;
+
   // local parameter helpers
   localparam [6 * m - 1 : 0] _4__q17 =
       { {(5 * m){1'b0}}, { {(m - 3){1'b0}}, 3'd4 } };
@@ -132,7 +142,8 @@ module mkSymValVec(CLK,
   // signals for module outputs
   reg [m - 1 : 0] rdConc, rdSym;
   wire [m - 1 : 0] updAndRead;
-  wire RDY_rdConc, RDY_rdSym, RDY_upd1, RDY_upd2, RDY_updAndRead;
+  wire [5 * m - 1 : 0] rdAll;
+  wire RDY_rdAll, RDY_rdConc, RDY_rdSym, RDY_upd1, RDY_upd2, RDY_updAndRead;
 
   // register rv
   reg [5 * m - 1 : 0] rv;
@@ -143,56 +154,45 @@ module mkSymValVec(CLK,
   wire [5 * m - 1 : 0] MUX_rv$write_1__VAL_1, MUX_rv$write_1__VAL_2;
 
   // remaining internal signals
-  reg [m - 1 : 0] SEL_ARR_rv_BITS_m_MINUS_1_TO_0_4_rv_BITS_2_MUL_ETC___d130;
+  reg [m - 1 : 0] SEL_ARR_rv_BITS_m_MINUS_1_TO_0_2_rv_BITS_2_MUL_ETC___d112;
   wire [w + 2 : 0] _0_CONCAT_rdSym_idx__q1,
 		   _0_CONCAT_upd1_idx__q2,
-		   _0_CONCAT_upd2_idx1__q7,
-		   _0_CONCAT_upd2_idx2__q8,
+		   _0_CONCAT_upd2_idx1__q8,
+		   _0_CONCAT_upd2_idx2__q7,
 		   _0_CONCAT_updAndRead_rdIdx__q13,
 		   _0_CONCAT_updAndRead_updIdx__q14;
-  wire [m - 1 : 0] IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC___d10,
-		   IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC___d19,
-		   IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC___d28,
-		   IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC___d37,
-		   IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC___d46,
-		   IF_0_CONCAT_upd2_idx1_1_BITS_2_TO_0_7_EQ_0_10__ETC___d111,
-		   IF_0_CONCAT_upd2_idx1_1_BITS_2_TO_0_7_EQ_1_7_T_ETC___d98,
-		   IF_0_CONCAT_upd2_idx1_1_BITS_2_TO_0_7_EQ_2_4_T_ETC___d85,
-		   IF_0_CONCAT_upd2_idx1_1_BITS_2_TO_0_7_EQ_3_1_T_ETC___d72,
-		   IF_0_CONCAT_upd2_idx1_1_BITS_2_TO_0_7_EQ_4_8_T_ETC___d59,
-		   IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d100,
-		   IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d102,
-		   IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d113,
-		   IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d115,
-		   IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d61,
-		   IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d63,
-		   IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d74,
-		   IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d76,
-		   IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d87,
-		   IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d89,
-		   IF_0_CONCAT_updAndRead_rdIdx_23_EQ_0_CONCAT_0__ETC___d132;
+  wire [m - 1 : 0] IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC___d12,
+		   IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC___d20,
+		   IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC___d28,
+		   IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC___d36,
+		   IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC___d44,
+		   IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC___d59,
+		   IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC___d68,
+		   IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC___d77,
+		   IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC___d86,
+		   IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC___d95;
   wire [6 * m -
-	1 : 0] IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC__q15,
-	       IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC__q3,
-	       IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC__q4,
-	       IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC__q5,
-	       IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC__q6,
-	       IF_0_CONCAT_upd2_idx1_1_ULE_4_2_THEN_IF_0_CONC_ETC__q10,
-	       IF_0_CONCAT_upd2_idx1_1_ULE_4_2_THEN_IF_0_CONC_ETC__q11,
-	       IF_0_CONCAT_upd2_idx1_1_ULE_4_2_THEN_IF_0_CONC_ETC__q12,
-	       IF_0_CONCAT_upd2_idx1_1_ULE_4_2_THEN_IF_0_CONC_ETC__q16,
-	       IF_0_CONCAT_upd2_idx1_1_ULE_4_2_THEN_IF_0_CONC_ETC__q9;
+	1 : 0] IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC__q15,
+	       IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC__q3,
+	       IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC__q4,
+	       IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC__q5,
+	       IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC__q6,
+	       IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC__q10,
+	       IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC__q11,
+	       IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC__q12,
+	       IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC__q16,
+	       IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC__q9;
   wire [5 * m -
-	1 : 0] _0_SL_m_BITS_31_TO_0_OR_IF_0_CONCAT_upd1_idx_UL_ETC___d23,
-	       _0_SL_m_BITS_31_TO_0_OR_IF_0_CONCAT_upd1_idx_UL_ETC___d32,
-	       _0_SL_m_BITS_31_TO_0_OR_IF_0_CONCAT_upd1_idx_UL_ETC___d41,
-	       _0_SL_m_BITS_31_TO_0_OR_IF_0_CONCAT_upd2_idx1_1_ETC___d107,
-	       _0_SL_m_BITS_31_TO_0_OR_IF_0_CONCAT_upd2_idx1_1_ETC___d68,
-	       _0_SL_m_BITS_31_TO_0_OR_IF_0_CONCAT_upd2_idx1_1_ETC___d81,
-	       _0_SL_m_BITS_31_TO_0_OR_IF_0_CONCAT_upd2_idx1_1_ETC___d94;
-  wire _0_CONCAT_upd1_idx_ULE_4___d4,
-       _0_CONCAT_upd2_idx1_1_ULE_4___d52,
-       _0_CONCAT_upd2_idx2_3_ULE_4___d54;
+	1 : 0] _0_SL_m_BITS_31_TO_0_OR_IF_IF_0_CONCAT_upd1_idx_ETC___d23,
+	       _0_SL_m_BITS_31_TO_0_OR_IF_IF_0_CONCAT_upd1_idx_ETC___d31,
+	       _0_SL_m_BITS_31_TO_0_OR_IF_IF_0_CONCAT_upd1_idx_ETC___d39,
+	       _0_SL_m_BITS_31_TO_0_OR_IF_IF_0_CONCAT_upd2_idx_ETC___d72,
+	       _0_SL_m_BITS_31_TO_0_OR_IF_IF_0_CONCAT_upd2_idx_ETC___d81,
+	       _0_SL_m_BITS_31_TO_0_OR_IF_IF_0_CONCAT_upd2_idx_ETC___d90;
+  wire [2 : 0] IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_upd1__ETC___d7,
+	       IF_0_CONCAT_upd2_idx1_3_ULE_4_4_THEN_0_CONCAT__ETC___d56,
+	       IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONCAT__ETC___d51,
+	       IF_0_CONCAT_updAndRead_rdIdx_00_ULE_4_01_THEN__ETC___d103;
 
   // action method upd1
   assign RDY_upd1 = 1'd1 ;
@@ -202,15 +202,22 @@ module mkSymValVec(CLK,
 
   // value method updAndRead
   assign updAndRead =
-	     ({ 3'd0, updAndRead_updIdx } <= { {w{1'b0}}, 3'd4 }) ?
-	       IF_0_CONCAT_updAndRead_rdIdx_23_EQ_0_CONCAT_0__ETC___d132 :
-	       SEL_ARR_rv_BITS_m_MINUS_1_TO_0_4_rv_BITS_2_MUL_ETC___d130 ;
+	     (IF_0_CONCAT_updAndRead_rdIdx_00_ULE_4_01_THEN__ETC___d103 <=
+	      3'd4 &&
+	      IF_0_CONCAT_updAndRead_rdIdx_00_ULE_4_01_THEN__ETC___d103 ==
+	      (({ 3'd0, updAndRead_updIdx } <= { {w{1'b0}}, 3'd4 }) ?
+		 _0_CONCAT_updAndRead_updIdx__q14[2:0] :
+		 3'd5)) ?
+	       updAndRead_updVal :
+	       SEL_ARR_rv_BITS_m_MINUS_1_TO_0_2_rv_BITS_2_MUL_ETC___d112 ;
   assign RDY_updAndRead = 1'd1 ;
 
   // value method rdSym
-  always@(_0_CONCAT_rdSym_idx__q1 or rv or m)
+  always@(rdSym_idx or _0_CONCAT_rdSym_idx__q1 or rv or m)
   begin
-    case (_0_CONCAT_rdSym_idx__q1[2:0])
+    case (({ 3'd0, rdSym_idx } <= { {w{1'b0}}, 3'd4 }) ?
+	    _0_CONCAT_rdSym_idx__q1[2:0] :
+	    3'd5)
       3'd0: rdSym = rv[m - 1:0];
       3'd1: rdSym = rv[2 * m - 1:m];
       3'd2: rdSym = rv[3 * m - 1:2 * m];
@@ -239,16 +246,20 @@ module mkSymValVec(CLK,
   end
   assign RDY_rdConc = 1'd1 ;
 
+  // value method rdAll
+  assign rdAll = rv ;
+  assign RDY_rdAll = 1'd1 ;
+
   // inputs to muxes for submodule ports
   assign MUX_rv$write_1__VAL_1 =
-	     _0_SL_m_BITS_31_TO_0_OR_IF_0_CONCAT_upd1_idx_UL_ETC___d41 <<
+	     _0_SL_m_BITS_31_TO_0_OR_IF_IF_0_CONCAT_upd1_idx_ETC___d39 <<
 	     m[31:0] |
-	     IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC__q15[5 * m -
+	     IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC__q15[5 * m -
 								     1:0] ;
   assign MUX_rv$write_1__VAL_2 =
-	     _0_SL_m_BITS_31_TO_0_OR_IF_0_CONCAT_upd2_idx1_1_ETC___d107 <<
+	     _0_SL_m_BITS_31_TO_0_OR_IF_IF_0_CONCAT_upd2_idx_ETC___d90 <<
 	     m[31:0] |
-	     IF_0_CONCAT_upd2_idx1_1_ULE_4_2_THEN_IF_0_CONC_ETC__q16[5 * m -
+	     IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC__q16[5 * m -
 								     1:0] ;
 
   // register rv
@@ -256,228 +267,177 @@ module mkSymValVec(CLK,
   assign rv$EN = EN_upd1 || EN_upd2 ;
 
   // remaining internal signals
-  assign IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC___d10 =
-	     _0_CONCAT_upd1_idx_ULE_4___d4 ?
-	       ((_0_CONCAT_upd1_idx__q2[2:0] == 3'd4) ?
-		  upd1_val :
-		  rv[5 * m - 1:4 * m]) :
+  assign IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_upd1__ETC___d7 =
+	     ({ 3'd0, upd1_idx } <= { {w{1'b0}}, 3'd4 }) ?
+	       _0_CONCAT_upd1_idx__q2[2:0] :
+	       3'd5 ;
+  assign IF_0_CONCAT_upd2_idx1_3_ULE_4_4_THEN_0_CONCAT__ETC___d56 =
+	     ({ 3'd0, upd2_idx1 } <= { {w{1'b0}}, 3'd4 }) ?
+	       _0_CONCAT_upd2_idx1__q8[2:0] :
+	       3'd5 ;
+  assign IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONCAT__ETC___d51 =
+	     ({ 3'd0, upd2_idx2 } <= { {w{1'b0}}, 3'd4 }) ?
+	       _0_CONCAT_upd2_idx2__q7[2:0] :
+	       3'd5 ;
+  assign IF_0_CONCAT_updAndRead_rdIdx_00_ULE_4_01_THEN__ETC___d103 =
+	     ({ 3'd0, updAndRead_rdIdx } <= { {w{1'b0}}, 3'd4 }) ?
+	       _0_CONCAT_updAndRead_rdIdx__q13[2:0] :
+	       3'd5 ;
+  assign IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC___d12 =
+	     (IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_upd1__ETC___d7 ==
+	      3'd4) ?
+	       upd1_val :
 	       rv[5 * m - 1:4 * m] ;
-  assign IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC___d19 =
-	     _0_CONCAT_upd1_idx_ULE_4___d4 ?
-	       ((_0_CONCAT_upd1_idx__q2[2:0] == 3'd3) ?
-		  upd1_val :
-		  rv[4 * m - 1:3 * m]) :
+  assign IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC___d20 =
+	     (IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_upd1__ETC___d7 ==
+	      3'd3) ?
+	       upd1_val :
 	       rv[4 * m - 1:3 * m] ;
-  assign IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC___d28 =
-	     _0_CONCAT_upd1_idx_ULE_4___d4 ?
-	       ((_0_CONCAT_upd1_idx__q2[2:0] == 3'd2) ?
-		  upd1_val :
-		  rv[3 * m - 1:2 * m]) :
+  assign IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC___d28 =
+	     (IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_upd1__ETC___d7 ==
+	      3'd2) ?
+	       upd1_val :
 	       rv[3 * m - 1:2 * m] ;
-  assign IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC___d37 =
-	     _0_CONCAT_upd1_idx_ULE_4___d4 ?
-	       ((_0_CONCAT_upd1_idx__q2[2:0] == 3'd1) ?
-		  upd1_val :
-		  rv[2 * m - 1:m]) :
+  assign IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC___d36 =
+	     (IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_upd1__ETC___d7 ==
+	      3'd1) ?
+	       upd1_val :
 	       rv[2 * m - 1:m] ;
-  assign IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC___d46 =
-	     _0_CONCAT_upd1_idx_ULE_4___d4 ?
-	       ((_0_CONCAT_upd1_idx__q2[2:0] == 3'd0) ?
-		  upd1_val :
-		  rv[m - 1:0]) :
+  assign IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC___d44 =
+	     (IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_upd1__ETC___d7 ==
+	      3'd0) ?
+	       upd1_val :
 	       rv[m - 1:0] ;
-  assign IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC__q15 =
+  assign IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC__q15 =
 	     { {(5 * m){1'b0}},
-	       IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC___d46 } ;
-  assign IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC__q3 =
+	       IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC___d44 } ;
+  assign IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC__q3 =
 	     { {(5 * m){1'b0}},
-	       IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC___d10 } ;
-  assign IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC__q4 =
+	       IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC___d12 } ;
+  assign IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC__q4 =
 	     { {(5 * m){1'b0}},
-	       IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC___d19 } ;
-  assign IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC__q5 =
+	       IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC___d20 } ;
+  assign IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC__q5 =
 	     { {(5 * m){1'b0}},
-	       IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC___d28 } ;
-  assign IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC__q6 =
+	       IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC___d28 } ;
+  assign IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC__q6 =
 	     { {(5 * m){1'b0}},
-	       IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC___d37 } ;
-  assign IF_0_CONCAT_upd2_idx1_1_BITS_2_TO_0_7_EQ_0_10__ETC___d111 =
-	     (_0_CONCAT_upd2_idx1__q7[2:0] == 3'd0) ?
-	       upd2_val1 :
-	       rv[m - 1:0] ;
-  assign IF_0_CONCAT_upd2_idx1_1_BITS_2_TO_0_7_EQ_1_7_T_ETC___d98 =
-	     (_0_CONCAT_upd2_idx1__q7[2:0] == 3'd1) ?
-	       upd2_val1 :
-	       rv[2 * m - 1:m] ;
-  assign IF_0_CONCAT_upd2_idx1_1_BITS_2_TO_0_7_EQ_2_4_T_ETC___d85 =
-	     (_0_CONCAT_upd2_idx1__q7[2:0] == 3'd2) ?
-	       upd2_val1 :
-	       rv[3 * m - 1:2 * m] ;
-  assign IF_0_CONCAT_upd2_idx1_1_BITS_2_TO_0_7_EQ_3_1_T_ETC___d72 =
-	     (_0_CONCAT_upd2_idx1__q7[2:0] == 3'd3) ?
-	       upd2_val1 :
-	       rv[4 * m - 1:3 * m] ;
-  assign IF_0_CONCAT_upd2_idx1_1_BITS_2_TO_0_7_EQ_4_8_T_ETC___d59 =
-	     (_0_CONCAT_upd2_idx1__q7[2:0] == 3'd4) ?
-	       upd2_val1 :
-	       rv[5 * m - 1:4 * m] ;
-  assign IF_0_CONCAT_upd2_idx1_1_ULE_4_2_THEN_IF_0_CONC_ETC__q10 =
+	       IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC___d36 } ;
+  assign IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC___d59 =
+	     (IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONCAT__ETC___d51 ==
+	      3'd4) ?
+	       upd2_val2 :
+	       ((IF_0_CONCAT_upd2_idx1_3_ULE_4_4_THEN_0_CONCAT__ETC___d56 ==
+		 3'd4) ?
+		  upd2_val1 :
+		  rv[5 * m - 1:4 * m]) ;
+  assign IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC___d68 =
+	     (IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONCAT__ETC___d51 ==
+	      3'd3) ?
+	       upd2_val2 :
+	       ((IF_0_CONCAT_upd2_idx1_3_ULE_4_4_THEN_0_CONCAT__ETC___d56 ==
+		 3'd3) ?
+		  upd2_val1 :
+		  rv[4 * m - 1:3 * m]) ;
+  assign IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC___d77 =
+	     (IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONCAT__ETC___d51 ==
+	      3'd2) ?
+	       upd2_val2 :
+	       ((IF_0_CONCAT_upd2_idx1_3_ULE_4_4_THEN_0_CONCAT__ETC___d56 ==
+		 3'd2) ?
+		  upd2_val1 :
+		  rv[3 * m - 1:2 * m]) ;
+  assign IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC___d86 =
+	     (IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONCAT__ETC___d51 ==
+	      3'd1) ?
+	       upd2_val2 :
+	       ((IF_0_CONCAT_upd2_idx1_3_ULE_4_4_THEN_0_CONCAT__ETC___d56 ==
+		 3'd1) ?
+		  upd2_val1 :
+		  rv[2 * m - 1:m]) ;
+  assign IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC___d95 =
+	     (IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONCAT__ETC___d51 ==
+	      3'd0) ?
+	       upd2_val2 :
+	       ((IF_0_CONCAT_upd2_idx1_3_ULE_4_4_THEN_0_CONCAT__ETC___d56 ==
+		 3'd0) ?
+		  upd2_val1 :
+		  rv[m - 1:0]) ;
+  assign IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC__q10 =
 	     { {(5 * m){1'b0}},
-	       _0_CONCAT_upd2_idx1_1_ULE_4___d52 ?
-		 IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d74 :
-		 IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d76 } ;
-  assign IF_0_CONCAT_upd2_idx1_1_ULE_4_2_THEN_IF_0_CONC_ETC__q11 =
+	       IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC___d68 } ;
+  assign IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC__q11 =
 	     { {(5 * m){1'b0}},
-	       _0_CONCAT_upd2_idx1_1_ULE_4___d52 ?
-		 IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d87 :
-		 IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d89 } ;
-  assign IF_0_CONCAT_upd2_idx1_1_ULE_4_2_THEN_IF_0_CONC_ETC__q12 =
+	       IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC___d77 } ;
+  assign IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC__q12 =
 	     { {(5 * m){1'b0}},
-	       _0_CONCAT_upd2_idx1_1_ULE_4___d52 ?
-		 IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d100 :
-		 IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d102 } ;
-  assign IF_0_CONCAT_upd2_idx1_1_ULE_4_2_THEN_IF_0_CONC_ETC__q16 =
+	       IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC___d86 } ;
+  assign IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC__q16 =
 	     { {(5 * m){1'b0}},
-	       _0_CONCAT_upd2_idx1_1_ULE_4___d52 ?
-		 IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d113 :
-		 IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d115 } ;
-  assign IF_0_CONCAT_upd2_idx1_1_ULE_4_2_THEN_IF_0_CONC_ETC__q9 =
+	       IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC___d95 } ;
+  assign IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC__q9 =
 	     { {(5 * m){1'b0}},
-	       _0_CONCAT_upd2_idx1_1_ULE_4___d52 ?
-		 IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d61 :
-		 IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d63 } ;
-  assign IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d100 =
-	     _0_CONCAT_upd2_idx2_3_ULE_4___d54 ?
-	       ((_0_CONCAT_upd2_idx2__q8[2:0] == 3'd1) ?
-		  upd2_val2 :
-		  IF_0_CONCAT_upd2_idx1_1_BITS_2_TO_0_7_EQ_1_7_T_ETC___d98) :
-	       IF_0_CONCAT_upd2_idx1_1_BITS_2_TO_0_7_EQ_1_7_T_ETC___d98 ;
-  assign IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d102 =
-	     _0_CONCAT_upd2_idx2_3_ULE_4___d54 ?
-	       ((_0_CONCAT_upd2_idx2__q8[2:0] == 3'd1) ?
-		  upd2_val2 :
-		  rv[2 * m - 1:m]) :
-	       rv[2 * m - 1:m] ;
-  assign IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d113 =
-	     _0_CONCAT_upd2_idx2_3_ULE_4___d54 ?
-	       ((_0_CONCAT_upd2_idx2__q8[2:0] == 3'd0) ?
-		  upd2_val2 :
-		  IF_0_CONCAT_upd2_idx1_1_BITS_2_TO_0_7_EQ_0_10__ETC___d111) :
-	       IF_0_CONCAT_upd2_idx1_1_BITS_2_TO_0_7_EQ_0_10__ETC___d111 ;
-  assign IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d115 =
-	     _0_CONCAT_upd2_idx2_3_ULE_4___d54 ?
-	       ((_0_CONCAT_upd2_idx2__q8[2:0] == 3'd0) ?
-		  upd2_val2 :
-		  rv[m - 1:0]) :
-	       rv[m - 1:0] ;
-  assign IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d61 =
-	     _0_CONCAT_upd2_idx2_3_ULE_4___d54 ?
-	       ((_0_CONCAT_upd2_idx2__q8[2:0] == 3'd4) ?
-		  upd2_val2 :
-		  IF_0_CONCAT_upd2_idx1_1_BITS_2_TO_0_7_EQ_4_8_T_ETC___d59) :
-	       IF_0_CONCAT_upd2_idx1_1_BITS_2_TO_0_7_EQ_4_8_T_ETC___d59 ;
-  assign IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d63 =
-	     _0_CONCAT_upd2_idx2_3_ULE_4___d54 ?
-	       ((_0_CONCAT_upd2_idx2__q8[2:0] == 3'd4) ?
-		  upd2_val2 :
-		  rv[5 * m - 1:4 * m]) :
-	       rv[5 * m - 1:4 * m] ;
-  assign IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d74 =
-	     _0_CONCAT_upd2_idx2_3_ULE_4___d54 ?
-	       ((_0_CONCAT_upd2_idx2__q8[2:0] == 3'd3) ?
-		  upd2_val2 :
-		  IF_0_CONCAT_upd2_idx1_1_BITS_2_TO_0_7_EQ_3_1_T_ETC___d72) :
-	       IF_0_CONCAT_upd2_idx1_1_BITS_2_TO_0_7_EQ_3_1_T_ETC___d72 ;
-  assign IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d76 =
-	     _0_CONCAT_upd2_idx2_3_ULE_4___d54 ?
-	       ((_0_CONCAT_upd2_idx2__q8[2:0] == 3'd3) ?
-		  upd2_val2 :
-		  rv[4 * m - 1:3 * m]) :
-	       rv[4 * m - 1:3 * m] ;
-  assign IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d87 =
-	     _0_CONCAT_upd2_idx2_3_ULE_4___d54 ?
-	       ((_0_CONCAT_upd2_idx2__q8[2:0] == 3'd2) ?
-		  upd2_val2 :
-		  IF_0_CONCAT_upd2_idx1_1_BITS_2_TO_0_7_EQ_2_4_T_ETC___d85) :
-	       IF_0_CONCAT_upd2_idx1_1_BITS_2_TO_0_7_EQ_2_4_T_ETC___d85 ;
-  assign IF_0_CONCAT_upd2_idx2_3_ULE_4_4_THEN_IF_0_CONC_ETC___d89 =
-	     _0_CONCAT_upd2_idx2_3_ULE_4___d54 ?
-	       ((_0_CONCAT_upd2_idx2__q8[2:0] == 3'd2) ?
-		  upd2_val2 :
-		  rv[3 * m - 1:2 * m]) :
-	       rv[3 * m - 1:2 * m] ;
-  assign IF_0_CONCAT_updAndRead_rdIdx_23_EQ_0_CONCAT_0__ETC___d132 =
-	     ({ 3'd0, updAndRead_rdIdx } ==
-	      { {w{1'b0}}, _0_CONCAT_updAndRead_updIdx__q14[2:0] }) ?
-	       updAndRead_updVal :
-	       SEL_ARR_rv_BITS_m_MINUS_1_TO_0_4_rv_BITS_2_MUL_ETC___d130 ;
+	       IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC___d59 } ;
   assign _0_CONCAT_rdSym_idx__q1 = { 3'd0, rdSym_idx } ;
-  assign _0_CONCAT_upd1_idx_ULE_4___d4 =
-	     { 3'd0, upd1_idx } <= { {w{1'b0}}, 3'd4 } ;
   assign _0_CONCAT_upd1_idx__q2 = { 3'd0, upd1_idx } ;
-  assign _0_CONCAT_upd2_idx1_1_ULE_4___d52 =
-	     { 3'd0, upd2_idx1 } <= { {w{1'b0}}, 3'd4 } ;
-  assign _0_CONCAT_upd2_idx1__q7 = { 3'd0, upd2_idx1 } ;
-  assign _0_CONCAT_upd2_idx2_3_ULE_4___d54 =
-	     { 3'd0, upd2_idx2 } <= { {w{1'b0}}, 3'd4 } ;
-  assign _0_CONCAT_upd2_idx2__q8 = { 3'd0, upd2_idx2 } ;
+  assign _0_CONCAT_upd2_idx1__q8 = { 3'd0, upd2_idx1 } ;
+  assign _0_CONCAT_upd2_idx2__q7 = { 3'd0, upd2_idx2 } ;
   assign _0_CONCAT_updAndRead_rdIdx__q13 = { 3'd0, updAndRead_rdIdx } ;
   assign _0_CONCAT_updAndRead_updIdx__q14 = { 3'd0, updAndRead_updIdx } ;
-  assign _0_SL_m_BITS_31_TO_0_OR_IF_0_CONCAT_upd1_idx_UL_ETC___d23 =
+  assign _0_SL_m_BITS_31_TO_0_OR_IF_IF_0_CONCAT_upd1_idx_ETC___d23 =
 	     ({(5 * m){1'b0}} << m[31:0] |
-	      IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC__q3[5 * m -
+	      IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC__q3[5 * m -
 								     1:0]) <<
 	     m[31:0] |
-	     IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC__q4[5 * m -
+	     IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC__q4[5 * m -
 								    1:0] ;
-  assign _0_SL_m_BITS_31_TO_0_OR_IF_0_CONCAT_upd1_idx_UL_ETC___d32 =
-	     _0_SL_m_BITS_31_TO_0_OR_IF_0_CONCAT_upd1_idx_UL_ETC___d23 <<
+  assign _0_SL_m_BITS_31_TO_0_OR_IF_IF_0_CONCAT_upd1_idx_ETC___d31 =
+	     _0_SL_m_BITS_31_TO_0_OR_IF_IF_0_CONCAT_upd1_idx_ETC___d23 <<
 	     m[31:0] |
-	     IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC__q5[5 * m -
+	     IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC__q5[5 * m -
 								    1:0] ;
-  assign _0_SL_m_BITS_31_TO_0_OR_IF_0_CONCAT_upd1_idx_UL_ETC___d41 =
-	     _0_SL_m_BITS_31_TO_0_OR_IF_0_CONCAT_upd1_idx_UL_ETC___d32 <<
+  assign _0_SL_m_BITS_31_TO_0_OR_IF_IF_0_CONCAT_upd1_idx_ETC___d39 =
+	     _0_SL_m_BITS_31_TO_0_OR_IF_IF_0_CONCAT_upd1_idx_ETC___d31 <<
 	     m[31:0] |
-	     IF_0_CONCAT_upd1_idx_ULE_4_THEN_IF_0_CONCAT_up_ETC__q6[5 * m -
+	     IF_IF_0_CONCAT_upd1_idx_ULE_4_THEN_0_CONCAT_up_ETC__q6[5 * m -
 								    1:0] ;
-  assign _0_SL_m_BITS_31_TO_0_OR_IF_0_CONCAT_upd2_idx1_1_ETC___d107 =
-	     _0_SL_m_BITS_31_TO_0_OR_IF_0_CONCAT_upd2_idx1_1_ETC___d94 <<
+  assign _0_SL_m_BITS_31_TO_0_OR_IF_IF_0_CONCAT_upd2_idx_ETC___d72 =
+	     ({(5 * m){1'b0}} << m[31:0] |
+	      IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC__q9[5 * m -
+								     1:0]) <<
 	     m[31:0] |
-	     IF_0_CONCAT_upd2_idx1_1_ULE_4_2_THEN_IF_0_CONC_ETC__q12[5 * m -
+	     IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC__q10[5 * m -
 								     1:0] ;
-  assign _0_SL_m_BITS_31_TO_0_OR_IF_0_CONCAT_upd2_idx1_1_ETC___d68 =
-	     {(5 * m){1'b0}} << m[31:0] |
-	     IF_0_CONCAT_upd2_idx1_1_ULE_4_2_THEN_IF_0_CONC_ETC__q9[5 * m -
-								    1:0] ;
-  assign _0_SL_m_BITS_31_TO_0_OR_IF_0_CONCAT_upd2_idx1_1_ETC___d81 =
-	     _0_SL_m_BITS_31_TO_0_OR_IF_0_CONCAT_upd2_idx1_1_ETC___d68 <<
+  assign _0_SL_m_BITS_31_TO_0_OR_IF_IF_0_CONCAT_upd2_idx_ETC___d81 =
+	     _0_SL_m_BITS_31_TO_0_OR_IF_IF_0_CONCAT_upd2_idx_ETC___d72 <<
 	     m[31:0] |
-	     IF_0_CONCAT_upd2_idx1_1_ULE_4_2_THEN_IF_0_CONC_ETC__q10[5 * m -
+	     IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC__q11[5 * m -
 								     1:0] ;
-  assign _0_SL_m_BITS_31_TO_0_OR_IF_0_CONCAT_upd2_idx1_1_ETC___d94 =
-	     _0_SL_m_BITS_31_TO_0_OR_IF_0_CONCAT_upd2_idx1_1_ETC___d81 <<
+  assign _0_SL_m_BITS_31_TO_0_OR_IF_IF_0_CONCAT_upd2_idx_ETC___d90 =
+	     _0_SL_m_BITS_31_TO_0_OR_IF_IF_0_CONCAT_upd2_idx_ETC___d81 <<
 	     m[31:0] |
-	     IF_0_CONCAT_upd2_idx1_1_ULE_4_2_THEN_IF_0_CONC_ETC__q11[5 * m -
+	     IF_IF_0_CONCAT_upd2_idx2_8_ULE_4_9_THEN_0_CONC_ETC__q12[5 * m -
 								     1:0] ;
-  always@(_0_CONCAT_updAndRead_rdIdx__q13 or rv or m)
+  always@(IF_0_CONCAT_updAndRead_rdIdx_00_ULE_4_01_THEN__ETC___d103 or
+	  rv or m)
   begin
-    case (_0_CONCAT_updAndRead_rdIdx__q13[2:0])
+    case (IF_0_CONCAT_updAndRead_rdIdx_00_ULE_4_01_THEN__ETC___d103)
       3'd0:
-	  SEL_ARR_rv_BITS_m_MINUS_1_TO_0_4_rv_BITS_2_MUL_ETC___d130 =
+	  SEL_ARR_rv_BITS_m_MINUS_1_TO_0_2_rv_BITS_2_MUL_ETC___d112 =
 	      rv[m - 1:0];
       3'd1:
-	  SEL_ARR_rv_BITS_m_MINUS_1_TO_0_4_rv_BITS_2_MUL_ETC___d130 =
+	  SEL_ARR_rv_BITS_m_MINUS_1_TO_0_2_rv_BITS_2_MUL_ETC___d112 =
 	      rv[2 * m - 1:m];
       3'd2:
-	  SEL_ARR_rv_BITS_m_MINUS_1_TO_0_4_rv_BITS_2_MUL_ETC___d130 =
+	  SEL_ARR_rv_BITS_m_MINUS_1_TO_0_2_rv_BITS_2_MUL_ETC___d112 =
 	      rv[3 * m - 1:2 * m];
       3'd3:
-	  SEL_ARR_rv_BITS_m_MINUS_1_TO_0_4_rv_BITS_2_MUL_ETC___d130 =
+	  SEL_ARR_rv_BITS_m_MINUS_1_TO_0_2_rv_BITS_2_MUL_ETC___d112 =
 	      rv[4 * m - 1:3 * m];
       3'd4:
-	  SEL_ARR_rv_BITS_m_MINUS_1_TO_0_4_rv_BITS_2_MUL_ETC___d130 =
+	  SEL_ARR_rv_BITS_m_MINUS_1_TO_0_2_rv_BITS_2_MUL_ETC___d112 =
 	      rv[5 * m - 1:4 * m];
-      default: SEL_ARR_rv_BITS_m_MINUS_1_TO_0_4_rv_BITS_2_MUL_ETC___d130 =
+      default: SEL_ARR_rv_BITS_m_MINUS_1_TO_0_2_rv_BITS_2_MUL_ETC___d112 =
 		   { {(m % 2){1'b0}},
 		     {(m / 2){2'b10}} } /* unspecified value */ ;
     endcase

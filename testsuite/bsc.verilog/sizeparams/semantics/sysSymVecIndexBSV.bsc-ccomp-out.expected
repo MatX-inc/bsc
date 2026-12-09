@@ -1,3 +1,4 @@
+Bluesim object created: sysSymVecIndexBSV.{h,o}
 Bluesim object created: mkSymFifoVec_s_3_8.{h,o}
 Bluesim object created: mkSymFifoVec_s_4_12.{h,o}
 Bluesim object created: mkSymOneVec_s_1_8.{h,o}
@@ -14,6 +15,5 @@ Bluesim object created: mkSymValVec_s_3_12.{h,o}
 Bluesim object created: mkSymValVec_s_6_8.{h,o}
 Bluesim object created: mkSymValVec_s_70_70.{h,o}
 Bluesim object created: model_sysSymVecIndexBSV.{h,o}
-Bluesim object created: sysSymVecIndexBSV.{h,o}
 Simulation shared library created: sysSymVecIndexBSV.cexe.so
 Simulation executable created: sysSymVecIndexBSV.cexe

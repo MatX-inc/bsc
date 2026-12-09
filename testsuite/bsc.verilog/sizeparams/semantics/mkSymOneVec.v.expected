@@ -22,6 +22,7 @@
 //
 // Size parameter requirements:
 //   m <= 4294967295 (size expression must fit in Bit#(32))
+//   w <= 18446744073709551614 (intermediate integer subexpression must fit in 64 bits)
 //   m >= 3 (literal 5 must fit in Bit)
 //   w >= 1 (required by module proviso)
 //

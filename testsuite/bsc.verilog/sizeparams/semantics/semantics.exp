@@ -332,3 +332,28 @@ compare_compile_output SymVecIndexBH.bs
 compare_verilog_modules {mkSymVecBH sysSymVecIndexBH}
 compare_bluesim_link_output sysSymVecIndexBH
 elaborate_verilog_defaults_pass mkSymVecBH
+
+# =========================================================================
+# 16. Symbolic-width dynamic Vector review regressions (OOB Action forwarding,
+#     variable-length conditional Array, M=12 chained linear updates, narrow
+#     negative Bit#(1) index, branch-guarded ICSize index, dynamically selected
+#     row updates, i != j disjoint writes in Yices & STP, OOB read -> undet)
+# =========================================================================
+
+test_c_veri_bsv_modules SymVecIndexReviewBSV {mkOobActionFwd mkVarLenArrUpd mkVarLenArr34 mkChain12Upd mkNegBit1Idx mkGuardedSymIdx mkDynRowUpd mkTableRowMixedUpd mkWrNeRegs mkOobReadUndet}
+foreach m {mkOobActionFwd mkVarLenArrUpd mkVarLenArr34 mkChain12Upd mkNegBit1Idx mkGuardedSymIdx mkDynRowUpd mkTableRowMixedUpd mkWrNeRegs mkOobReadUndet} {
+    elaborate_verilog_defaults_pass $m
+}
+if { $vtest == 1 } {
+    find_n_warning SymVecIndexReviewBSV.bsv.bsc-vcomp-out G0010 0
+    find_n_warning SymVecIndexReviewBSV.bsv.bsc-vcomp-out G0036 0
+    find_n_warning SymVecIndexReviewBSV.bsv.bsc-vcomp-out G0117 0
+    find_n_strings mkOobReadUndet.v "default: sel = 8'b10101010" 1
+}
+erase SymVecIndexReviewBSV.bo
+compile_verilog_pass SymVecIndexReviewBSV.bsv "" "-sat-stp"
+if { $vtest == 1 } {
+    find_n_warning SymVecIndexReviewBSV.bsv.bsc-vcomp-out G0010 0
+    find_n_warning SymVecIndexReviewBSV.bsv.bsc-vcomp-out G0036 0
+    find_n_warning SymVecIndexReviewBSV.bsv.bsc-vcomp-out G0117 0
+}

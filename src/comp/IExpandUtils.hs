@@ -59,7 +59,6 @@ module IExpandUtils(
         getSizeDomain, setSizeDomain, getBranchSizeDomain,
         getBranchHeapFloor, withBranchFacts, recordSizeReqG,
         getSymCmpIfs, setSymCmpIfs, getSymCmpVisits, setSymCmpVisits,
-        getDynIdxPos, setDynIdxPos,
         cleanupFinalRules,
         heapCellToHExpr,
         canLiftCond,
@@ -636,10 +635,7 @@ data GState = GState {
         -- (detects recursive static loops over valueOf(w) without diverging)
         g_sym_cmp_ifs :: !(M.Map Position (Int, HExpr)),
         -- total active sub-visits under each guarded PrimIf position
-        g_sym_cmp_visits :: !(M.Map Position Int),
-        -- enclosing dynamic array select/update user source position (so symbolic-length
-        -- PrimArrayNew inside Vector.unpackArray reports G0143 at the user's indexing site)
-        g_dyn_idx_pos :: !(Maybe Position)
+        g_sym_cmp_visits :: !(M.Map Position Int)
         }
 
 initGState :: ErrorHandle -> Flags ->
@@ -705,8 +701,7 @@ initGState errh flags symt alldefs atf_cache defId is_noinlined_func pps =
                       g_branch_sd = Nothing,
                       g_branch_heap_floor = Nothing,
                       g_sym_cmp_ifs = M.empty,
-                      g_sym_cmp_visits = M.empty,
-                      g_dyn_idx_pos = Nothing
+                      g_sym_cmp_visits = M.empty
  }
     in  gs
 
@@ -766,12 +761,6 @@ getSymCmpVisits = gets g_sym_cmp_visits
 
 setSymCmpVisits :: M.Map Position Int -> G ()
 setSymCmpVisits m = modify (\s -> s { g_sym_cmp_visits = m })
-
-getDynIdxPos :: G (Maybe Position)
-getDynIdxPos = gets g_dyn_idx_pos
-
-setDynIdxPos :: Maybe Position -> G ()
-setDynIdxPos mp = modify (\s -> s { g_dyn_idx_pos = mp })
 
 recordSizeReqG :: SizeReq -> G ()
 recordSizeReqG req = do

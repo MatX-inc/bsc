@@ -154,33 +154,41 @@ module mkSymRegVec(CLK,
   wire MUX_satGo$write_1__SEL_1;
 
   // remaining internal signals
-  reg [7 : 0] SEL_ARR_regs_0_regs_1_regs_2_regs_3_0_1_0_CONC_ETC___d13;
-  wire [w + 1 : 0] _0_CONCAT_rdUInt_idx__q2,
+  reg [7 : 0] SEL_ARR_regs_0_regs_1_regs_2_regs_3_IF_0_CONCA_ETC___d12;
+  wire [w + 2 : 0] _0_CONCAT_rdUInt_idx__q2,
 		   _0_CONCAT_rd_idx__q1,
-		   _0_CONCAT_satIdx__q3,
-		   _0_CONCAT_wr_idx__q4;
-  wire _0_CONCAT_wr_idx_7_ULE_3___d30;
+		   _0_CONCAT_satIdx__q4,
+		   _0_CONCAT_wr_idx__q3;
+  wire [2 : 0] IF_0_CONCAT_wr_idx_7_ULE_3_8_THEN_0_CONCAT_wr__ETC___d30;
 
   // value method rd
-  always@(_0_CONCAT_rd_idx__q1 or regs_0 or regs_1 or regs_2 or regs_3)
+  always@(rd_idx or
+	  _0_CONCAT_rd_idx__q1 or regs_0 or regs_1 or regs_2 or regs_3)
   begin
-    case (_0_CONCAT_rd_idx__q1[1:0])
-      2'd0: rd = regs_0;
-      2'd1: rd = regs_1;
-      2'd2: rd = regs_2;
-      2'd3: rd = regs_3;
+    case (({ 3'd0, rd_idx } <= { {(w + 1){1'b0}}, 2'd3 }) ?
+	    _0_CONCAT_rd_idx__q1[2:0] :
+	    3'd4)
+      3'd0: rd = regs_0;
+      3'd1: rd = regs_1;
+      3'd2: rd = regs_2;
+      3'd3: rd = regs_3;
+      default: rd = 8'b10101010 /* unspecified value */ ;
     endcase
   end
   assign RDY_rd = 1'd1 ;
 
   // value method rdUInt
-  always@(_0_CONCAT_rdUInt_idx__q2 or regs_0 or regs_1 or regs_2 or regs_3)
+  always@(rdUInt_idx or
+	  _0_CONCAT_rdUInt_idx__q2 or regs_0 or regs_1 or regs_2 or regs_3)
   begin
-    case (_0_CONCAT_rdUInt_idx__q2[1:0])
-      2'd0: rdUInt = regs_0;
-      2'd1: rdUInt = regs_1;
-      2'd2: rdUInt = regs_2;
-      2'd3: rdUInt = regs_3;
+    case (({ 3'd0, rdUInt_idx } <= { {(w + 1){1'b0}}, 2'd3 }) ?
+	    _0_CONCAT_rdUInt_idx__q2[2:0] :
+	    3'd4)
+      3'd0: rdUInt = regs_0;
+      3'd1: rdUInt = regs_1;
+      3'd2: rdUInt = regs_2;
+      3'd3: rdUInt = regs_3;
+      default: rdUInt = 8'b10101010 /* unspecified value */ ;
     endcase
   end
   assign RDY_rdUInt = 1'd1 ;
@@ -200,41 +208,51 @@ module mkSymRegVec(CLK,
   assign RDY_satRes = 1'd1 ;
 
   // rule RL_rSat0
-  assign WILL_FIRE_RL_rSat0 = satGo && satIdx == {w{1'b0}} ;
+  assign WILL_FIRE_RL_rSat0 =
+	     satGo &&
+	     SEL_ARR_regs_0_regs_1_regs_2_regs_3_IF_0_CONCA_ETC___d12 ==
+	     8'h10 ;
 
   // rule RL_rSat1
-  assign WILL_FIRE_RL_rSat1 = satGo && satIdx == { {(w - 1){1'b0}}, 1'b1 } ;
+  assign WILL_FIRE_RL_rSat1 =
+	     satGo &&
+	     SEL_ARR_regs_0_regs_1_regs_2_regs_3_IF_0_CONCA_ETC___d12 ==
+	     8'hC2 ;
 
   // inputs to muxes for submodule ports
   assign MUX_satGo$write_1__SEL_1 = WILL_FIRE_RL_rSat1 || WILL_FIRE_RL_rSat0 ;
   assign MUX_satOut$write_1__VAL_1 =
-	     SEL_ARR_regs_0_regs_1_regs_2_regs_3_0_1_0_CONC_ETC___d13 + 8'd1 ;
+	     SEL_ARR_regs_0_regs_1_regs_2_regs_3_IF_0_CONCA_ETC___d12 + 8'd1 ;
   assign MUX_satOut$write_1__VAL_2 =
-	     SEL_ARR_regs_0_regs_1_regs_2_regs_3_0_1_0_CONC_ETC___d13 + 8'd2 ;
+	     SEL_ARR_regs_0_regs_1_regs_2_regs_3_IF_0_CONCA_ETC___d12 + 8'd2 ;
 
   // register regs_0
   assign regs_0$D_IN = wr_val ;
   assign regs_0$EN =
-	     EN_wr && _0_CONCAT_wr_idx__q4[1:0] == 2'd0 &&
-	     _0_CONCAT_wr_idx_7_ULE_3___d30 ;
+	     EN_wr &&
+	     IF_0_CONCAT_wr_idx_7_ULE_3_8_THEN_0_CONCAT_wr__ETC___d30 ==
+	     3'd0 ;
 
   // register regs_1
   assign regs_1$D_IN = wr_val ;
   assign regs_1$EN =
-	     EN_wr && _0_CONCAT_wr_idx__q4[1:0] == 2'd1 &&
-	     _0_CONCAT_wr_idx_7_ULE_3___d30 ;
+	     EN_wr &&
+	     IF_0_CONCAT_wr_idx_7_ULE_3_8_THEN_0_CONCAT_wr__ETC___d30 ==
+	     3'd1 ;
 
   // register regs_2
   assign regs_2$D_IN = wr_val ;
   assign regs_2$EN =
-	     EN_wr && _0_CONCAT_wr_idx__q4[1:0] == 2'd2 &&
-	     _0_CONCAT_wr_idx_7_ULE_3___d30 ;
+	     EN_wr &&
+	     IF_0_CONCAT_wr_idx_7_ULE_3_8_THEN_0_CONCAT_wr__ETC___d30 ==
+	     3'd2 ;
 
   // register regs_3
   assign regs_3$D_IN = wr_val ;
   assign regs_3$EN =
-	     EN_wr && _0_CONCAT_wr_idx__q4[1:0] == 2'd3 &&
-	     _0_CONCAT_wr_idx_7_ULE_3___d30 ;
+	     EN_wr &&
+	     IF_0_CONCAT_wr_idx_7_ULE_3_8_THEN_0_CONCAT_wr__ETC___d30 ==
+	     3'd3 ;
 
   // register satGo
   assign satGo$D_IN = !MUX_satGo$write_1__SEL_1 ;
@@ -253,19 +271,26 @@ module mkSymRegVec(CLK,
   assign satOut$EN = WILL_FIRE_RL_rSat0 || WILL_FIRE_RL_rSat1 ;
 
   // remaining internal signals
-  assign _0_CONCAT_rdUInt_idx__q2 = { 2'd0, rdUInt_idx } ;
-  assign _0_CONCAT_rd_idx__q1 = { 2'd0, rd_idx } ;
-  assign _0_CONCAT_satIdx__q3 = { 2'd0, satIdx } ;
-  assign _0_CONCAT_wr_idx_7_ULE_3___d30 =
-	     { 2'd0, wr_idx } <= { {w{1'b0}}, 2'd3 } ;
-  assign _0_CONCAT_wr_idx__q4 = { 2'd0, wr_idx } ;
-  always@(_0_CONCAT_satIdx__q3 or regs_0 or regs_1 or regs_2 or regs_3)
+  assign IF_0_CONCAT_wr_idx_7_ULE_3_8_THEN_0_CONCAT_wr__ETC___d30 =
+	     ({ 3'd0, wr_idx } <= { {(w + 1){1'b0}}, 2'd3 }) ?
+	       _0_CONCAT_wr_idx__q3[2:0] :
+	       3'd4 ;
+  assign _0_CONCAT_rdUInt_idx__q2 = { 3'd0, rdUInt_idx } ;
+  assign _0_CONCAT_rd_idx__q1 = { 3'd0, rd_idx } ;
+  assign _0_CONCAT_satIdx__q4 = { 3'd0, satIdx } ;
+  assign _0_CONCAT_wr_idx__q3 = { 3'd0, wr_idx } ;
+  always@(satIdx or
+	  _0_CONCAT_satIdx__q4 or regs_0 or regs_1 or regs_2 or regs_3)
   begin
-    case (_0_CONCAT_satIdx__q3[1:0])
-      2'd0: SEL_ARR_regs_0_regs_1_regs_2_regs_3_0_1_0_CONC_ETC___d13 = regs_0;
-      2'd1: SEL_ARR_regs_0_regs_1_regs_2_regs_3_0_1_0_CONC_ETC___d13 = regs_1;
-      2'd2: SEL_ARR_regs_0_regs_1_regs_2_regs_3_0_1_0_CONC_ETC___d13 = regs_2;
-      2'd3: SEL_ARR_regs_0_regs_1_regs_2_regs_3_0_1_0_CONC_ETC___d13 = regs_3;
+    case (({ 3'd0, satIdx } <= { {(w + 1){1'b0}}, 2'd3 }) ?
+	    _0_CONCAT_satIdx__q4[2:0] :
+	    3'd4)
+      3'd0: SEL_ARR_regs_0_regs_1_regs_2_regs_3_IF_0_CONCA_ETC___d12 = regs_0;
+      3'd1: SEL_ARR_regs_0_regs_1_regs_2_regs_3_IF_0_CONCA_ETC___d12 = regs_1;
+      3'd2: SEL_ARR_regs_0_regs_1_regs_2_regs_3_IF_0_CONCA_ETC___d12 = regs_2;
+      3'd3: SEL_ARR_regs_0_regs_1_regs_2_regs_3_IF_0_CONCA_ETC___d12 = regs_3;
+      default: SEL_ARR_regs_0_regs_1_regs_2_regs_3_IF_0_CONCA_ETC___d12 =
+		   8'b10101010 /* unspecified value */ ;
     endcase
   end
 

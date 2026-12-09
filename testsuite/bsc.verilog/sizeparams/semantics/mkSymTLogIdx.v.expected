@@ -52,21 +52,24 @@ module mkSymTLogIdx(CLK,
   wire RDY_sel;
 
   // remaining internal signals
-  wire [$clog2(n) + 1 : 0] _0_CONCAT_sel_idx__q1;
+  wire [$clog2(n) + 2 : 0] _0_CONCAT_sel_idx__q1;
 
   // value method sel
-  always@(_0_CONCAT_sel_idx__q1)
+  always@(sel_idx or _0_CONCAT_sel_idx__q1)
   begin
-    case (_0_CONCAT_sel_idx__q1[1:0])
-      2'd0: sel = 8'hA0;
-      2'd1: sel = 8'hB1;
-      2'd2: sel = 8'hC2;
-      2'd3: sel = 8'hD3;
+    case (({ 3'd0, sel_idx } <= { {($clog2(n) + 1){1'b0}}, 2'd3 }) ?
+	    _0_CONCAT_sel_idx__q1[2:0] :
+	    3'd4)
+      3'd0: sel = 8'hA0;
+      3'd1: sel = 8'hB1;
+      3'd2: sel = 8'hC2;
+      3'd3: sel = 8'hD3;
+      default: sel = 8'b10101010 /* unspecified value */ ;
     endcase
   end
   assign RDY_sel = 1'd1 ;
 
   // remaining internal signals
-  assign _0_CONCAT_sel_idx__q1 = { 2'd0, sel_idx } ;
+  assign _0_CONCAT_sel_idx__q1 = { 3'd0, sel_idx } ;
 endmodule  // mkSymTLogIdx
 

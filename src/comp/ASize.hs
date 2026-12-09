@@ -543,6 +543,7 @@ data SizeReason
     | SRTypeOp !String
     | SRExtractBounds
     | SRChildReq !String !SizeReason
+    | SRArrayBounds
     deriving (Eq, Ord, Show, Generic.Data)
 
 instance NFData SizeReason where
@@ -554,6 +555,7 @@ instance NFData SizeReason where
     rnf (SRTypeOp s)       = rnf s
     rnf SRExtractBounds    = ()
     rnf (SRChildReq m r)   = rnf2 m r
+    rnf SRArrayBounds      = ()
 
 -- A numeric inequality requirement (sr_lhs >= sr_rhs) recorded by a
 -- size-parameterized synthesized module and checked at instantiation sites.
@@ -651,6 +653,7 @@ ppSizeReasonWith _       (SRTypeOp op)
     | isIntDivOpName op = "divisor of " ++ op
     | otherwise         = op ++ " operand must be in domain"
 ppSizeReasonWith _       SRExtractBounds       = "bit-slice bounds must be valid"
+ppSizeReasonWith _       SRArrayBounds         = "array index bounds must be valid"
 ppSizeReasonWith classic (SRChildReq m r)      =
     "required by submodule " ++ m ++ " (" ++ ppSizeReasonWith classic r ++ ")"
 
