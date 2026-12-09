@@ -115,8 +115,7 @@ import Error(internalError, EMsg, ErrMsg(..))
 import PFPrint
 import IStateLoc(IStateLoc)
 import IType
-import ASize(ASize, SizeReq)
-import SizeDomain(SymSize, SizeDomain)
+import ASize(ASize, SizeReq, SizeFact)
 
 -- ============================================================
 -- IPackage, IModule
@@ -174,8 +173,8 @@ data IModule a
                 imod_instance_comments :: [(Id, [String])],
                 -- numeric size parameter requirements accumulated during elaboration
                 imod_size_reqs :: [SizeReq],
-                -- numeric size parameter domain (proviso facts + requirements)
-                imod_size_domain :: SizeDomain
+                -- immutable numeric proviso facts carried from elaboration
+                imod_size_facts :: [SizeFact]
           }
          deriving (Show)
 
@@ -863,7 +862,7 @@ data IConInfo a =
         -- symbolic integer expression over numeric type parameters
         -- (created by PrimValueOf and symbolic integer ops in IExpand;
         -- never serialized to .bo files)
-        | ICSize { iConType :: IType, iSizeVal :: !SymSize }
+        | ICSize { iConType :: IType, iSizeVal :: !ASize }
         deriving (Show)
 
 ordC :: IConInfo a -> Int

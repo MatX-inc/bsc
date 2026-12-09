@@ -1215,7 +1215,7 @@ sizeToVExpr (SizeMul a b) = mkVEOp (sizeToVExpr a) VMul (sizeToVExpr b)
 sizeToVExpr (SizeDiv a b) =
     -- TDiv#(a, b) rounds up; Verilog / rounds down (see sizeDivNumerator).
     mkVEOp (sizeToVExpr (sizeDivNumerator a b)) VQuot (sizeToVExpr b)
-sizeToVExpr (SizeLog2 a)  = VEFctCall (mkVId "$clog2") [sizeToVExpr a]
+sizeToVExpr (SizeLog2 a)  = VEFctCall (mkVId clog2FunName) [sizeToVExpr a]
 sizeToVExpr (SizeExp2 a)  = mkVEOp (VEWConst (mkVId "1") 64 10 1) VShL (sizeToVExpr a)
 sizeToVExpr (SizeMax a b) =
     let va = sizeToVExpr a

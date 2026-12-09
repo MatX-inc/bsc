@@ -8,6 +8,9 @@ module ASize (
     SizeRel(..),
     compareSize,
     normSizeExpr,
+    toSizeLin,
+    fromSizeLin,
+    maxConcreteExp,
     sizeDiv,
     sizeLog2,
     sizeExp2,
@@ -24,6 +27,7 @@ module ASize (
     litKindRange,
     SizeReason(..),
     SizeReq(..),
+    SizeFact(..),
     ppSizeReqCond,
     showSizeReqCond,
     ppSizeReason
@@ -451,6 +455,17 @@ instance Ord SizeReq where
 
 instance NFData SizeReq where
     rnf (SizeReq l r p rsn) = rnf4 l r p rsn
+
+-- Immutable numeric proviso fact (lhs >= rhs or lhs == rhs) carried from
+-- elaboration into AConv without making ISyntax depend on SizeDomain.
+data SizeFact
+    = SFGe !ASize !ASize
+    | SFEq !ASize !ASize
+    deriving (Eq, Show)
+
+instance NFData SizeFact where
+    rnf (SFGe l r) = rnf2 l r
+    rnf (SFEq l r) = rnf2 l r
 
 ppSizeReqCond :: PDetail -> SizeReq -> Doc
 ppSizeReqCond d req =

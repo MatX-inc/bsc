@@ -2836,8 +2836,8 @@ validateSpecialized sizeParamSet apkg =
                 in  if vlo < 0 || vhi < vlo || vhi >= src_w || vhi - vlo + 1 /= out_w
                     then [SDBadExtractBounds (getPosition oid) vhi vlo src_w]
                     else []
-          AFunCall (ATBit (SizeConst _)) oid "$clog2" False [ASInt _ (ATBit (SizeConst w1)) l1]
-            | maskToWidth w1 (ilValue l1) == 0 -> [SDNonPosLog (getPosition oid)]
+          AFunCall (ATBit (SizeConst _)) oid fn False [ASInt _ (ATBit (SizeConst w1)) l1]
+            | fn == clog2FunName && maskToWidth w1 (ilValue l1) == 0 -> [SDNonPosLog (getPosition oid)]
           _ -> []
 
     walkExpr = exprFold (\e acc -> checkExpr e ++ acc) []
@@ -3108,7 +3108,7 @@ specializeAPackageWith spec_name ps vals apkg =
         let ty'   = specType ty
             args' = map specExpr args
         in  case (fname, ty', map resolveConst args') of
-              ("$clog2", ATBit (SizeConst w), [ASInt _ (ATBit (SizeConst w1)) l1]) ->
+              (fn, ATBit (SizeConst w), [ASInt _ (ATBit (SizeConst w1)) l1]) | fn == clog2FunName ->
                   let u = maskToWidth w1 (ilValue l1)
                   in  if u > 0
                       then mkSizedLit oid w (log2 u)

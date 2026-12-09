@@ -9,6 +9,7 @@ module IType(
   ,iTypeDiff
   ,iTypeSubNonNeg
   ,iTypePos
+  ,iTypeToSizeExpr
   ,iTypeNodeId
   ,fTVars
   ,VarSet
@@ -31,6 +32,7 @@ import Data.IORef(IORef, newIORef, readIORef, atomicModifyIORef')
 import Data.Maybe(isJust, fromJust)
 import System.IO.Unsafe(unsafePerformIO)
 
+import ASize(ASize(..), sizeDiv, sizeLog2, sizeExp2, sizeMax, sizeMin)
 import ErrorUtil(internalError)
 import IOUtil(progArgs)
 import Id(Id, cmpIdDet, getIdBase, getIdQual,
@@ -38,7 +40,7 @@ import Id(Id, cmpIdDet, getIdBase, getIdQual,
 import LinForm(LinForm(..), constLF, atomLF, addLF, subLF, scaleLF,
                isConstLF, asConstLF, termsLF, constPartLF, normMaxMin)
 import PreIds(idArrow, idId, idTNumToStr,
-              idTAdd, idTSub, idTMul, idTDiv, idTMax, idTMin)
+              idTAdd, idTSub, idTMul, idTDiv, idTLog, idTExp, idTMax, idTMin)
 import TypeOps(opNumT, opStrT)
 import CType(Type(..), CType, TyCon(..), TyVar(..), Kind(..),
              TISort(..), StructSubType(..),
@@ -799,3 +801,19 @@ iToCK (IKStar) = KStar
 iToCK (IKNum) = KNum
 iToCK (IKStr) = KStr
 iToCK (IKFun k1 k2) = Kfun (iToCK k1) (iToCK k2)
+
+-- Convert a numeric IType into a normalized ASize expression.
+iTypeToSizeExpr :: IType -> Maybe ASize
+iTypeToSizeExpr (ITNum n) = Just (SizeConst n)
+iTypeToSizeExpr (ITVar i) = Just (SizeVar i)
+iTypeToSizeExpr (ITAp (ITCon op _ _) a)
+  | op == idTLog = sizeLog2 <$> iTypeToSizeExpr a
+  | op == idTExp = sizeExp2 <$> iTypeToSizeExpr a
+iTypeToSizeExpr (ITAp (ITAp (ITCon op _ _) a) b)
+  | op == idTAdd = (+)     <$> iTypeToSizeExpr a <*> iTypeToSizeExpr b
+  | op == idTSub = (-)     <$> iTypeToSizeExpr a <*> iTypeToSizeExpr b
+  | op == idTMul = (*)     <$> iTypeToSizeExpr a <*> iTypeToSizeExpr b
+  | op == idTDiv = sizeDiv <$> iTypeToSizeExpr a <*> iTypeToSizeExpr b
+  | op == idTMax = sizeMax <$> iTypeToSizeExpr a <*> iTypeToSizeExpr b
+  | op == idTMin = sizeMin <$> iTypeToSizeExpr a <*> iTypeToSizeExpr b
+iTypeToSizeExpr _ = Nothing

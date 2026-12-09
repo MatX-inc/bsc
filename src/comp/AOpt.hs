@@ -58,7 +58,7 @@ import Debug.Trace
 import IOUtil(progArgs)
 
 import SAT(SATState, initSATState, checkBiImplication, isConstExpr)
-import SizeDomain(SizeDomain, mkSizeDomainFromReqs)
+import SizeDomain(ReqDomain, mkReqDomain)
 
 debug :: Bool
 debug = "-trace-aopt" `elem` progArgs
@@ -175,7 +175,7 @@ aOpt errh flags pkg0 = do
     when debug $
       traceM ("trace defs, pre aAndOrDefs: " ++ ppReadable (aspkg_values pkg5))
     let str = "aopt_" ++ ppString (aspkg_name pkg0)
-        sd = mkSizeDomainFromReqs sizeParams (aspkg_size_reqs pkg0)
+        sd = mkReqDomain sizeParams (aspkg_size_reqs pkg0)
     ds2 <- optAndOrDefs str errh flags sd ( aspkg_values pkg5 )
     when debug $
       traceM ("trace defs, post aAndOrDefs (ds2): " ++ ppReadable ds2)
@@ -1667,7 +1667,7 @@ type SIO a = StateT SATState IO a
 
 -- This can pass over each ADef and optimize the expression looking
 -- for redundant and or terms
-optAndOrDefs :: String -> ErrorHandle -> Flags -> SizeDomain -> [ADef] -> IO [ADef]
+optAndOrDefs :: String -> ErrorHandle -> Flags -> ReqDomain -> [ADef] -> IO [ADef]
 optAndOrDefs str errh flags _ defs | not $ optAndOr flags = return defs
 optAndOrDefs str errh flags sd defs = do
   -- soft fail, no defs

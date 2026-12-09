@@ -88,8 +88,8 @@ import Error(internalError, EMsg, ErrMsg(..), ErrorHandle, MsgContext,
              bsError, bsWarning, bsErrorWithContext, bsWarningWithContext,
              bsErrorWithContextNoExit, exitFail, closeOpenHandles)
 import Position
-import ASize(SizeReq(..))
-import SizeDomain(SizeDomain(..), emptySizeDomain, recordReq, getSizeReqs, symSizeVars)
+import ASize(SizeReq(..), freeSizeVars)
+import SizeDomain(SizeDomain, sdParams, sdParamSet, emptySizeDomain, recordReq, getSizeReqs)
 import SymTab(SymTab, getIfcFlatMethodNames)
 import PreStrings(s_unnamed)
 import FStringCompat
@@ -813,7 +813,7 @@ eWarnings emsgs = do
 collectExprSizeParams :: S.Set Id -> HExpr -> S.Set Id
 collectExprSizeParams pset = goE
   where
-    goE (ICon _ (ICSize _ ss)) = S.intersection pset (symSizeVars ss)
+    goE (ICon _ (ICSize _ sz)) = S.intersection pset (freeSizeVars sz)
     goE (IAps f ts es)         = S.unions (goE f : map goT ts ++ map goE es)
     goE (ILam _ t body)        = S.union (goT t) (goE body)
     goE (ILAM _ _ body)        = goE body
@@ -829,8 +829,8 @@ eNoNF e = do
     sd <- getSizeDomain
     let ty = iGetType e
         pos = getIExprPosition e
-        sizeVars = collectExprSizeParams (sd_paramSet sd) e
-        orderedVars = [ p | p <- sd_params sd, S.member p sizeVars ]
+        sizeVars = collectExprSizeParams (sdParamSet sd) e
+        orderedVars = [ p | p <- sdParams sd, S.member p sizeVars ]
     if not (null orderedVars)
       then errG (pos, ESizeDependentElab (ppString ty) (map getIdBaseString orderedVars))
       else errG (pos, ENoNF (ppString ty) (ppReadable e))

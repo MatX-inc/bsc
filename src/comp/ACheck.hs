@@ -80,7 +80,7 @@ chkAVInst defMap hasSizeParams aa =
               _ -> False
       isConstViaDefs allowWireDef vis (APrim _ _ op es) =
           isConstOp op && all (isConstViaDefs allowWireDef vis) es
-      isConstViaDefs allowWireDef vis (AFunCall _ _ "$clog2" False es) =
+      isConstViaDefs allowWireDef vis (AFunCall _ _ fn False es) | fn == clog2FunName =
           all (isConstViaDefs allowWireDef vis) es
       isConstViaDefs _ _ e = isConstAExpr [] e
 

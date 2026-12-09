@@ -4,7 +4,7 @@ import ASyntaxUtil
 import Prim
 import DisjointTest(DisjointTestState, initDisjointTestState,
                     addADefToDisjointTestState, checkDisjointExprWithCtx)
-import SizeDomain(mkSizeDomainFromReqs)
+import SizeDomain(mkReqDomain)
 import Data.Maybe
 import Flags(Flags)
 import Control.Monad(when, zipWithM)
@@ -77,7 +77,7 @@ aCleanup errh flags apkg = do
       ifcDefs = [d | (AIDef { aif_value = d }) <- ifs] ++
                 [d | (AIActionValue { aif_value = d }) <- ifs]
   let str = "cleanup_" ++ ppString (apkg_name apkg)
-      sd = mkSizeDomainFromReqs (apkg_size_params apkg) (apkg_size_reqs apkg)
+      sd = mkReqDomain (apkg_size_params apkg) (apkg_size_reqs apkg)
   dts <- initDisjointTestState str errh flags sd (userDefs ++ ifcDefs) state []
   let initstate = initCState dts
   evalStateT (do

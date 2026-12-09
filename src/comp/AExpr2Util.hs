@@ -23,7 +23,7 @@ import PPrint
 import Id(qualEq)
 import ASyntax
 import Prim (PrimOp(..))
-import SizeDomain (SizeDomain, sizeLowerBound)
+import SizeDomain (ReqDomain, reqLowerBound)
 import Util (makePairs)
 import VModInfo(VModInfo(..), VFieldInfo(..), vName_to_id)
 
@@ -98,8 +98,8 @@ satSymSpareBits = 32
 satSymMaxTerms :: Integer
 satSymMaxTerms = (1 `shiftL` fromInteger satSymSpareBits) - 1
 
--- Compute (cap, solverWidth) for a symbolic ASize under SizeDomain:
---   minW = sizeLowerBound sd s
+-- Compute (cap, solverWidth) for a symbolic ASize under ReqDomain:
+--   minW = reqLowerBound sd s
 --   cap  = min minW 64
 --   solverW = cap + satSymSpareBits
 -- Soundness: provided the query introduces at most satSymMaxTerms distinct
@@ -108,7 +108,7 @@ satSymMaxTerms = (1 `shiftL` fromInteger satSymSpareBits) - 1
 -- fixing all literals 0 <= k < 2^cap and preserving ==, <, <=, mux, and
 -- concrete-index array select. Hence UNSAT at solverW implies UNSAT at every
 -- legal width.
-satSymWidthAndCap :: SizeDomain
+satSymWidthAndCap :: ReqDomain
                   -> M.Map ASize (Integer, Integer)
                   -> ASize
                   -> (Integer, Integer, M.Map ASize (Integer, Integer))
@@ -117,7 +117,7 @@ satSymWidthAndCap sd wmap sz0 =
     in  case M.lookup s wmap of
           Just (cap, sw) -> (cap, sw, wmap)
           Nothing ->
-              let minW = sizeLowerBound sd s
+              let minW = reqLowerBound sd s
                   cap  = min minW 64
                   sw   = cap + satSymSpareBits
               in  (cap, sw, M.insert s (cap, sw) wmap)

@@ -569,7 +569,7 @@ aExtract _ aid t v h l = APrim aid t PrimExtract [v,h,l]
 
 hasUnsizedParamOrClog2 :: S.Set AId -> AExpr -> Bool
 hasUnsizedParamOrClog2 ups (ASParam _ i) = S.member i ups
-hasUnsizedParamOrClog2 _ (AFunCall _ _ fn False _) | fn == "$clog2" = True
+hasUnsizedParamOrClog2 _ (AFunCall _ _ fn False _) | fn == clog2FunName = True
 hasUnsizedParamOrClog2 _ (APrim _ _ PrimExtract _) = False
 hasUnsizedParamOrClog2 ups (APrim _ _ _ args) = any (hasUnsizedParamOrClog2 ups) args
 hasUnsizedParamOrClog2 _ _ = False

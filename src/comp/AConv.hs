@@ -27,7 +27,6 @@ import Data.Bits(shiftL)
 import Data.List(genericLength, nub)
 import Data.Maybe(fromMaybe)
 import IntLit(IntLit(..), ilDec, ilSizedDec)
-import LinForm(termsLF, constPartLF)
 import ASyntax
 import ASyntaxUtil
 import GenWrapUtils(isGenId, dropGenSuffixId)
@@ -36,10 +35,8 @@ import VModInfo(lookupOutputClockWires, lookupOutputResetWire,
                 lookupIfcInoutWire, vArgs, VArgInfo(..))
 import SignalNaming
 import InstNodes(mkInstTree)
-import SizeDomain(SizeDomain, SymSize(..), SymAtom(..), CmpOp(..), Itv(..),
-                  SatResult(..), evalItv, decideCmp, aSizeToSymSize, symSizeToASize,
-                  sizeLowerBound, ssAdd, ssConst,
-                  planNonModOpWidth, planShiftCountWidth,
+import SizeDomain(SizeDomain, CmpOp(..), Itv(..), SatResult(..),
+                  mkSizeDomainFromFacts, evalItv, decideCmp, sizeLowerBound,
                   recordReq, getSizeReqs, solveSizeDomain,
                   iTypeOpReqs, aSizeOpReqs)
 import SizeParamSupport(SizePolyReason(..), sizePolyUnsupported)
@@ -167,7 +164,8 @@ aConv :: ErrorHandle -> [PProp] -> Flags -> IModule a -> IO APackage
 aConv errh pps flags imod =
     let itr = makeIdMap (map fst (imod_state_insts imod))
         splist = map fst (imod_type_args imod)
-        state = aInitState errh itr flags splist (imod_size_domain imod)
+        sd0 = mkSizeDomainFromFacts splist (imod_size_facts imod) []
+        state = aInitState errh itr flags splist sd0
     in  case runStateT (runReaderT (aDo imod) False) state of
           Left emsg -> bsError errh [emsg]
           Right (apkg, s) ->
@@ -206,7 +204,7 @@ checkForeignInRules method rs =
 
 
 aDo :: IModule a -> M APackage
-aDo imod@(IModule mi fmod be wi ps iks its clks rsts itvs pts idefs rs ifc ffcalNo cmap imod_reqs imod_sd) = do
+aDo imod@(IModule mi fmod be wi ps iks its clks rsts itvs pts idefs rs ifc ffcalNo cmap imod_reqs _imod_facts) = do
         flags <- getFlags
 
         -- AVInst keeps the types of method ports
@@ -342,6 +340,7 @@ aDo imod@(IModule mi fmod be wi ps iks its clks rsts itvs pts idefs rs ifc ffcal
             paramIds = [ i | (i, _) <- iks ]
 
         aconv_reqs <- gets sizeReqs
+        sd0 <- gets acSizeDomain
         final_reqs <-
             if null paramIds
             then return []
@@ -352,7 +351,7 @@ aDo imod@(IModule mi fmod be wi ps iks its clks rsts itvs pts idefs rs ifc ffcal
                          case recordReq r sd of
                            Right sd' -> Right sd'
                            Left bad  -> Left [bad]
-                     res = do sd <- foldM (flip addReq) imod_sd allRawReqs
+                     res = do sd <- foldM (flip addReq) sd0 allRawReqs
                               case solveSizeDomain sd of
                                 UnsatProven bads -> Left bads
                                 SatWitness _     -> Right (getSizeReqs sd)
@@ -552,9 +551,8 @@ aExprNoCSE e = withReaderT (const True) (aExpr e)
 -- they stay on the dynamic extract path.
 iExprToSizeExpr :: SizeDomain -> IExpr a -> Maybe ASize
 iExprToSizeExpr _  (ICon _ (ICInt { iVal = IntLit _ _ n })) = Just (SizeConst n)
-iExprToSizeExpr sd (ICon _ (ICSize { iConType = ty, iSizeVal = ss }))
-    | decideCmp sd CmpLE (ssConst 0) ss == Just True || isBit32 ty =
-        symSizeToASize (Just sd) ss
+iExprToSizeExpr sd (ICon _ (ICSize { iConType = ty, iSizeVal = sz }))
+    | decideCmp sd CmpLE (SizeConst 0) sz == Just True || isBit32 ty = Just sz
   where
     isBit32 (ITAp _ (ITNum 32)) = True
     isBit32 _                   = False
@@ -581,7 +579,7 @@ mkStaticExtractM i sz2 e' hi lo = do
         addSizeReq (SizeReq hi lo pos SRExtractBounds)
         addSizeReq (SizeReq (srcSz - 1) hi pos SRExtractBounds)
     sd <- gets acSizeDomain
-    case decideCmp sd CmpLE (aSizeToSymSize r) (aSizeToSymSize sz2) of
+    case decideCmp sd CmpLE r sz2 of
       Just False ->
           throwError (pos, EGeneric ("Bluespec evaluation-time error: Bit range [" ++
                                      ppString hi ++ ":" ++ ppString lo ++ "] selects " ++
@@ -738,12 +736,12 @@ aExpr e@(ICon v (ICMethArg { iConType = t })) = return (ASPort (aTypeConvE e t) 
 aExpr (ICon i (ICValue { iValDef = e })) = aEDef i e []
 -- ^this destroys defprops, add them back with "union" in aEDef.
 aExpr e@(ICon id (ICInt { iConType = t, iVal = i })) = return $ ASInt id (aTypeConvE e t) i
-aExpr e@(ICon cid (ICSize { iConType = t, iSizeVal = ss })) =
+aExpr e@(ICon cid (ICSize { iConType = t, iSizeVal = sz })) =
     case aTypeConvE e t of
       ATBit dstSz -> do
         sd <- gets acSizeDomain
-        symSizeToAExpr sd cid (getPosition cid) dstSz ss
-      at -> internalError ("AConv.aExpr: non-Bit ICSize type: " ++ ppReadable (cid, at, ss))
+        aSizeToAExpr sd cid (getPosition cid) dstSz sz
+      at -> internalError ("AConv.aExpr: non-Bit ICSize type: " ++ ppReadable (cid, at, sz))
 aExpr e@(ICon id (ICReal { iConType = t, iReal = r})) = return $ ASReal id (aTypeConvE e t) r
 aExpr e@(ICon id (ICString { iConType = t, iStr = s })) = return $ ASStr id (aTypeConvE e t) s
 aExpr e@(ICon _ (ICChar { })) =
@@ -1244,19 +1242,16 @@ eTrunc errh n e =
       ATBit _ -> e
       _ -> internalError "AConv.eTrunc: unexpected type"
 
--- Lower a symbolic integer/size value (`ICSize`) into an ASyntax bit-vector
+-- Lower a symbolic size expression (`ICSize`) into an ASyntax bit-vector
 -- expression of exact self-determined width `dstSz`.
 --   * Size parameters always enter as `ASParam aTSize v` (`ATBit 64`, matching
 --     `parameter [63:0] v` in Verilog) and are explicitly resized to `dstSz`.
 --   * Ring operations (+, -, *, negate) lower directly at `dstSz`.
---   * Non-modular operations (division/remainder/min/max/log2) use the shared
---     width plan from `SizeDomain.planNonModOpWidth`, signed-magnitude lowering
---     when operands may be negative, and signed/unsigned extension when resizing
---     back to `dstSz`.
---   * `SAExp2` shifts a `dstSz`-wide `1` by a shift count evaluated at
---     `planShiftCountWidth`.
-symSizeToAExpr :: SizeDomain -> Id -> Position -> ASize -> SymSize -> M AExpr
-symSizeToAExpr sd cid pos = go
+--   * Non-modular operations (TDiv, TLog, TMax, TMin) evaluate at opW = max 64
+--     targetBits (matching `SizeDomain.aSizeIntermReqs`) and resize to `dstSz`.
+--   * `SizeExp2` shifts a `dstSz`-wide `1` by a 32-bit shift count.
+aSizeToAExpr :: SizeDomain -> Id -> Position -> ASize -> ASize -> M AExpr
+aSizeToAExpr sd cid pos = go
   where
     mkSimple expr = case expr of
         ASInt {}   -> return expr
@@ -1272,22 +1267,10 @@ symSizeToAExpr sd cid pos = go
                 return (ASDef ty aid)
 
     isNonNeg x = case evalItv sd x of { Itv (Just lo) _ -> lo >= 0; _ -> False }
-    isPos    x = case evalItv sd x of { Itv (Just lo) _ -> lo >= 1; _ -> False }
-
-    planOpW dstSz needSigned xs =
-        case planNonModOpWidth sd pos dstSz needSigned xs of
-          Just (w, _) -> w
-          Nothing -> internalError ("AConv.symSizeToAExpr: unplanned non-modular operands: " ++
-                                    ppReadable (dstSz, needSigned, xs))
-
-    planShiftW x =
-        case planShiftCountWidth sd pos x of
-          Just (w, _) -> w
-          Nothing -> internalError ("AConv.symSizeToAExpr: unplanned shift count: " ++
-                                    ppReadable x)
+    opWidthOf dstSz = case dstSz of { SizeConst k | k > 64 -> k; _ -> 64 }
 
     -- Resize a concrete `srcW`-bit expression to exact width `dstSz`.
-    resizeExpr isSigned srcW (SizeConst 0) _ =
+    resizeExpr _ _ (SizeConst 0) _ =
         return (ASInt cid (ATBit (SizeConst 0)) (ilDec 0))
     resizeExpr isSigned srcW (SizeConst k) e
         | k == srcW = return e
@@ -1296,13 +1279,10 @@ symSizeToAExpr sd cid pos = go
             return (APrim cid (ATBit (SizeConst k)) PrimExtract [e', aNat (k - 1), aNat 0])
         | otherwise = do
             e' <- mkSimple e
-            let extOp = if isSigned then PrimSignExt else PrimZeroExt
-            return (APrim cid (ATBit (SizeConst k)) extOp [e'])
+            return (APrim cid (ATBit (SizeConst k)) (if isSigned then PrimSignExt else PrimZeroExt) [e'])
     resizeExpr isSigned srcW dstSz e =
         let extOp = if isSigned then PrimSignExt else PrimZeroExt
-            dstHi = case evalItv sd (aSizeToSymSize dstSz) of
-                      Itv _ (Just hi) -> Just hi
-                      _               -> Nothing
+            dstHi = case evalItv sd dstSz of { Itv _ (Just hi) -> Just hi; _ -> Nothing }
         in case dstHi of
              Just hi | hi <= srcW -> do
                  e' <- mkSimple e
@@ -1315,17 +1295,14 @@ symSizeToAExpr sd cid pos = go
                  wide <- mkSimple (APrim cid (ATBit (dstSz + SizeConst srcW)) extOp [e'])
                  return (APrim cid (ATBit dstSz) PrimExtract [wide, sizeToAExpr (dstSz - 1), aNat 0])
 
-    -- Emit an integer constant at exact width `dstSz`, avoiding VEWConstSym
-    -- negative repeat counts when `dstSz` is symbolic and smaller than the
-    -- literal's bit width.
-    constAtWidth (SizeConst 0) _ =
-        return (ASInt cid (ATBit (SizeConst 0)) (ilDec 0))
+    -- Emit an integer constant at exact width `dstSz`, avoiding negative
+    -- replication counts when `dstSz` is symbolic.
+    constAtWidth (SizeConst 0) _ = return (ASInt cid (ATBit (SizeConst 0)) (ilDec 0))
     constAtWidth (SizeConst w) n =
         let u = n `mod` (1 `shiftL` fromInteger w)
         in  return (ASInt cid (ATBit (SizeConst w)) (ilSizedDec w u))
     constAtWidth dstSz n
-        | n == 0 || n == 1 || n == -1 =
-            return (ASInt cid (ATBit dstSz) (ilDec n))
+        | n == 0 || n == 1 || n == -1 = return (ASInt cid (ATBit dstSz) (ilDec n))
         | n > 1 =
             let k = log2 (n + 1)
             in  if sizeLowerBound sd dstSz >= k
@@ -1339,88 +1316,42 @@ symSizeToAExpr sd cid pos = go
                 else let u = n `mod` (1 `shiftL` fromInteger cw)
                      in  resizeExpr True cw dstSz (ASInt cid (ATBit (SizeConst cw)) (ilSizedDec cw u))
 
-    sumExprs _ []     = internalError "AConv.symSizeToAExpr.sumExprs: empty"
-    sumExprs _ [e]    = return e
-    sumExprs dstSz (e:es) = foldM addTwo e es
-      where
-        addTwo acc x = do
-            acc' <- mkSimple acc
-            x'   <- mkSimple x
-            return (APrim cid (ATBit dstSz) PrimAdd [acc', x'])
-
-    scaleTerm dstSz (atom, coeff) = do
-        ea <- goAtom dstSz atom
-        if coeff == 1
-          then return ea
-          else do
-            ek  <- constAtWidth dstSz coeff >>= mkSimple
-            ea' <- mkSimple ea
-            return (APrim cid (ATBit dstSz) PrimMul [ek, ea'])
-
-    go (SizeConst 0) _ = return (ASInt cid (ATBit (SizeConst 0)) (ilDec 0))
-    go dstSz (SymSize lf) =
-        let ts = termsLF lf
-            c  = constPartLF lf
-            posTerms = [ (a, k)  | (a, k) <- ts, k > 0 ]
-            negTerms = [ (a, -k) | (a, k) <- ts, k < 0 ]
-        in if null ts
-           then constAtWidth dstSz c
-           else do
-             posEs0 <- mapM (scaleTerm dstSz) posTerms
-             negEs0 <- mapM (scaleTerm dstSz) negTerms
-             posEs <- if c > 0
-                      then do ec <- constAtWidth dstSz c
-                              return (posEs0 ++ [ec])
-                      else return posEs0
-             negEs <- if c < 0
-                      then do ec <- constAtWidth dstSz (-c)
-                              return (negEs0 ++ [ec])
-                      else return negEs0
-             case (posEs, negEs) of
-               ([], []) -> constAtWidth dstSz 0
-               (ps, []) -> sumExprs dstSz ps
-               ([], ns) -> do
-                   nSum <- sumExprs dstSz ns >>= mkSimple
-                   return (APrim cid (ATBit dstSz) PrimNeg [nSum])
-               (ps, ns) -> do
-                   pSum <- sumExprs dstSz ps >>= mkSimple
-                   nSum <- sumExprs dstSz ns >>= mkSimple
-                   return (APrim cid (ATBit dstSz) PrimSub [pSum, nSum])
-
-    goAtom dstSz (SAVar v) =
-        resizeExpr False 64 dstSz (ASParam aTSize v)
-    goAtom dstSz (SAMul a b) = do
+    binAt dstSz op a b = do
         ea <- go dstSz a >>= mkSimple
         eb <- go dstSz b >>= mkSimple
-        return (APrim cid (ATBit dstSz) PrimMul [ea, eb])
-    goAtom dstSz (SACDiv a b) = do
-        let num = ssAdd (ssAdd a b) (ssConst (-1))
-            opW = planOpW dstSz False [num, b]
-        en <- go (SizeConst opW) num >>= mkSimple
-        ed <- go (SizeConst opW) b   >>= mkSimple
-        let q = APrim cid (ATBit (SizeConst opW)) PrimQuot [en, ed]
-        resizeExpr False opW dstSz q
-    goAtom dstSz (SAQuot a b) = goDivMod dstSz a b DivQuot
-    goAtom dstSz (SARem  a b) = goDivMod dstSz a b DivRem
-    goAtom dstSz (SADiv  a b) = goDivMod dstSz a b DivFloor
-    goAtom dstSz (SAMod  a b) = goDivMod dstSz a b DivMod
-    goAtom dstSz (SALog2 a) = do
-        let opW = planOpW dstSz False [a]
-        ea <- go (SizeConst opW) a >>= mkSimple
-        let lg = AFunCall (ATBit (SizeConst 32)) cid "$clog2" False [ea]
-        resizeExpr False 32 dstSz lg
-    goAtom dstSz (SAExp2 a) = do
-        let sw = planShiftW a
-        ea  <- go (SizeConst sw) a >>= mkSimple
-        one <- constAtWidth dstSz 1 >>= mkSimple
-        return (APrim cid (ATBit dstSz) PrimSL [one, ea])
-    goAtom dstSz (SAMax a b) = goMinMax dstSz True  a b
-    goAtom dstSz (SAMin a b) = goMinMax dstSz False a b
+        return (APrim cid (ATBit dstSz) op [ea, eb])
+
+    go (SizeConst 0) _ = return (ASInt cid (ATBit (SizeConst 0)) (ilDec 0))
+    go dstSz sz = case normSizeExpr sz of
+      SizeConst n           -> constAtWidth dstSz n
+      SizeVar v             -> resizeExpr False 64 dstSz (ASParam aTSize v)
+      SizeAdd a b           -> binAt dstSz PrimAdd a b
+      SizeSub (SizeConst 0) b -> do
+          eb <- go dstSz b >>= mkSimple
+          return (APrim cid (ATBit dstSz) PrimNeg [eb])
+      SizeSub a b           -> binAt dstSz PrimSub a b
+      SizeMul a b           -> binAt dstSz PrimMul a b
+      SizeDiv a b           -> do
+          let opW = opWidthOf dstSz
+              num = sizeDivNumerator a b
+          en <- go (SizeConst opW) num >>= mkSimple
+          ed <- go (SizeConst opW) b   >>= mkSimple
+          resizeExpr False opW dstSz (APrim cid (ATBit (SizeConst opW)) PrimQuot [en, ed])
+      SizeLog2 a            -> do
+          let opW = opWidthOf dstSz
+          ea <- go (SizeConst opW) a >>= mkSimple
+          resizeExpr False 32 dstSz (mkClog2AExpr (ATBit (SizeConst 32)) cid ea)
+      SizeExp2 a            -> do
+          ea  <- go (SizeConst 32) a >>= mkSimple
+          one <- constAtWidth dstSz 1 >>= mkSimple
+          return (APrim cid (ATBit dstSz) PrimSL [one, ea])
+      SizeMax a b           -> goMinMax dstSz True  a b
+      SizeMin a b           -> goMinMax dstSz False a b
 
     goMinMax dstSz isMax a b = do
         let needSigned = not (isNonNeg a && isNonNeg b)
-            opW  = planOpW dstSz needSigned [a, b]
-            opTy = ATBit (SizeConst opW)
+            opW   = opWidthOf dstSz
+            opTy  = ATBit (SizeConst opW)
             cmpOp = if needSigned then PrimSLT else PrimULT
         ea  <- go (SizeConst opW) a >>= mkSimple
         eb  <- go (SizeConst opW) b >>= mkSimple
@@ -1429,62 +1360,6 @@ symSizeToAExpr sd cid pos = go
                   then APrim cid opTy PrimIf [cmp, eb, ea]
                   else APrim cid opTy PrimIf [cmp, ea, eb]
         resizeExpr needSigned opW dstSz res
-
-    goDivMod dstSz a b kind = do
-        let needSigned = not (isNonNeg a && isPos b)
-            opW  = planOpW dstSz needSigned [a, b]
-            opTy = ATBit (SizeConst opW)
-        ea <- go (SizeConst opW) a >>= mkSimple
-        eb <- go (SizeConst opW) b >>= mkSimple
-        if not needSigned
-          then let op = case kind of
-                          DivQuot  -> PrimQuot
-                          DivFloor -> PrimQuot
-                          DivRem   -> PrimRem
-                          DivMod   -> PrimRem
-               in  resizeExpr False opW dstSz (APrim cid opTy op [ea, eb])
-          else do
-            let zero = ASInt cid opTy (ilSizedDec opW 0)
-                one  = ASInt cid opTy (ilSizedDec opW 1)
-            aNeg     <- mkSimple (APrim cid aTBool PrimSLT [ea, zero])
-            bNeg     <- mkSimple (APrim cid aTBool PrimSLT [eb, zero])
-            negA     <- mkSimple (APrim cid opTy PrimNeg [ea])
-            negB     <- mkSimple (APrim cid opTy PrimNeg [eb])
-            absA     <- mkSimple (APrim cid opTy PrimIf [aNeg, negA, ea])
-            absB     <- mkSimple (APrim cid opTy PrimIf [bNeg, negB, eb])
-            sameSign <- mkSimple (APrim cid aTBool PrimEQ [aNeg, bNeg])
-            diffSign <- mkSimple (APrim cid aTBool PrimBNot [sameSign])
-            res <- case kind of
-              DivQuot -> do
-                uQ   <- mkSimple (APrim cid opTy PrimQuot [absA, absB])
-                negQ <- mkSimple (APrim cid opTy PrimNeg [uQ])
-                return (APrim cid opTy PrimIf [diffSign, negQ, uQ])
-              DivRem -> do
-                uR   <- mkSimple (APrim cid opTy PrimRem [absA, absB])
-                negR <- mkSimple (APrim cid opTy PrimNeg [uR])
-                return (APrim cid opTy PrimIf [aNeg, negR, uR])
-              DivFloor -> do
-                uQ   <- mkSimple (APrim cid opTy PrimQuot [absA, absB])
-                uR   <- mkSimple (APrim cid opTy PrimRem  [absA, absB])
-                negQ <- mkSimple (APrim cid opTy PrimNeg [uQ])
-                q    <- mkSimple (APrim cid opTy PrimIf [diffSign, negQ, uQ])
-                rZ   <- mkSimple (APrim cid aTBool PrimEQ [uR, zero])
-                rNZ  <- mkSimple (APrim cid aTBool PrimBNot [rZ])
-                adj  <- mkSimple (APrim cid aTBool PrimBAnd [diffSign, rNZ])
-                qM1  <- mkSimple (APrim cid opTy PrimSub [q, one])
-                return (APrim cid opTy PrimIf [adj, qM1, q])
-              DivMod -> do
-                uR   <- mkSimple (APrim cid opTy PrimRem [absA, absB])
-                negR <- mkSimple (APrim cid opTy PrimNeg [uR])
-                r    <- mkSimple (APrim cid opTy PrimIf [aNeg, negR, uR])
-                rZ   <- mkSimple (APrim cid aTBool PrimEQ [uR, zero])
-                rNZ  <- mkSimple (APrim cid aTBool PrimBNot [rZ])
-                adj  <- mkSimple (APrim cid aTBool PrimBAnd [diffSign, rNZ])
-                rPB  <- mkSimple (APrim cid opTy PrimAdd [r, eb])
-                return (APrim cid opTy PrimIf [adj, rPB, r])
-            resizeExpr True opW dstSz res
-
-data SymDivKind = DivQuot | DivRem | DivFloor | DivMod
 
 -- Collect numeric type-operator domain requirements (TSub a >= b, TDiv b >= 1,
 -- TLog a >= 1, 0 <= TExp a <= 62) from IModule ITypes BEFORE aTypeConv lowers

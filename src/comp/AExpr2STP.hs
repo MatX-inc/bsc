@@ -28,7 +28,7 @@ import Prim
 import IntLit
 import ASyntax
 import ASyntaxUtil(aAnds)
-import SizeDomain(SizeDomain)
+import SizeDomain(ReqDomain)
 import VModInfo(VModInfo)
 import PFPrint
 import Util(itos, map_insertMany, makePairs)
@@ -50,7 +50,7 @@ traceConv = "-trace-smt-conv" `elem` progArgs
 
 -- -------------------------
 
-initSState :: String -> Flags -> Bool -> SizeDomain ->
+initSState :: String -> Flags -> Bool -> ReqDomain ->
               [ADef] -> [AVInst] -> [RuleTriple] -> IO SState
 initSState str flags doHardFail sd ds avis rs = do
   ctx <- S.mkContext
@@ -317,7 +317,7 @@ data SState =
                context       :: S.Context,
                --flags         :: Flags,
                hardFail      :: Bool,
-               sizeDomain    :: SizeDomain,
+               sizeDomain    :: ReqDomain,
                symWidths     :: M.Map ASize (Integer, Integer),
 
                defMap        :: M.Map AId ADef,

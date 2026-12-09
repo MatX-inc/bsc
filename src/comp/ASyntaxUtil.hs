@@ -69,7 +69,7 @@ isConst _ = False
 isConstOrSizeParamExpr :: S.Set AId -> AExpr -> Bool
 isConstOrSizeParamExpr _     e | isConst e = True
 isConstOrSizeParamExpr spset (ASParam _ i) = S.member i spset
-isConstOrSizeParamExpr spset (AFunCall _ _ "$clog2" False es) =
+isConstOrSizeParamExpr spset (AFunCall _ _ fn False es) | fn == clog2FunName =
     all (isConstOrSizeParamExpr spset) es
 isConstOrSizeParamExpr spset (APrim _ _ _ es) =
     all (isConstOrSizeParamExpr spset) es

@@ -42,7 +42,7 @@ import InlineReg
 import BackendNamingConventions(isInlinedRegInst, isInoutConnect)
 import ForeignFunctions(ForeignFuncMap, mkDPIDeclarations, getDPIInstantiations)
 import qualified GraphWrapper as G
-import SizeDomain(SatResult(..), mkSizeDomainFromReqs, solveSizeDomain, sizeLowerBound)
+import SizeDomain(SatResult(..), mkReqDomain, solveReqDomain, reqLowerBound)
 
 --import Debug.Trace
 --import Util(traces)
@@ -458,9 +458,9 @@ aVerilog errh flags pps aspack ffmap =
         -- XXX might be good to allow the user to specify a default
 
         sizeParamIds = aspkgSizeParams aspack
-        sizeDomainForDefaults = mkSizeDomainFromReqs sizeParamIds (aspkg_size_reqs aspack)
+        sizeDomainForDefaults = mkReqDomain sizeParamIds (aspkg_size_reqs aspack)
         defaultSizeMap =
-            case solveSizeDomain sizeDomainForDefaults of
+            case solveReqDomain sizeDomainForDefaults of
               SatWitness m -> m
               _            -> M.empty
 
@@ -477,7 +477,7 @@ aVerilog errh flags pps aspack ffmap =
                                                      systemVerilogOutput flags)
                                       ATReal -> (Nothing, VEReal 0.0, False)
                                       ATAbstract c [] | c == i ->
-                                          let fallbackVal = max 1 (sizeLowerBound sizeDomainForDefaults (SizeVar i))
+                                          let fallbackVal = max 1 (reqLowerBound sizeDomainForDefaults (SizeVar i))
                                               defVal = M.findWithDefault fallbackVal i defaultSizeMap
                                           in  (Just (VEConst 63, VEConst 0),
                                                sizeToVExpr (SizeConst defVal), False)
@@ -1620,7 +1620,7 @@ isConstVE ps (VEIf e1 e2 e3) = isConstVE ps e1 &&
 isConstVE ps (VEVar vid) = (vidToId vid `elem` ps)
 isConstVE ps (VEIndex vid idx) = isConstVE ps (VEVar vid) &&
                                  isConstVE ps idx
-isConstVE ps (VEFctCall (VId "$clog2" _ _) es) = all (isConstVE ps) es
+isConstVE ps (VEFctCall (VId fn _ _) es) | fn == clog2FunName = all (isConstVE ps) es
 isConstVE _ (VEFctCall {}) = False
 isConstVE _ (VEMacro {}) = True
 

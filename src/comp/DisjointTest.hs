@@ -25,7 +25,7 @@ import ASyntaxUtil(AExprs(..), aAnd)
 import Pragma
 
 import VModInfo(VModInfo)
-import SizeDomain(SizeDomain)
+import SizeDomain(ReqDomain)
 import AExpr2Util(getMethodOutputPorts)
 --import Debug.Trace(trace)
 
@@ -47,7 +47,7 @@ data DisjointTestState = DTS_Yices DSupportMap Yices.YState
 -- -------------------------
 
 initDisjointTestState ::
-    String -> ErrorHandle -> Flags -> SizeDomain ->
+    String -> ErrorHandle -> Flags -> ReqDomain ->
     [ADef] -> [AVInst] -> [(ARuleId, [AExpr], Maybe ARuleId)] ->
     IO DisjointTestState
 initDisjointTestState str errh flags sd ds avis rs = do
