@@ -841,6 +841,24 @@ using the {\tt sim load} command.  For convenience, a wrapper script
 is generated along with the {\bf\tt .so} file which automates loading
 and execution of the simulation model.
 
+A synthesized module with size parameters (numeric type parameters; see
+the BSV Reference Guide) is compiled once to a single template {\bf\tt .ba}
+file.  When the design is linked, BSC specializes the module for each
+distinct combination of sizes at which the design instantiates it,
+checking the module's numeric requirements (error G0140) and generating
+C++ files for each copy.  The copies are named after the module and its
+sizes: a module {\bf\tt mkLeaf} instantiated with sizes 8 and 32 produces
+{\bf\tt mkLeaf\_s\_8.h}, {\bf\tt mkLeaf\_s\_8.cxx},
+{\bf\tt mkLeaf\_s\_32.h}, and {\bf\tt mkLeaf\_s\_32.cxx}.  If a generated
+{\bf\tt <mod>\_s\_<sizes>} name collides with an existing module,
+primitive, or another template specialization, BSC reports error G0145.
+Under \te{-sim -c}, standalone code generation for a template module is
+skipped (with an informational message), and running \te{-sim -c} on a
+non-template parent emits the parent together with any reachable
+specializations.  The top-level module of a Bluesim simulation cannot have
+size parameters (error G0143); instantiate it inside a non-parameterized
+wrapper module that fixes its sizes.
+
 If you want to see all the \te{CAN\_FIRE} and \te{WILL\_FIRE} signals,
 you must specify the \te{-keep-fires} flag (described in Section
 \ref{flag-keep-fires})  when compiling and linking
@@ -1590,7 +1608,11 @@ Section \ref{sec-link}.  When linking you must specify the
 top-level module with the {\bf\tt -e} flag.  The name following the
 flag must be the name of  a BSV module and only one module can be
 specified.   You must also specify the back end with either the
-{\bf\tt -sim}   or {\bf\tt -verilog} flag.
+{\bf\tt -sim}   or {\bf\tt -verilog} flag.  For Bluesim, the top-level
+module cannot have module arguments or value parameters (error G0099) or
+size parameters (error G0143).  For Verilog simulation, a top-level module
+with parameters or size parameters is simulated using its parameters'
+default values.
 
 For example, to link for Bluesim:
 \begin{centerboxverbatim}
@@ -3440,6 +3462,65 @@ module mkMod(busId,
 \end{centerboxverbatim}
 
 Parameters generated in this way have a default value of 0.
+
+A module may also be polymorphic in numeric types (sizes), as long as no
+other type variables remain in its type.  When such a module is
+synthesized, each numeric type parameter becomes a Verilog parameter, and
+the widths of its ports are Verilog expressions over those parameters.
+For example:
+
+\begin{centerboxverbatim}
+interface Pair #(numeric type a_w, numeric type b_w);
+   method Action put(Bit#(a_w) a, Bit#(b_w) b);
+   method Bit#(TAdd#(a_w, b_w)) both;
+endinterface
+
+(* synthesize *)
+module mkPair (Pair#(a_w, b_w));
+   Reg#(Bit#(a_w)) ra <- mkReg(0);
+   Reg#(Bit#(b_w)) rb <- mkReg(0);
+   method Action put(Bit#(a_w) a, Bit#(b_w) b);
+      ra <= a;
+      rb <= b;
+   endmethod
+   method Bit#(TAdd#(a_w, b_w)) both = {ra, rb};
+endmodule
+\end{centerboxverbatim}
+
+synthesizes to a Verilog module with parameters {\bf\tt a\_w} and
+{\bf\tt b\_w}:
+
+\begin{centerboxverbatim}
+// Size parameter requirements:
+//   a_w >= 1 (hardware primitive width must be at least 1 bit)
+//   b_w >= 1 (hardware primitive width must be at least 1 bit)
+module mkPair(CLK, RST_N, put_a, put_b, EN_put, RDY_put, both, RDY_both);
+  parameter a_w = 1;
+  parameter b_w = 1;
+  input  CLK;
+  input  RST_N;
+
+  // action method put
+  input  [a_w - 1 : 0] put_a;
+  input  [b_w - 1 : 0] put_b;
+  input  EN_put;
+  output RDY_put;
+
+  // value method both
+  output [a_w + b_w - 1 : 0] both;
+  output RDY_both;
+  ...
+\end{centerboxverbatim}
+
+Each size parameter receives a minimal admissible default value satisfying
+the module's recorded numeric requirements (listed under
+{\bf\tt Size parameter requirements:} in the generated Verilog header).
+When BSC instantiates the module from another synthesized module, it
+supplies the sizes, for example {\bf\tt mkPair \#(.a\_w(32'd8),
+.b\_w(32'd4))}, and checks all recorded numeric requirements at the
+instantiation site (error G0140).  The BSV Reference Guide describes which
+constructs can be used in a size-parameterized module and which
+requirements are enforced.
 
 % -----
 

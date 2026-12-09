@@ -161,6 +161,18 @@ only three things differ between the runs, and all are neutralized:
 `check_block_codegen_modules` (`testsuite/config/unix.exp`) enforces it: it
 rebuilds every multi-module test's submodules with `-c` and byte-compares.
 
+Size-parameterized modules compile once to a template `.ba` file and are
+specialized per concrete size tuple (`<mod>_s_<sizes>`) during `SimExpand`:
+* Running `-sim -c` directly on a template `.ba` prints an informational
+  message and skips standalone code generation (no concrete widths exist yet).
+* Running `-sim -c` on a non-template module writes that module's block files
+  together with the block-form files for any reachable `<child>_s_<sizes>`
+  specializations so the parent's C++ compiles standalone and reuses cleanly
+  at `-e` link time.
+* `codeGenOptionDescr` records specialization provenance (`spec-<tmpl>(...)`)
+  from `sp_spec_of`/`sb_spec_of`, so `isStale` never reuses an unrelated or
+  stale `.o` file that happens to share the same `<mod>_s_<sizes>` name.
+
 ### Bluetcl
 
 * [Support for reflection in BSC](https://groups.io/g/b-lang-discuss/message/513)

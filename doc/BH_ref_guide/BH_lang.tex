@@ -3366,12 +3366,22 @@ Here is some {\veri} code that is one possible implementation of the definition:
 % ----------------------------------------------------------------
 
 \subsection{Generated {\veri}}
+\label{sec-gen-veri}
 
 The {\BH} compiler can generate {\veri} code (a module) for a
 {\BH} module definition.  The type of the interface for the module
 has to obey certain restrictions so that it can be converted to wires.
 
-\tbd{Accurately describe restrictions.}
+The module's type may be polymorphic in numeric types (type variables of
+kind \te{\#}), but in no other types, and its context may contain only the
+numeric classes \te{Add}, \te{Mul}, \te{Div}, \te{Log}, \te{Max},
+\te{Min}, and \te{NumEq}.  Each numeric type variable becomes a {\veri}
+parameter, and port widths are {\veri} expressions over these parameters.
+The {\BSV} Reference Guide (section ``Type Polymorphism'' under
+``Synthesizing Modules'') describes what such a module may contain, how
+numeric requirements are recorded and checked (errors G0140--G0145), and
+how Bluesim specializes templates at link time; the rules are the same
+for {\BH}.
 
 The interface type (of the designated module) will be ``mangled'' by
 the {\BH} compiler to generate an interface that obeys the
@@ -3707,7 +3717,9 @@ The syntax is:
 \gram{veriProp}{\term{noReady} ~ \alt ~ \term{alwaysEnabled}}
 
 This will tell the compiler to generate {\veri} modules for the named
-module when it is doing code generation.
+module when it is doing code generation.  The named module may be
+polymorphic in numeric types; see Section {\ref{sec-gen-veri}} for the
+restrictions on its type.
 
 Some properties of the generated code can be specified as well:
 \begindescrlist{xxxxxxx}
