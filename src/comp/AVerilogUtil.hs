@@ -1161,10 +1161,7 @@ updateArgPosition pos arg = arg
 
 
 isNotZeroSized :: AType -> Bool
-isNotZeroSized atb@(ATBit {}) = 0 /= atb_size atb
-isNotZeroSized (ATTuple ts)   = any isNotZeroSized ts
-isNotZeroSized atb@(ATAbstract { ata_sizes = [n]}) = 0 /= n
-isNotZeroSized _                  = True
+isNotZeroSized = isNonZeroSizedAType
 
 vSize :: AType -> Maybe VRange
 vSize (ATBit 1) = Nothing

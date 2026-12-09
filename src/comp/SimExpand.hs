@@ -29,7 +29,7 @@ import Wires(WireProps(..), ClockDomain)
 import Pragma(PProp(..), isAlwaysEn, isEnWhenRdy, RulePragma(..),
               getDefaultClockArg, getDefaultResetArg)
 import ASyntax
-import ASyntaxUtil(aSubst, findAExprs, exprFold, argInputPorts, mapAExprs, aType)
+import ASyntaxUtil(aSubst, findAExprs, exprFold, argInputPorts, mapAExprs, aType, isNonZeroSizedAType)
 import AScheduleInfo
 import AUses(MethodId(..))
 import Params(isConstAExpr)
@@ -2322,11 +2322,7 @@ dropNonPrimZeroWidthArgs inst_map defs rules iface =
           Just avi -> isPrimitiveModule (getVNameString (vName (avi_vmi avi)))
           Nothing  -> False
 
-    isNonZeroType (ATBit 0)    = False
-    isNonZeroType (ATTuple ts) = any isNonZeroType ts
-    isNonZeroType _            = True
-
-    isNonZeroArg = isNonZeroType . aType
+    isNonZeroArg = isNonZeroSizedAType . aType
 
     dropArgs obj args =
         let args0 = map dropExpr args

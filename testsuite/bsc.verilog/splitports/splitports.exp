@@ -437,4 +437,33 @@ if { ($ctest == 1) && ($systemctest == 1) } {
     find_regexp mkScSplit_systemc.cxx {bs_convert_wide_to_sysc<sc_bv<8 > >}
     find_regexp mkScSplit_systemc.cxx {bs_convert_wide_to_sysc<bool >}
     create_systemc_objects_fail_error mkScMultiOut.ba mkScMultiOut S0064
+    create_systemc_objects_fail_error mkScWideMultiOut.ba mkScWideMultiOut S0064
+    find_regexp mkScWideMultiOut.bsc-ccomp-out {multi-port SplitPorts results are not supported}
+}
+
+# Bluetcl `sim get` on <= 64-bit WideData (ATTuple) Bluesim method ports
+if { $ctest == 1 } {
+    compile_object_pass ZeroWidthSimGet.bsv sysZeroWidthSimGet
+    link_objects_pass {sysZeroWidthSimGet mkZeroWidthSimGetDut} sysZeroWidthSimGet
+    sim_output sysZeroWidthSimGet "-f ZeroWidthSimGet.cmd"
+    copy sysZeroWidthSimGet.out ZeroWidthSimGet.out
+    compare_file ZeroWidthSimGet.out ZeroWidthSimGet.out.expected
+}
+
+# Dropped concrete Bit#(0) method ports must not clash with real ports, CLK, or keywords
+test_c_veri_bsv ZeroWidthPortClash
+
+# Bit#(0) method results and arguments preserve implicit conditions across synthesis boundaries
+test_c_veri_bsv ZeroWidthImpCond
+if { $vtest == 1 } {
+    find_regexp mkZeroFifo.v {assign RDY_first = f\$EMPTY_N ;}
+}
+
+# Folding concrete Bit#(0) value-method reads drops BVI schedule conflicts uniformly
+if { $vtest == 1 } {
+    compile_verilog_pass ZeroWidthSchedFold.bsv sysZeroWidthSchedFold {-show-schedule}
+    find_regexp sysZeroWidthSchedFold.sched {Rule: ra\nPredicate: True\nBlocking rules: \(none\)}
+    link_verilog_pass {sysZeroWidthSchedFold.v VZeroSchedLeaf.v} sysZeroWidthSchedFold
+    sim_verilog sysZeroWidthSchedFold
+    check_verilog_output sysZeroWidthSchedFold.out sysZeroWidthSchedFold.out.expected ""
 }

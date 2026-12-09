@@ -383,7 +383,7 @@ getPortInfo pps aif =
                   return (fst e)
         args = aIfaceArgs aif
         ps   = map fst (vfMethodArgPorts vfi)
-        ins  = [ (t,i,vn) | ((i,t),vn) <- zip args ps, aSize t > 0 ]
+        ins  = [ (t,i,vn) | ((i,t),vn) <- zip args ps, isNonZeroSizedAType t ]
         rt   = aIfaceResType aif
         -- A value method has at most one result.  In Bluesim that whole value
         -- is returned directly, so when the Verilog output is split across
@@ -391,8 +391,8 @@ getPortInfo pps aif =
         -- port (skipping dropped 0-bit tuple fields so the port name matches
         -- the surviving Verilog port).
         retPorts = case rt of
-                     ATTuple ts -> [ vn | (t, (vn, _)) <- zip ts (vf_outputs vfi), aSize t > 0 ]
-                     _          -> [ vn | (vn, _) <- vf_outputs vfi, aSize rt > 0 ]
+                     ATTuple ts -> [ vn | (t, (vn, _)) <- zip ts (vf_outputs vfi), isNonZeroSizedAType t ]
+                     _          -> [ vn | (vn, _) <- vf_outputs vfi, isNonZeroSizedAType rt ]
         ret  = case retPorts of
                  (vn : _) -> Just (rt, vn)
                  []       -> Nothing

@@ -3890,12 +3890,6 @@ addMVPortType :: Maybe VPort -> IType -> Maybe (String, IType)
 addMVPortType Nothing _ = Nothing
 addMVPortType (Just (vn,_)) t = Just (getVNameString vn, t)
 
-isSizeZero :: AType -> Bool
-isSizeZero (ATBit sz) = (sz == 0)
-isSizeZero (ATAbstract c [sz]) | (c `qualEq` idInout_) = (sz == 0)
-isSizeZero _          = False
-
-
 getPortsModArgParam :: Id -> AType -> VName -> PortArgInfo
 getPortsModArgParam i t vn = (PAParam i t (getVNameString vn))
 
@@ -3903,7 +3897,7 @@ getPortsModArgPort ::
     M.Map VName IType ->
     Id -> AType -> VPort -> Maybe Id -> Maybe Id -> [PortArgInfo]
 getPortsModArgPort ptmap i t (vn,_) mclk mrst =
-    if (isSizeZero t)
+    if (isZeroSizedAType t)
     then []
     else [PAPort i t (getVNameType ptmap vn) mclk mrst]
 
@@ -3982,12 +3976,12 @@ getPortsIfcMethod ptmap fId methId mult mClk mRst args ins outs mEn mRdy =
     let
         -- get the port-type pair for an argument
         getPortsArg (mi, bit_type) (vn, _) =
-            if (isSizeZero bit_type)
+            if (isZeroSizedAType bit_type)
             then []
             else [(mi, bit_type, getVNameType ptmap vn)]
         -- get the port-type pair for the output
         getPortsOut ((vn, _), bit_type) =
-            if (isSizeZero bit_type)
+            if (isZeroSizedAType bit_type)
             then Nothing
             else
             -- XXX since IExpand is not recording types for rdy methods
@@ -4057,7 +4051,7 @@ getPortsIfcInout ::
     M.Map VName IType ->
     Id -> Id -> AType -> VName -> Maybe Id -> Maybe Id -> [PortIfcInfo]
 getPortsIfcInout ptmap fId i t vn mclk mrst =
-    if (isSizeZero t)
+    if (isZeroSizedAType t)
     then []
     else [PIInout fId i t (getVNameType ptmap vn) mclk mrst]
 

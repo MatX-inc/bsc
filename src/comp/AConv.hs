@@ -456,11 +456,6 @@ aMethodArgExpr :: IExpr a -> M AExpr
 aMethodArgExpr e | iGetType e == itPrimUnit = return $ ATuple (ATTuple []) []
 aMethodArgExpr e = aSExpr e
 
-isZeroSizedBitType :: AType -> Bool
-isZeroSizedBitType (ATBit 0)    = True
-isZeroSizedBitType (ATTuple ts) = all isZeroSizedBitType ts
-isZeroSizedBitType _            = False
-
 aZeroExpr :: Id -> AType -> AExpr
 aZeroExpr i t@(ATTuple ts) = ATuple t (map (aZeroExpr i) ts)
 aZeroExpr i t              = ASInt i t (ilDec 0)
@@ -570,7 +565,7 @@ aExpr e@(IAps (ICon i (ICForeign { fName = name, isC = False, foports = (Just op
                  then dropGenSuffixId i
                  else i
         --traceM("AFunCall2: " ++ name)
-        if isZeroSizedBitType t
+        if isZeroSizedAType t
           then return $ aZeroExpr i' t
           else return $ ANoInlineFunCall t i'
                           (ANoInlineFun name ns ops Nothing) es'
@@ -605,7 +600,7 @@ aExpr e@(ICon i (ICForeign { iConType = t, fName = name, isC = False, foports = 
                  then dropGenSuffixId i
                  else i
         --traceM("AFunCall4: " ++ name)
-        if isZeroSizedBitType at
+        if isZeroSizedAType at
           then return $ aZeroExpr i' at
           else return $ ANoInlineFunCall at i'
                           (ANoInlineFun name [] ops Nothing) []
@@ -686,7 +681,7 @@ aSelExpr sels (ICon i (ICStateVar { }) : es)
   i' <- transId i
   es' <- mapM aMethodArgExpr es
   let idx = toInteger $ length (filter ((== idPrimSnd) . fst) pfx)
-  if isZeroSizedBitType atype
+  if isZeroSizedAType atype
     then return $ aZeroExpr i atype
     else return $ ATupleSel atype (AMethCall atypeTup i' m es') (idx + 1)
 
@@ -706,13 +701,13 @@ aSelExpr sels base@(ICon i (ICStateVar { }) : es)
   case pfx of
     -- bare ActionValue output.
     -- Defensively fold zero-width results (including all-zero tuples).
-    [] -> return $ if isZeroSizedBitType atypeTup
+    [] -> return $ if isZeroSizedAType atypeTup
                    then aZeroExpr i atypeTup
                    else meth
     -- a port selected from a tuple-returning ActionValue method
     ((_, atype) : _) -> do
       let idx = toInteger $ length (filter ((== idPrimSnd) . fst) pfx)
-      return $ if isZeroSizedBitType atype
+      return $ if isZeroSizedAType atype
                then aZeroExpr i atype
                else ATupleSel atype meth (idx + 1)
 
@@ -721,7 +716,7 @@ aSelExpr [(m, atype)] (ICon i (ICStateVar { }) : es) = do
   i' <- transId i
   -- one AExpr per source argument; SplitPorts args are ATuple AExprs
   args <- mapM aMethodArgExpr es
-  if isZeroSizedBitType atype
+  if isZeroSizedAType atype
     then return $ aZeroExpr i atype
     else return $ AMethCall atype i' m args
 
@@ -743,7 +738,7 @@ aSelExpr sels@(_:_) [fcall]
     | all ((\ s -> s == idPrimFst || s == idPrimSnd) . fst) sels
     , isForeignFunCall fcall = do
   let (selId, atype) = headOrErr "AConv.aSelExpr: foreign sel" sels
-  if isZeroSizedBitType atype
+  if isZeroSizedAType atype
     then return $ aZeroExpr selId atype
     else do
       fcall' <- aExpr fcall

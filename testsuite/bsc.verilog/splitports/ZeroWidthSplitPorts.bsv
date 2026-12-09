@@ -33,6 +33,11 @@ typedef struct {
    Bit#(32) word;
 } ZeroPlus32 deriving (Bits, Eq);
 
+typedef struct {
+   Vector#(2, Bit#(0)) z;
+   Bit#(8)             x;
+} DeepZeroVec deriving (Bits, Eq);
+
 (* noinline *)
 function ShallowSplit#(AddrData) fnSplitAddrData(ShallowSplit#(AddrData) req);
    AddrData x = unShallowSplit(req);
@@ -65,9 +70,14 @@ interface ZeroWidthSplitIfc;
    method Action putSplitVecs(SplitVector#(0, Bit#(8)) emptyV,
                               SplitVector#(3, Bit#(0)) zeroV,
                               Bit#(8) tail);
+   method Action putZeroVecOnly(SplitVector#(3, Bit#(0)) zeroV);
+   method SplitVector#(3, Bit#(0)) getZeroVec;
+   method Action putDeepZeroVec(DeepSplit#(DeepZeroVec) d);
+   method ActionValue#(ShallowSplit#(MidZero)) avMidZero(ShallowSplit#(MidZero) req);
    method Bit#(8) getAfterAllZero;
    method Bit#(8) getAvAllZeroState;
    method Bit#(8) getVecTail;
+   method Bit#(8) getDeepVecX;
 endinterface
 
 (* synthesize *)
@@ -79,6 +89,8 @@ module mkZeroWidthSplitSub(ZeroWidthSplitIfc);
    Reg#(DeepAddrData) rDeep   <- mkReg(DeepAddrData { tag: 0, payload: AddrData { addr: 0, data: 0 } });
    Reg#(ZeroPlus32)   rZ32    <- mkReg(ZeroPlus32 { z: 0, word: 0 });
    Reg#(Bit#(8))      rTail   <- mkReg(0);
+   Reg#(Vector#(3, Bit#(0))) rZVec <- mkRegU;
+   Reg#(Bit#(8))      rDeepVX <- mkReg(0);
 
    method Action putAddrData(ShallowSplit#(AddrData) req);
       rAD <= unShallowSplit(req);
@@ -137,9 +149,23 @@ module mkZeroWidthSplitSub(ZeroWidthSplitIfc);
       rTail <= tail;
    endmethod
 
+   method Action putZeroVecOnly(SplitVector#(3, Bit#(0)) zeroV) = noAction;
+
+   method SplitVector#(3, Bit#(0)) getZeroVec = tagged SplitVector rZVec;
+
+   method Action putDeepZeroVec(DeepSplit#(DeepZeroVec) d);
+      rDeepVX <= unDeepSplit(d).x;
+   endmethod
+
+   method ActionValue#(ShallowSplit#(MidZero)) avMidZero(ShallowSplit#(MidZero) req);
+      MidZero m = unShallowSplit(req);
+      return tagged ShallowSplit (MidZero { hi: m.hi + 8'h01, mid: 0, lo: m.lo + 4'h1 });
+   endmethod
+
    method getAfterAllZero   = rAfter;
    method getAvAllZeroState = rAvAZ;
    method getVecTail        = rTail;
+   method getDeepVecX       = rDeepVX;
 endmodule
 
 (* synthesize *)
@@ -147,6 +173,8 @@ module sysZeroWidthSplitPorts();
    ZeroWidthSplitIfc sub <- mkZeroWidthSplitSub;
    Reg#(Bit#(3)) step <- mkReg(0);
    Reg#(Bool) flag    <- mkReg(False);
+   Reg#(Vector#(3, Bit#(0))) regZVec <- mkRegU;
+   Reg#(DeepZeroVec) regDeepZV <- mkReg(DeepZeroVec { z: replicate(0), x: 8'h6d });
 
    rule r0 (step == 0);
       sub.putAddrData(tagged ShallowSplit (AddrData { addr: 0, data: 8'ha5 }));
@@ -155,7 +183,9 @@ module sysZeroWidthSplitPorts();
       let _az <- sub.avAllZero(8'h42);
       sub.putDeep(tagged DeepSplit (DeepAddrData { tag: 0, payload: AddrData { addr: 0, data: 8'h91 } }));
       sub.putZero32(tagged ShallowSplit (ZeroPlus32 { z: 0, word: 32'hdeadbeef }));
-      sub.putSplitVecs(tagged SplitVector nil, tagged SplitVector replicate(0), 8'h5b);
+      sub.putSplitVecs(tagged SplitVector nil, tagged SplitVector regZVec, 8'h5b);
+      sub.putZeroVecOnly(tagged SplitVector regZVec);
+      sub.putDeepZeroVec(tagged DeepSplit regDeepZV);
       step <= 1;
    endrule
 
@@ -165,6 +195,7 @@ module sysZeroWidthSplitPorts();
       AllZeroStruct _ = unShallowSplit(sub.getAllZero);
       DeepAddrData dp = unDeepSplit(sub.getDeep);
       ZeroPlus32 z32  = unShallowSplit(sub.getZero32);
+      Vector#(3, Bit#(0)) zv = unSplitVector(sub.getZeroVec);
 
       AddrData fnAd    = unShallowSplit(fnSplitAddrData(tagged ShallowSplit (AddrData { addr: 0, data: 8'h23 })));
       ZeroPlus32 fnZ32 = unShallowSplit(fnSplitAllZeroArg(tagged ShallowSplit (AllZeroStruct { z1: 0, z2: 0 }), 8'h78));
@@ -173,9 +204,9 @@ module sysZeroWidthSplitPorts();
       let avResS <- sub.avAddrData(tagged ShallowSplit (AddrData { addr: 0, data: 8'h60 }));
       AddrData avRes = unShallowSplit(avResS);
 
-      $display("step1: ad=%02h mz=%02h_%01h after=%02h avAZ=%02h deep=%02h z32=%08h tail=%02h",
+      $display("step1: ad=%02h mz=%02h_%01h after=%02h avAZ=%02h deep=%02h z32=%08h tail=%02h dvx=%02h zv0=%0d",
                ad.data, mz.hi, mz.lo, sub.getAfterAllZero, sub.getAvAllZeroState,
-               dp.payload.data, z32.word, sub.getVecTail);
+               dp.payload.data, z32.word, sub.getVecTail, sub.getDeepVecX, zv[0]);
       $display("step1: avAd=%02h fnAd=%02h fnZ32=%08h", avRes.data, fnAd.data, fnZ32.word);
       step <= 2;
    endrule
@@ -190,9 +221,23 @@ module sysZeroWidthSplitPorts();
       step <= 3;
    endrule
 
-   rule r3 (step == 3);
+   // Conditional ActionValue returning <= 64-bit ATTuple results (both
+   // 1 real field + Bit#(0) and 2 real fields + Bit#(0))
+   rule r2b (step == 3 || step == 4);
+      if (flag) begin
+         let av1 <- sub.avAddrData(tagged ShallowSplit (AddrData { addr: 0, data: 8'h30 }));
+         let av2 <- sub.avMidZero(tagged ShallowSplit (MidZero { hi: 8'h40, mid: 0, lo: 4'h5 }));
+         AddrData a1 = unShallowSplit(av1);
+         MidZero  m2 = unShallowSplit(av2);
+         $display("condAV: av1=%02h av2=%02h_%01h", a1.data, m2.hi, m2.lo);
+      end
+      flag <= !flag;
+      step <= step + 1;
+   endrule
+
+   rule r3 (step == 5);
       AddrData ad = unShallowSplit(sub.getAddrData);
-      $display("step3: ad=%02h after=%02h", ad.data, sub.getAfterAllZero);
+      $display("step5: ad=%02h after=%02h", ad.data, sub.getAfterAllZero);
       $finish(0);
    endrule
 endmodule

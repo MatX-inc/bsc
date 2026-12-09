@@ -59,3 +59,19 @@ module mkScMultiOut(ScMultiOutIfc);
    method ShallowSplit#(TwoFields) getTwo =
       tagged ShallowSplit (TwoFields { hi: r[11:8], lo: r[7:0] });
 endmodule
+
+typedef struct {
+   Bit#(4)  a;
+   Bit#(72) b;
+} WideTwoFields deriving (Bits, Eq);
+
+interface ScWideMultiOutIfc;
+   (* always_ready *)
+   method ShallowSplit#(WideTwoFields) getTwo;
+endinterface
+
+(* synthesize *)
+module mkScWideMultiOut(ScWideMultiOutIfc);
+   Reg#(WideTwoFields) r <- mkReg(WideTwoFields { a: 4'h3, b: 72'h5a });
+   method ShallowSplit#(WideTwoFields) getTwo = tagged ShallowSplit r;
+endmodule

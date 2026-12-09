@@ -34,9 +34,9 @@ checkSystemCIfc errh flags sim_system = do
         path_desc = ppReadable pathinfo
         path_err = (noPosition,ESystemCWrapperComboPaths path_desc)
     when (not (null paths)) $ bsError errh [path_err]
-    let hasNonZeroArgs m           = any ((> 0) . aSize . snd) (aIfaceArgs m)
+    let hasNonZeroArgs m           = any (isNonZeroSizedAType . snd) (aIfaceArgs m)
         hasMultiOutPorts m         = case aIfaceResType m of
-                                       ATTuple ts -> length (filter ((> 0) . aSize) ts) > 1
+                                       ATTuple ts -> length (filter isNonZeroSizedAType ts) > 1
                                        _          -> False
         isBad m@(AIDef {})         = hasNonZeroArgs m || hasMultiOutPorts m
         isBad m@(AIActionValue {}) = -- we allow ActionValue methods only
