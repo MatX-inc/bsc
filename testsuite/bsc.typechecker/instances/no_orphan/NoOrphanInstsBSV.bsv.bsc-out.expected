@@ -10,6 +10,7 @@ Error: "NoOrphanInstsBSV.bsv", line 8, column 10: (T0127)
   The typeclass NoOrphanClassesBSV::NoOrphanBSV is not declared orphan, so its
   instances must be defined in the package that defines the typeclass or one
   of the instance's source types.
+  This error can be demoted to a warning with -demote-errors T0127.
 Error: "NoOrphanInstsBSV.bsv", line 12, column 10: (T0127)
   Orphan typeclass instance
   NoOrphanClassesBSV::CoherentNoOrphanBSV#(UInt#(n)). The instance's typeclass
@@ -20,6 +21,7 @@ Error: "NoOrphanInstsBSV.bsv", line 12, column 10: (T0127)
   The typeclass NoOrphanClassesBSV::CoherentNoOrphanBSV is not declared
   orphan, so its instances must be defined in the package that defines the
   typeclass or one of the instance's source types.
+  This error can be demoted to a warning with -demote-errors T0127.
 Error: "NoOrphanInstsBSV.bsv", line 16, column 10: (T0127)
   Orphan typeclass instance
   NoOrphanClassesBSV::IncoherentNoOrphanBSV#(UInt#(n)). The instance's
@@ -30,3 +32,4 @@ Error: "NoOrphanInstsBSV.bsv", line 16, column 10: (T0127)
   The typeclass NoOrphanClassesBSV::IncoherentNoOrphanBSV is not declared
   orphan, so its instances must be defined in the package that defines the
   typeclass or one of the instance's source types.
+  This error can be demoted to a warning with -demote-errors T0127.
