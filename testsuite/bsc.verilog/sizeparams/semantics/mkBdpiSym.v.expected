@@ -16,7 +16,8 @@
 //
 //
 // Size parameter requirements:
-//   w >= 1 (hardware primitive width must be at least 1 bit)
+//   w <= 4294967295 (size expression must fit in Bit#(32))
+//   w >= 1 (method argument width must be at least 1 bit)
 //
 //
 
@@ -40,7 +41,7 @@ module mkBdpiSym(CLK,
 		 apply_b,
 		 apply,
 		 RDY_apply);
-  parameter w = 1;
+  parameter [63 : 0] w = 1;
   input  CLK;
   input  RST_N;
 
@@ -58,7 +59,7 @@ module mkBdpiSym(CLK,
   // synopsys translate_off
   always@(apply_a or apply_b or w)
   begin
-    $imported_bdpi_xor_sym(apply, apply_a, apply_b, w);
+    $imported_bdpi_xor_sym(apply, apply_a, apply_b, w[31:0]);
   end
   // synopsys translate_on
   assign RDY_apply = 1'd1 ;

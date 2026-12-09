@@ -1,0 +1,14 @@
+checking package dependencies
+compiling BadVecDynUpdBSV.bsv
+code generation for mkBadDynUpd starts
+Error: "BadVecDynUpdBSV.bsv", line 10, column 8: (G0143)
+  Dynamic array indexing with a symbolic index width is currently not
+  supported with synthesized size parameter `w'.
+  
+  Convert the index to a fixed-width type (for example a concrete Bit#(k) when
+  the Vector length is fixed), or remove the synthesize attribute so the
+  module is specialized per call site.
+  During elaboration of the interface method `upd' at "BadVecDynUpdBSV.bsv",
+  line 10, column 8.
+  During elaboration of `mkBadDynUpd' at "BadVecDynUpdBSV.bsv", line 10,
+  column 8.

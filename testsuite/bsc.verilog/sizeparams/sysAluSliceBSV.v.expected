@@ -51,50 +51,50 @@ module sysAluSliceBSV(CLK,
   wire [15 : 0] sj24$dupHi;
 
   // submodule s12
-  mkShiftReg #(.w(32'd12), .init_val(12'h050)) s12(.CLK(CLK),
-						   .RST_N(RST_N),
-						   .shift_x(s12$shift_x),
-						   .EN_shift(s12$EN_shift),
-						   .RDY_shift(),
-						   .head(s12$head),
-						   .RDY_head(),
-						   .tail(),
-						   .RDY_tail(),
-						   .totalBits(),
-						   .RDY_totalBits());
+  mkShiftReg #(.w(12), .init_val(12'h050)) s12(.CLK(CLK),
+					       .RST_N(RST_N),
+					       .shift_x(s12$shift_x),
+					       .EN_shift(s12$EN_shift),
+					       .RDY_shift(),
+					       .head(s12$head),
+					       .RDY_head(),
+					       .tail(),
+					       .RDY_tail(),
+					       .totalBits(),
+					       .RDY_totalBits());
 
   // submodule s24
-  mkShiftReg #(.w(32'd24), .init_val(24'h001000)) s24(.CLK(CLK),
-						      .RST_N(RST_N),
-						      .shift_x(s24$shift_x),
-						      .EN_shift(s24$EN_shift),
-						      .RDY_shift(),
-						      .head(s24$head),
-						      .RDY_head(),
-						      .tail(),
-						      .RDY_tail(),
-						      .totalBits(),
-						      .RDY_totalBits());
+  mkShiftReg #(.w(24), .init_val(24'h001000)) s24(.CLK(CLK),
+						  .RST_N(RST_N),
+						  .shift_x(s24$shift_x),
+						  .EN_shift(s24$EN_shift),
+						  .RDY_shift(),
+						  .head(s24$head),
+						  .RDY_head(),
+						  .tail(),
+						  .RDY_tail(),
+						  .totalBits(),
+						  .RDY_totalBits());
 
   // submodule sj12
-  mkSplitJoin #(.hi_w(32'd4), .lo_w(32'd8)) sj12(.CLK(CLK),
-						 .RST_N(RST_N),
-						 .dupHi_pkt(sj12$dupHi_pkt),
-						 .splitWord_word(sj12$splitWord_word),
-						 .splitWord(sj12$splitWord),
-						 .RDY_splitWord(),
-						 .dupHi(sj12$dupHi),
-						 .RDY_dupHi());
+  mkSplitJoin #(.hi_w(4), .lo_w(8)) sj12(.CLK(CLK),
+					 .RST_N(RST_N),
+					 .dupHi_pkt(sj12$dupHi_pkt),
+					 .splitWord_word(sj12$splitWord_word),
+					 .splitWord(sj12$splitWord),
+					 .RDY_splitWord(),
+					 .dupHi(sj12$dupHi),
+					 .RDY_dupHi());
 
   // submodule sj24
-  mkSplitJoin #(.hi_w(32'd8), .lo_w(32'd16)) sj24(.CLK(CLK),
-						  .RST_N(RST_N),
-						  .dupHi_pkt(sj24$dupHi_pkt),
-						  .splitWord_word(sj24$splitWord_word),
-						  .splitWord(sj24$splitWord),
-						  .RDY_splitWord(),
-						  .dupHi(sj24$dupHi),
-						  .RDY_dupHi());
+  mkSplitJoin #(.hi_w(8), .lo_w(16)) sj24(.CLK(CLK),
+					  .RST_N(RST_N),
+					  .dupHi_pkt(sj24$dupHi_pkt),
+					  .splitWord_word(sj24$splitWord_word),
+					  .splitWord(sj24$splitWord),
+					  .RDY_splitWord(),
+					  .dupHi(sj24$dupHi),
+					  .RDY_dupHi());
 
   // register cycle
   assign cycle$D_IN = cycle + 8'd1 ;

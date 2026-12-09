@@ -1,0 +1,5 @@
+checking package dependencies
+compiling ReviewDiagEdgesBSV.bsv
+Error: "ReviewDiagEdgesBSV.bsv", line 10, column 8: (T0043)
+  Cannot synthesize `mkBadPhantomArg': Its numeric type parameter `n' does not
+  determine any port or interface width.

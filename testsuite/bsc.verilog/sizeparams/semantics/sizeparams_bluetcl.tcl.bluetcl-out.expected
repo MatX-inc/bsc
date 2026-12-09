@@ -1,6 +1,6 @@
 === mkRevPair ports ===
 interface {{method set set {clock default_clock} {reset default_reset} {args {{{name set_x} {port set_x} {size a}} {{name set_y} {port set_y} {size b}}}} {results {}} {enable EN_set} {ready RDY_set}} {method joined joined {clock default_clock} {reset default_reset} {args {}} {results {{{port joined} {size {a + b}}}}} {ready RDY_joined}}}
-args {{clock default_clock {osc CLK}} {reset default_reset {port RST_N} {clock default_clock}}}
+args {{parameter b {param b}} {parameter a {param a}} {clock default_clock {osc CLK}} {reset default_reset {port RST_N} {clock default_clock}}}
 === mkRevPair porttypes ===
 CLK Clock
 RST_N Reset
@@ -12,7 +12,7 @@ joined {Bit#(TAdd#(a, b))}
 RDY_joined Bool
 === mkParamLibState ports ===
 interface {{interface req {{method put req_put {clock default_clock} {reset default_reset} {args {{{name req_put} {port req_put} {size {w + 1}}}}} {results {}} {enable EN_req_put} {ready RDY_req_put}}}} {interface resp {{method get resp_get {clock default_clock} {reset default_reset} {args {}} {results {{{port resp_get} {size {2 * w}}}}} {enable EN_resp_get} {ready RDY_resp_get}}}} {method classify classify {clock default_clock} {reset default_reset} {args {{{name classify_x} {port classify_x} {size w}}}} {results {{{port classify} {size 8}}}} {enable EN_classify} {ready RDY_classify}} {method setCReg0 setCReg0 {clock default_clock} {reset default_reset} {args {{{name setCReg0_v} {port setCReg0_v} {size w}}}} {results {}} {enable EN_setCReg0} {ready RDY_setCReg0}} {method bumpCReg1 bumpCReg1 {clock default_clock} {reset default_reset} {args {}} {results {}} {enable EN_bumpCReg1} {ready RDY_bumpCReg1}} {method readCReg readCReg {clock default_clock} {reset default_reset} {args {}} {results {{{port readCReg} {size w}}}} {ready RDY_readCReg}} {method wrVec wrVec {clock default_clock} {reset default_reset} {args {{{name wrVec_idx} {port wrVec_idx} {size 2}} {{name wrVec_v} {port wrVec_v} {size w}}}} {results {}} {enable EN_wrVec} {ready RDY_wrVec}} {method rdVec rdVec {clock default_clock} {reset default_reset} {args {{{name rdVec_idx} {port rdVec_idx} {size 2}}}} {results {{{port rdVec} {size w}}}} {ready RDY_rdVec}}}
-args {{clock default_clock {osc CLK}} {reset default_reset {port RST_N} {clock default_clock}}}
+args {{parameter w {param w}} {clock default_clock {osc CLK}} {reset default_reset {port RST_N} {clock default_clock}}}
 === mkParamLibState porttypes ===
 CLK Clock
 RST_N Reset

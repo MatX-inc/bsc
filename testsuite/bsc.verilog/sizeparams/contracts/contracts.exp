@@ -63,3 +63,50 @@ compile_verilog_fail_error_output BadForeignVerilogFn.bs G0143
 compile_verilog_pass_warning WarnDumpSkippedBSV.bsv G0144 2 "" "-ddumpLambdaCalculus -ddumpSAL"
 compare_compile_output WarnDumpSkippedBSV.bsv
 compare_verilog mkWarnDump.v
+
+# =========================================================================
+# 4. Additional contract, diagnostic, and stale-.ba regressions
+# =========================================================================
+
+# Polymorphic parent G0140 contradiction preserving leaf origin position.
+compile_verilog_fail_error_output BadParContradictBSV.bsv G0140
+
+# Non-parameterized post-elab G0141 ("Module", not "Size-parameterized module").
+compile_verilog_fail_error_output BadConcSubBSV.bsv G0141
+
+# Dynamic array update with symbolic index width and symbolic-length Vector select.
+compile_verilog_fail_error_output BadVecDynUpdBSV.bsv G0143
+compile_verilog_fail_error_output BadVecSymLenIdxBSV.bsv G0143
+
+# Action and ActionValue polymorphic BDPI at symbolic width under -use-dpi.
+compile_verilog_fail_error_output BadBdpiActionDpiBSV.bsv G0143 2 "" "-use-dpi"
+
+# Classic invalid Verilog identifier for size param (P0185) and Classic G0142 wording.
+compile_verilog_fail_error_output BadClassicSizeIdent.bs P0185
+compile_verilog_fail_error_output BadClassicCmp.bs G0142
+
+# Diagnostic edge cases (phantom arg, symbolic Vector of subinterfaces, Bits proviso,
+# negative UInt literal, runtime Integer div, dynamic messageM -> G0013, non-linear proviso).
+compile_verilog_fail_error_output ReviewDiagEdgesBSV.bsv T0043 1 mkBadPhantomArg "" mkBadPhantomArg.bsc-vcomp-out.expected
+compile_verilog_fail_error_output ReviewDiagEdgesBSV.bsv T0043 1 mkBadSymVecIfc "" mkBadSymVecIfc.bsc-vcomp-out.expected
+compile_verilog_fail_error_output ReviewDiagEdgesBSV.bsv T0043 1 mkBadBitsProviso "" mkBadBitsProviso.bsc-vcomp-out.expected
+compile_verilog_fail_error_output ReviewDiagEdgesBSV.bsv T0051 1 mkBadNegUInt "" mkBadNegUInt.bsc-vcomp-out.expected
+compile_verilog_fail_error_output ReviewDiagEdgesBSV.bsv G0142 1 mkBadSymDiv "" mkBadSymDiv.bsc-vcomp-out.expected
+compile_verilog_fail_error_output ReviewDiagEdgesBSV.bsv G0013 1 mkBadDynMsg "" mkBadDynMsg.bsc-vcomp-out.expected
+compile_verilog_fail_error_output BadNonLinProvBSV.bsv T0079
+
+# Bluesim relink G0140 re-check and stale-.ba missing/extra param ESizeParamMismatch.
+if { $ctest == 1 } {
+    copy StaleBaChildV1.bsv.keep StaleBaChild.bsv
+    compile_object_pass StaleBaChild.bsv
+    compile_object_pass StaleBaParent.bsv
+
+    foreach variant {Strict Missing Extra} {
+        erase StaleBaChild.bo
+        erase mkStaleChild.ba
+        copy StaleBaChild${variant}.bsv.keep StaleBaChild.bsv
+        compile_object_pass StaleBaChild.bsv
+        link_objects_fail_error_output {sysStaleBaParent.ba mkStaleChild.ba} sysStaleBaParent G0140 sysStaleBaParent_${variant}.bsc-ccomp-out.expected
+    }
+    erase StaleBaChild.bsv
+}

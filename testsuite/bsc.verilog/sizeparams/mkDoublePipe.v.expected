@@ -18,7 +18,8 @@
 //
 //
 // Size parameter requirements:
-//   width >= 1 (required by submodule mkPipe (hardware primitive width must be at least 1 bit))
+//   width <= 4294967231 (required by submodule mkPipe (size expression must fit in Bit 32))
+//   width >= 1 (TSub operand must be in domain)
 //
 //
 
@@ -47,7 +48,7 @@ module mkDoublePipe(CLK,
 
 		    getWidth,
 		    RDY_getWidth);
-  parameter width = 1;
+  parameter [63 : 0] width = 1;
   input  CLK;
   input  RST_N;
 
@@ -102,15 +103,15 @@ module mkDoublePipe(CLK,
 			     .RDY_getWidth());
 
   // submodule s2
-  mkPipe #(.width(width + 32'd64)) s2(.CLK(CLK),
-				      .RST_N(RST_N),
-				      .put_1(s2$put_1),
-				      .EN_put(s2$EN_put),
-				      .RDY_put(),
-				      .get(s2$get),
-				      .RDY_get(),
-				      .getWidth(s2$getWidth),
-				      .RDY_getWidth());
+  mkPipe #(.width(width + 64)) s2(.CLK(CLK),
+				  .RST_N(RST_N),
+				  .put_1(s2$put_1),
+				  .EN_put(s2$EN_put),
+				  .RDY_put(),
+				  .get(s2$get),
+				  .RDY_get(),
+				  .getWidth(s2$getWidth),
+				  .RDY_getWidth());
 
   // submodule s1
   assign s1$put_1 = put_1 ;

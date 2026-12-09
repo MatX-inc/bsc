@@ -7,7 +7,7 @@ interface LeafIfc w =
     set :: Bit w -> Action
     get :: Bit w
 
-mkLeafH :: Module (LeafIfc w)
+mkLeafH :: (Add 1 _w w) => Module (LeafIfc w)
 mkLeafH =
   module
     r :: Reg (Bit w) <- mkReg 0
@@ -20,7 +20,9 @@ interface MidIfc a b =
     read :: Bit (TAdd (TMax a b) (TMin a b))
     meta :: Bit (TAdd (TLog a) (TDiv b 2))
 
-mkMidH :: Module (MidIfc a b)
+mkMidH :: (Add 1 _a a, Add 1 _b b,
+           Add 1 _mx (TMax a b), Add 1 _mn (TMin a b),
+           Add 1 _mt (TAdd (TLog a) (TDiv b 2))) => Module (MidIfc a b)
 mkMidH =
   module
     hi :: LeafIfc (TMax a b) <- mkLeafH
@@ -41,7 +43,12 @@ interface TopIfc a b =
     meta :: Bit (TAdd (TLog (TMul 2 a)) (TDiv (TSub b 1) 2))
     expv :: Bit (TExp (TMin a b))
 
-mkTopH :: Module (TopIfc a b)
+mkTopH :: (Add 1 _a a, Add 2 _b b,
+           Add 1 _m1 (TMul 2 a), Add 1 _m2 (TSub b 1),
+           Add 1 _mx (TMax (TMul 2 a) (TSub b 1)),
+           Add 1 _mn (TMin (TMul 2 a) (TSub b 1)),
+           Add 1 _mt (TAdd (TLog (TMul 2 a)) (TDiv (TSub b 1) 2)),
+           Add 1 _ex (TExp (TMin a b))) => Module (TopIfc a b)
 mkTopH =
   module
     mid :: MidIfc (TMul 2 a) (TSub b 1) <- mkMidH

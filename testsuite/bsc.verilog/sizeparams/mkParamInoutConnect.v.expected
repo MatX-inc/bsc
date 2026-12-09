@@ -13,6 +13,7 @@
 //
 //
 // Size parameter requirements:
+//   w <= 4294967295 (size expression must fit in Bit#(32))
 //   w >= 1 (TSub operand must be in domain)
 //
 //
@@ -34,7 +35,7 @@ module mkParamInoutConnect(CLK,
 			   RST_N,
 			   .left(left),
 			   .right(left));
-  parameter w = 1;
+  parameter [63 : 0] w = 1;
   input  CLK;
   input  RST_N;
   inout  [w - 1 : 0] left;

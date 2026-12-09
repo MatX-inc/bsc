@@ -17,8 +17,10 @@
 //
 //
 // Size parameter requirements:
-//   a >= 1 (hardware primitive width must be at least 1 bit)
-//   b >= 1 (hardware primitive width must be at least 1 bit)
+//   a <= 4294967295 (size expression must fit in Bit#(32))
+//   b <= 4294967295 (size expression must fit in Bit#(32))
+//   a >= 1 (TSub operand must be in domain)
+//   b >= 1 (TSub operand must be in domain)
 //
 //
 
@@ -45,8 +47,8 @@ module mkRevPair(CLK,
 
 		 joined,
 		 RDY_joined);
-  parameter b = 1;
-  parameter a = 1;
+  parameter [63 : 0] b = 1;
+  parameter [63 : 0] a = 1;
   input  CLK;
   input  RST_N;
 

@@ -10,7 +10,7 @@ interface OpsIfc w =
     mux4  :: Bit 2 -> Bit w -> Bit w -> Bit w
 
 {-# verilog mkParamOps #-}
-mkParamOps :: Module (OpsIfc w)
+mkParamOps :: (Add 1 _w w) => Module (OpsIfc w)
 mkParamOps =
   module
     r :: Reg (Bit w) <- mkRegU

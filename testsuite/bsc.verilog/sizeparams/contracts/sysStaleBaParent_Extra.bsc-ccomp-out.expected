@@ -1,0 +1,5 @@
+Error: "StaleBaParent.bsv", line 8, column 22: (G0140)
+  Instantiation of module `mkStaleChild' has invalid size parameter arguments:
+  extra size parameter argument (stale .ba file?).
+  
+    Module `mkStaleChild' does not declare size parameter `w'.

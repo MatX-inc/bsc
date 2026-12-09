@@ -58,54 +58,54 @@ module sysParamPipeTest(CLK,
   wire [7 : 0] w$inc_1, w$widen_1;
 
   // submodule dp8
-  mkDoublePipe #(.width(32'd8)) dp8(.CLK(CLK),
-				    .RST_N(RST_N),
-				    .put_1(dp8$put_1),
-				    .EN_put(dp8$EN_put),
-				    .RDY_put(),
-				    .get(dp8$get),
-				    .RDY_get(),
-				    .getWidth(dp8$getWidth),
-				    .RDY_getWidth());
+  mkDoublePipe #(.width(8)) dp8(.CLK(CLK),
+				.RST_N(RST_N),
+				.put_1(dp8$put_1),
+				.EN_put(dp8$EN_put),
+				.RDY_put(),
+				.get(dp8$get),
+				.RDY_get(),
+				.getWidth(dp8$getWidth),
+				.RDY_getWidth());
 
   // submodule p16
-  mkPipe #(.width(32'd16)) p16(.CLK(CLK),
-			       .RST_N(RST_N),
-			       .put_1(p16$put_1),
-			       .EN_put(p16$EN_put),
-			       .RDY_put(),
-			       .get(p16$get),
-			       .RDY_get(),
-			       .getWidth(p16$getWidth),
-			       .RDY_getWidth());
+  mkPipe #(.width(16)) p16(.CLK(CLK),
+			   .RST_N(RST_N),
+			   .put_1(p16$put_1),
+			   .EN_put(p16$EN_put),
+			   .RDY_put(),
+			   .get(p16$get),
+			   .RDY_get(),
+			   .getWidth(p16$getWidth),
+			   .RDY_getWidth());
 
   // submodule p8
-  mkPipe #(.width(32'd8)) p8(.CLK(CLK),
-			     .RST_N(RST_N),
-			     .put_1(p8$put_1),
-			     .EN_put(p8$EN_put),
-			     .RDY_put(),
-			     .get(p8$get),
-			     .RDY_get(),
-			     .getWidth(p8$getWidth),
-			     .RDY_getWidth());
+  mkPipe #(.width(8)) p8(.CLK(CLK),
+			 .RST_N(RST_N),
+			 .put_1(p8$put_1),
+			 .EN_put(p8$EN_put),
+			 .RDY_put(),
+			 .get(p8$get),
+			 .RDY_get(),
+			 .getWidth(p8$getWidth),
+			 .RDY_getWidth());
 
   // submodule sw
-  mkPairSwap #(.a_w(32'd8), .b_w(32'd16)) sw(.CLK(CLK),
-					     .RST_N(RST_N),
-					     .swap_1(sw$swap_1),
-					     .swap(sw$swap),
-					     .RDY_swap());
+  mkPairSwap #(.a_w(8), .b_w(16)) sw(.CLK(CLK),
+				     .RST_N(RST_N),
+				     .swap_1(sw$swap_1),
+				     .swap(sw$swap),
+				     .RDY_swap());
 
   // submodule w
-  mkWiden #(.in_w(32'd8), .out_w(32'd16)) w(.CLK(CLK),
-					    .RST_N(RST_N),
-					    .inc_1(w$inc_1),
-					    .widen_1(w$widen_1),
-					    .widen(w$widen),
-					    .RDY_widen(),
-					    .inc(w$inc),
-					    .RDY_inc());
+  mkWiden #(.in_w(8), .out_w(16)) w(.CLK(CLK),
+				    .RST_N(RST_N),
+				    .inc_1(w$inc_1),
+				    .widen_1(w$widen_1),
+				    .widen(w$widen),
+				    .RDY_widen(),
+				    .inc(w$inc),
+				    .RDY_inc());
 
   // register cycle
   assign cycle$D_IN = cycle + 8'd1 ;

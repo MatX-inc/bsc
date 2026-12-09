@@ -1,0 +1,15 @@
+checking package dependencies
+compiling BadParContradictBSV.bsv
+code generation for mkChildMin8 starts
+Verilog file created: mkChildMin8.v
+code generation for mkParBad starts
+Error: "BadParContradictBSV.bsv", line 16, column 17: (G0140)
+  Instantiation of size-parameterized module `mkChildMin8' violates numeric
+  requirement `w >= 8' (required by submodule mkChildMin8 (literal 128 must
+  fit in Bit)).
+  
+    Contradicted by the enclosing module's provisos or numeric constraints.
+    Requirement originated at "BadParContradictBSV.bsv", line 9, column 29.
+  During elaboration of `c' at "BadParContradictBSV.bsv", line 16, column 17.
+  During elaboration of `mkParBad' at "BadParContradictBSV.bsv", line 14,
+  column 8.

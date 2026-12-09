@@ -18,7 +18,8 @@
 //
 //
 // Size parameter requirements:
-//   width >= 1 (hardware primitive width must be at least 1 bit)
+//   width <= 4294967295 (size expression must fit in Bit 32)
+//   width >= 1 (TSub operand must be in domain)
 //
 //
 
@@ -47,7 +48,7 @@ module mkPipe(CLK,
 
 	      getWidth,
 	      RDY_getWidth);
-  parameter width = 1;
+  parameter [63 : 0] width = 1;
   input  CLK;
   input  RST_N;
 
@@ -75,7 +76,7 @@ module mkPipe(CLK,
   wire r$EN;
 
   // remaining internal signals
-  wire [width + 31 : 0] _0_CONCAT_width__q1;
+  wire [width + 63 : 0] width__q1;
 
   // action method put
   assign RDY_put = 1'd1 ;
@@ -85,15 +86,15 @@ module mkPipe(CLK,
   assign RDY_get = 1'd1 ;
 
   // value method getWidth
-  assign getWidth = width ;
+  assign getWidth = width[31:0] ;
   assign RDY_getWidth = 1'd1 ;
 
   // register r
-  assign r$D_IN = put_1 + _0_CONCAT_width__q1[width - 1:0] ;
+  assign r$D_IN = put_1 + width__q1[width - 1:0] ;
   assign r$EN = EN_put ;
 
   // remaining internal signals
-  assign _0_CONCAT_width__q1 = { {width{1'b0}}, width } ;
+  assign width__q1 = { {width{1'b0}}, width } ;
 
   // handling of inlined registers
 

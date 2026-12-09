@@ -1,0 +1,6 @@
+checking package dependencies
+compiling ReviewDiagEdgesBSV.bsv
+Error: "ReviewDiagEdgesBSV.bsv", line 32, column 8: (T0043)
+  Cannot synthesize `mkBadBitsProviso': It has a proviso that is not supported
+  for synthesized size-parameterized modules:
+  Bits#(ReviewDiagEdgesBSV::RawReq#(w), sz).

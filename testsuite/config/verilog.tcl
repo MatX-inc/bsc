@@ -162,21 +162,6 @@ proc compare_verilog_modules { modules } {
     }
 }
 
-# Per-simulator Verilog golden comparison, mirroring check_verilog_output.
-proc compare_verilog_sim { filename {expected ""} } {
-    global vtest verilog_compiler srcdir subdir
-    if { $vtest == 1 } {
-        if { $expected == "" } { set expected "$filename.expected" }
-        if { [info exists verilog_compiler] } {
-            set simexp "$expected.$verilog_compiler"
-            if { [file exists [file join [absolute $srcdir] $subdir $simexp]] } {
-                set expected $simexp
-            }
-        }
-        compare_verilog $filename $expected
-    }
-}
-
 # Elaborate a generated Verilog module standalone (without main.v) so every
 # parameter takes its default value, catching invalid default widths.
 proc elaborate_verilog_defaults_pass { module } {

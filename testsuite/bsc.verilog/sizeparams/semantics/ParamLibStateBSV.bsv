@@ -12,7 +12,8 @@ interface RevIfc#(numeric type b, numeric type a);
 endinterface
 
 (* synthesize *)
-module mkRevPair(RevIfc#(b, a));
+module mkRevPair(RevIfc#(b, a))
+   provisos (Add#(1, _a, a), Add#(1, _b, b));
    Reg#(Bit#(a)) ra <- mkReg(0);
    Reg#(Bit#(b)) rb <- mkReg(0);
    method Action set(Bit#(a) x, Bit#(b) y);
@@ -34,7 +35,8 @@ interface LibIfc#(numeric type w);
 endinterface
 
 (* synthesize *)
-module mkParamLibState(LibIfc#(w));
+module mkParamLibState(LibIfc#(w))
+   provisos (Add#(1, _w, w));
    FIFOF#(Bit#(TMul#(2, w))) q <- mkSizedFIFOF(4);
    Reg#(Bit#(w)) cr[2] <- mkCReg(2, 0);
    Vector#(4, Reg#(Bit#(w))) vr <- replicateM(mkReg(0));

@@ -1,7 +1,7 @@
-Bluesim object created: sysParamOpsAndIfc.{h,o}
 Bluesim object created: mkParamOps_s_1.{h,o}
 Bluesim object created: mkParamOps_s_40.{h,o}
 Bluesim object created: mkParamOps_s_5.{h,o}
 Bluesim object created: model_sysParamOpsAndIfc.{h,o}
+Bluesim object created: sysParamOpsAndIfc.{h,o}
 Simulation shared library created: sysParamOpsAndIfc.cexe.so
 Simulation executable created: sysParamOpsAndIfc.cexe

@@ -1,0 +1,13 @@
+// Child version 2 (strict): same parameter w, now requires w >= 8 (for Bluesim relink G0140).
+package StaleBaChild;
+
+interface StaleChildIfc#(numeric type w);
+   method Bit#(w) get;
+endinterface
+
+(* synthesize *)
+module mkStaleChild(StaleChildIfc#(w));
+   method Bit#(w) get = 128;
+endmodule
+
+endpackage

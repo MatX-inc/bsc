@@ -38,7 +38,8 @@ interface SubIfc#(numeric type w);
 endinterface
 
 (* synthesize *)
-module mkSubWidth(SubIfc#(w));
+module mkSubWidth(SubIfc#(w))
+   provisos (Add#(2, _w, w));
    Reg#(Bit#(TSub#(w, 1))) r <- mkReg(0);
    method Action set(Bit#(TSub#(w, 1)) v);
       r <= v;

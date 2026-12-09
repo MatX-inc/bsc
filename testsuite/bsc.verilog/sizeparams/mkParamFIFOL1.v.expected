@@ -23,6 +23,7 @@
 //
 //
 // Size parameter requirements:
+//   width <= 4294967295 (size expression must fit in Bit#(32))
 //   width >= 1 (TSub operand must be in domain)
 //
 //
@@ -58,7 +59,7 @@ module mkParamFIFOL1(CLK,
 
 		     notEmpty,
 		     RDY_notEmpty);
-  parameter width = 1;
+  parameter [63 : 0] width = 1;
   input  CLK;
   input  RST_N;
 

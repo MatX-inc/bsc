@@ -16,7 +16,7 @@
 //
 //
 // Size parameter requirements:
-//   k >= 1 (hardware primitive width must be at least 1 bit)
+//   k >= 1 (method argument width must be at least 1 bit)
 //   w >= 8 (TSub operand must be in domain)
 //
 //
@@ -41,8 +41,8 @@ module mkDynSlice(CLK,
 		  slice_lo,
 		  slice,
 		  RDY_slice);
-  parameter w = 8;
-  parameter k = 1;
+  parameter [63 : 0] w = 8;
+  parameter [63 : 0] k = 1;
   input  CLK;
   input  RST_N;
 
@@ -57,13 +57,13 @@ module mkDynSlice(CLK,
   wire RDY_slice;
 
   // remaining internal signals
-  wire [w - 1 : 0] shifted__h273;
+  wire [w - 1 : 0] shifted__h281;
 
   // value method slice
-  assign slice = shifted__h273[7:0] ;
+  assign slice = shifted__h281[7:0] ;
   assign RDY_slice = 1'd1 ;
 
   // remaining internal signals
-  assign shifted__h273 = slice_d >> slice_lo ;
+  assign shifted__h281 = slice_d >> slice_lo ;
 endmodule  // mkDynSlice
 

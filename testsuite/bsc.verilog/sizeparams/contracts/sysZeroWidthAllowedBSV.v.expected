@@ -42,22 +42,22 @@ module sysZeroWidthAllowedBSV(CLK,
   wire z3$EN_set;
 
   // submodule z0
-  mkZeroOk #(.w(32'd0)) z0(.CLK(CLK),
-			   .RST_N(RST_N),
-			   .set_v(z0$set_v),
-			   .EN_set(z0$EN_set),
-			   .get(z0$get),
-			   .RDY_get(),
-			   .RDY_set());
+  mkZeroOk #(.w(0)) z0(.CLK(CLK),
+		       .RST_N(RST_N),
+		       .set_v(z0$set_v),
+		       .EN_set(z0$EN_set),
+		       .get(z0$get),
+		       .RDY_get(),
+		       .RDY_set());
 
   // submodule z3
-  mkZeroOk #(.w(32'd3)) z3(.CLK(CLK),
-			   .RST_N(RST_N),
-			   .set_v(z3$set_v),
-			   .EN_set(z3$EN_set),
-			   .get(z3$get),
-			   .RDY_get(),
-			   .RDY_set());
+  mkZeroOk #(.w(3)) z3(.CLK(CLK),
+		       .RST_N(RST_N),
+		       .set_v(z3$set_v),
+		       .EN_set(z3$EN_set),
+		       .get(z3$get),
+		       .RDY_get(),
+		       .RDY_set());
 
   // register step
   assign step$D_IN = 2'd1 ;

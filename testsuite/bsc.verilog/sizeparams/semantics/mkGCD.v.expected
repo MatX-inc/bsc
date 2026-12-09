@@ -17,7 +17,8 @@
 //
 //
 // Size parameter requirements:
-//   w >= 1 (hardware primitive width must be at least 1 bit)
+//   w <= 4294967295 (size expression must fit in Bit#(32))
+//   w >= 1 (TSub operand must be in domain)
 //
 //
 
@@ -44,7 +45,7 @@ module mkGCD(CLK,
 
 	     result,
 	     RDY_result);
-  parameter w = 1;
+  parameter [63 : 0] w = 1;
   input  CLK;
   input  RST_N;
 

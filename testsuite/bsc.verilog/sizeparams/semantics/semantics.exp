@@ -13,11 +13,14 @@ elaborate_verilog_defaults_pass mkGCD
 elaborate_verilog_defaults_pass mkTimer
 elaborate_verilog_defaults_pass mkNegSound
 
-# Verify STP backend also discharges symbolic guards without urgency warnings.
+# Verify STP backend also discharges symbolic guards without urgency warnings
+# and produces identical Verilog (erase .bo so BSC actually recompiles).
+erase SatGuardsBSV.bo
 compile_verilog_pass SatGuardsBSV.bsv "" "-sat-stp"
 if { $vtest == 1 } {
     find_n_warning SatGuardsBSV.bsv.bsc-vcomp-out G0010 0
 }
+compare_verilog_modules {mkGCD mkTimer mkNegSound sysSatGuardsBSV}
 
 # =========================================================================
 # 2. Non-canonical extracts, dynamic slices, TSub, edge comparisons, and
@@ -116,3 +119,51 @@ verinorun_end
 compare_verilog_modules {mkBdpiSym sysBdpiSymBSV}
 compare_bluesim_link_output sysBdpiSymBSV
 elaborate_verilog_defaults_pass mkBdpiSym
+
+# =========================================================================
+# 8. Comprehensive Step 1-6 regressions (RegFile/BRAMCore, value params,
+#    wide dynamic extract, PrimCase, bit ops, SAT disjointness in Yices & STP,
+#    proviso/GenWrap ergonomics, and -no-inline-reg)
+# =========================================================================
+
+test_c_veri_bsv_modules ReviewRegressionsBSV {mkSymMem mkSymBitOps mkSatEdge mkCoupled mkSubRet mkCustomBitsMod mkNormOrder mkFlat1 mkFlat2 mkPairT mkPairT_s_12_3}
+compare_compile_output ReviewRegressionsBSV.bsv
+compare_verilog_modules {mkSymMem mkSymBitOps mkSatEdge mkCoupled mkSubRet mkCustomBitsMod mkNormOrder mkFlat1 mkFlat2 mkPairT mkPairT_s_12_3 sysReviewRegressionsBSV}
+compare_bluesim_link_output sysReviewRegressionsBSV
+foreach m {mkSymMem mkSymBitOps mkSatEdge mkCoupled mkSubRet mkCustomBitsMod mkNormOrder mkFlat1 mkFlat2 mkPairT mkPairT_s_12_3} {
+    elaborate_verilog_defaults_pass $m
+}
+if { $vtest == 1 } {
+    find_n_warning ReviewRegressionsBSV.bsv.bsc-vcomp-out G0010 0
+}
+
+# Verify STP also discharges mkSatEdge (x == 0 vs x == 1) with 0 urgency warnings.
+erase ReviewRegressionsBSV.bo
+compile_verilog_pass ReviewRegressionsBSV.bsv "" "-sat-stp"
+if { $vtest == 1 } {
+    find_n_warning ReviewRegressionsBSV.bsv.bsc-vcomp-out G0010 0
+}
+compare_verilog_modules {mkSatEdge}
+
+# Verify -no-inline-reg generates clean DefP_LocalParam Verilog.
+erase ReviewRegressionsBSV.bo
+compile_verilog_pass ReviewRegressionsBSV.bsv "" "-no-inline-reg"
+
+# =========================================================================
+# 9. Bluesim -unspecified-to 0/1/A persistence from -sim compile to -e link
+# =========================================================================
+
+if { $ctest == 1 } {
+    foreach mode {0 1 A} {
+        erase UnspecBluesimBSV.bo
+        erase mkUnspecSym.ba
+        erase sysUnspecBluesimBSV.ba
+        erase mkUnspecSym_s_8.o
+        erase mkUnspecSym_s_70.o
+        erase sysUnspecBluesimBSV.o
+        compile_object_pass UnspecBluesimBSV.bsv "" "-unspecified-to $mode"
+        link_objects_pass {sysUnspecBluesimBSV.ba mkUnspecSym.ba} sysUnspecBluesimBSV
+        sim_output sysUnspecBluesimBSV
+        compare_file sysUnspecBluesimBSV.out sysUnspecBluesimBSV.${mode}.out.expected
+    }
+}

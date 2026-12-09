@@ -40,8 +40,8 @@ module mkDualInoutThru(CLK,
 
 		       .busA(inA),
 		       .busSum(inSum));
-  parameter a = 1;
-  parameter b = 1;
+  parameter [63 : 0] a = 1;
+  parameter [63 : 0] b = 1;
   input  CLK;
   input  RST_N;
   inout  [a - 1 : 0] inA;

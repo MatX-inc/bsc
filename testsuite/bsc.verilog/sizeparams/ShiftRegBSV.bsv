@@ -8,7 +8,8 @@ interface ShiftIfc#(numeric type w);
 endinterface
 
 (* synthesize *)
-module mkShiftReg#(parameter Bit#(w) init_val)(ShiftIfc#(w));
+module mkShiftReg#(parameter Bit#(w) init_val)(ShiftIfc#(w))
+   provisos (Add#(1, _w, w));
    Reg#(Bit#(w)) stage0 <- mkReg(init_val);
    Reg#(Bit#(w)) stage1 <- mkReg(init_val);
 

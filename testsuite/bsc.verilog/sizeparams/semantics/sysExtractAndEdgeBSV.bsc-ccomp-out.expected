@@ -1,5 +1,3 @@
-Bluesim object created: sysExtractAndEdgeBSV.{h,o}
-Bluesim object created: mkValParamZero.{h,o}
 Bluesim object created: mkDynSlice_s_16_4.{h,o}
 Bluesim object created: mkEdgeCmp_s_1_1.{h,o}
 Bluesim object created: mkEdgeCmp_s_2_2.{h,o}
@@ -8,6 +6,8 @@ Bluesim object created: mkNonCanonExtract_s_4.{h,o}
 Bluesim object created: mkNonCanonExtract_s_8.{h,o}
 Bluesim object created: mkSubWidth_s_2.{h,o}
 Bluesim object created: mkSubWidth_s_6.{h,o}
+Bluesim object created: mkValParamZero.{h,o}
 Bluesim object created: model_sysExtractAndEdgeBSV.{h,o}
+Bluesim object created: sysExtractAndEdgeBSV.{h,o}
 Simulation shared library created: sysExtractAndEdgeBSV.cexe.so
 Simulation executable created: sysExtractAndEdgeBSV.cexe

@@ -1,7 +1,7 @@
-Bluesim object created: sysParamFifoBSV.{h,o}
 Bluesim object created: mkParamFIFOL1_s_19.{h,o}
 Bluesim object created: mkParamFIFOL1_s_4.{h,o}
 Bluesim object created: mkParamFIFOL1_s_72.{h,o}
 Bluesim object created: model_sysParamFifoBSV.{h,o}
+Bluesim object created: sysParamFifoBSV.{h,o}
 Simulation shared library created: sysParamFifoBSV.cexe.so
 Simulation executable created: sysParamFifoBSV.cexe

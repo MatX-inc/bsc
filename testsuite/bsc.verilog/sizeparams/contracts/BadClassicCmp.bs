@@ -1,0 +1,12 @@
+-- Classic G0142 wording ("context", "verilog pragma").
+package BadClassicCmp(Ifc(..), mkBadClassicCmp) where
+
+interface Ifc k =
+    get :: Bit k
+
+{-# verilog mkBadClassicCmp #-}
+mkBadClassicCmp :: Module (Ifc k)
+mkBadClassicCmp =
+  module
+    interface
+      get = if (valueOf k > 8) then 1 else 0

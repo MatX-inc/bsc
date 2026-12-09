@@ -2231,13 +2231,41 @@ proc link_objects_fail_error_output { objects toplevel tag {expected ""} {expcou
 
 # Compare the Bluesim link messages of TOPLEVEL (which objects and size
 # specializations such as mkPass_s_8 were built) against EXPECTED.
-# "reused:" is normalized to "created:" so object reuse from earlier tests
-# in the same directory does not perturb the golden.
+# "reused:" is normalized to "created:" and consecutive Bluesim object lines
+# are sorted so partial object reuse from earlier tests does not perturb order.
 proc compare_bluesim_link_output { toplevel {expected ""} } {
-    global ctest
+    global ctest srcdir subdir
     if { $ctest == 1 } {
-        compare_file_filtered [make_bsc_ccomp_output_name $toplevel] $expected \
-            {-e "s/^Bluesim object reused:/Bluesim object created:/"}
+        set output [make_bsc_ccomp_output_name $toplevel]
+        if {[string compare $expected ""] == 0} {
+            set expected "$output.expected"
+        }
+        set dir [file join [absolute $srcdir] $subdir]
+        foreach {src dst} [list [file join $dir $output] [file join $dir "$output.filtered"] \
+                                [file join $dir $expected] [file join $dir "$expected.filtered"]] {
+            set obj_lines {}
+            set other_lines {}
+            if {[file exists $src]} {
+                set fp [open $src r]
+                set lines [split [read -nonewline $fp] "\n"]
+                close $fp
+                foreach l $lines {
+                    regsub {^Bluesim object reused:} $l {Bluesim object created:} l
+                    if {[string match "Bluesim object created:*" $l]} {
+                        lappend obj_lines $l
+                    } else {
+                        lappend other_lines $l
+                    }
+                }
+            }
+            set fp [open $dst w]
+            foreach l [concat [lsort $obj_lines] $other_lines] {
+                puts $fp $l
+            }
+            close $fp
+        }
+        compare_file "$output.filtered" "$expected.filtered" "compare_bluesim_link_output"
+        file delete -force [file join $dir "$output.filtered"] [file join $dir "$expected.filtered"]
     }
 }
 

@@ -5,22 +5,22 @@
 // Ports:
 // Name                         I/O  size props
 // RDY_putMax                     O     1 const
-// getMax                         O TMax#(x, y) reg
+// getMax                         O TMax x y reg
 // RDY_getMax                     O     1 const
-// getMin                         O TMin#(x, y) reg
+// getMin                         O TMin x y reg
 // RDY_getMin                     O     1 const
 // leafInfo                       O    32
 // RDY_leafInfo                   O     1 const
 // CLK                            I     1 clock
 // RST_N                          I     1 reset
-// putMax_1                       I TMax#(x, y) reg
+// putMax_1                       I TMax x y reg
 // EN_putMax                      I     1
 //
 // No combinational paths from inputs to outputs
 //
 //
 // Size parameter requirements:
-//   TMax#(x, y) <= 255 (size expression must fit in Bit#(8))
+//   TMax x y <= 255 (size expression must fit in Bit 8)
 //   x >= 1 (TSub operand must be in domain)
 //   y >= 1 (TSub operand must be in domain)
 //
@@ -54,8 +54,8 @@ module mkMinMaxLeaf(CLK,
 
 		    leafInfo,
 		    RDY_leafInfo);
-  parameter x = 1;
-  parameter y = 1;
+  parameter [63 : 0] x = 1;
+  parameter [63 : 0] y = 1;
   input  CLK;
   input  RST_N;
 
@@ -76,6 +76,11 @@ module mkMinMaxLeaf(CLK,
   output [31 : 0] leafInfo;
   output RDY_leafInfo;
 
+  // local parameter helpers
+  localparam [63 : 0] IF_x_ULT_y_THEN_y_ELSE_x__q5 = (x < y) ? y : x;
+  localparam [((x >= y) ? x : y) + 63 : 0] IF_x_ULT_y_THEN_y_ELSE_x__q6 =
+      { {((x >= y) ? x : y){1'b0}}, (x < y) ? y : x };
+
   // signals for module outputs
   wire [((x >= y) ? x : y) - 1 : 0] getMax;
   wire [((x <= y) ? x : y) - 1 : 0] getMin;
@@ -88,11 +93,8 @@ module mkMinMaxLeaf(CLK,
   wire rMax$EN;
 
   // remaining internal signals
-  wire [((x >= y) ? x : y) + 31 : 0] _0_CONCAT_IF_x_ULT_y_THEN_y_ELSE_x__q5;
-  wire [31 : 0] IF_x_ULT_y_THEN_x_ELSE_y__q2,
-		IF_x_ULT_y_THEN_y_ELSE_x__q1,
-		clog2_x__q3,
-		clog2_y__q4;
+  wire [63 : 0] IF_x_ULT_y_THEN_x_ELSE_y__q2, IF_x_ULT_y_THEN_y_ELSE_x__q1;
+  wire [31 : 0] clog2_x__q3, clog2_y__q4;
 
   // action method putMax
   assign RDY_putMax = 1'd1 ;
@@ -102,7 +104,7 @@ module mkMinMaxLeaf(CLK,
   assign RDY_getMax = 1'd1 ;
 
   // value method getMin
-  assign getMin = rMax[((x < y) ? x : y) - 1:0] ;
+  assign getMin = rMax[((x <= y) ? x : y) - 1:0] ;
   assign RDY_getMin = 1'd1 ;
 
   // value method leafInfo
@@ -120,8 +122,6 @@ module mkMinMaxLeaf(CLK,
   // remaining internal signals
   assign IF_x_ULT_y_THEN_x_ELSE_y__q2 = (x < y) ? x : y ;
   assign IF_x_ULT_y_THEN_y_ELSE_x__q1 = (x < y) ? y : x ;
-  assign _0_CONCAT_IF_x_ULT_y_THEN_y_ELSE_x__q5 =
-	     { {((x >= y) ? x : y){1'b0}}, (x < y) ? y : x } ;
   assign clog2_x__q3 = $clog2(x) ;
   assign clog2_y__q4 = $clog2(y) ;
 
@@ -132,7 +132,7 @@ module mkMinMaxLeaf(CLK,
     if (RST_N == `BSV_RESET_VALUE)
       begin
         rMax <= `BSV_ASSIGNMENT_DELAY
-	    _0_CONCAT_IF_x_ULT_y_THEN_y_ELSE_x__q5[((x < y) ? y : x) - 1:0];
+	    IF_x_ULT_y_THEN_y_ELSE_x__q6[((x >= y) ? x : y) - 1:0];
       end
     else
       begin

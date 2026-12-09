@@ -16,7 +16,8 @@
 //
 //
 // Size parameter requirements:
-//   w >= 2 (hardware primitive width must be at least 1 bit)
+//   w <= 4294967296 (size expression must fit in Bit#(32))
+//   w >= 2 (TSub operand must be in domain)
 //
 //
 
@@ -42,7 +43,7 @@ module mkSubWidth(CLK,
 
 		  get,
 		  RDY_get);
-  parameter w = 2;
+  parameter [63 : 0] w = 2;
   input  CLK;
   input  RST_N;
 

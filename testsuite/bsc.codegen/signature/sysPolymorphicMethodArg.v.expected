@@ -38,7 +38,7 @@ module sysPolymorphicMethodArg(CLK,
 			       m_x,
 			       m,
 			       RDY_m);
-  parameter t = 4;
+  parameter [63 : 0] t = 4;
   input  CLK;
   input  RST_N;
 

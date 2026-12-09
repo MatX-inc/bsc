@@ -20,7 +20,7 @@
 //
 // Size parameter requirements:
 //   w <= 255 (size expression must fit in Bit#(8))
-//   w >= 1 (hardware primitive width must be at least 1 bit)
+//   w >= 1 (method argument width must be at least 1 bit)
 //
 //
 
@@ -49,7 +49,7 @@ module mkArith(CLK,
 	       id_x,
 	       id,
 	       RDY_id);
-  parameter w = 1;
+  parameter [63 : 0] w = 1;
   input  CLK;
   input  RST_N;
 
@@ -73,19 +73,20 @@ module mkArith(CLK,
   wire RDY_calc, RDY_calc8, RDY_id;
 
   // remaining internal signals
-  wire [15 : 0] w_BITS_7_TO_0_1_MUL_64___d12;
+  wire [15 : 0] w_BITS_7_TO_0_2_MUL_64___d13;
   wire [7 : 0] _64__q4, w_BITS_7_TO_0__q3;
-  wire w_EQ_4__q2, w_ULT_3__q1;
+  wire w_BITS_31_TO_0_EQ_4__q2, w_BITS_31_TO_0_ULT_3__q1;
 
   // value method calc
   assign calc =
-	     (w - 32'd8) >> 1 ^ { 23'd0, w_ULT_3__q1, 8'd0 } ^
-	     w / 32'd2 << 16 ^
-	     { 7'd0, w_EQ_4__q2, 24'd0 } ;
+	     (w[31:0] - 32'd8) >> 1 ^
+	     { 23'd0, w_BITS_31_TO_0_ULT_3__q1, 8'd0 } ^
+	     w[31:0] / 32'd2 << 16 ^
+	     { 7'd0, w_BITS_31_TO_0_EQ_4__q2, 24'd0 } ;
   assign RDY_calc = 1'd1 ;
 
   // value method calc8
-  assign calc8 = { 4'd0, w_BITS_7_TO_0_1_MUL_64___d12[7:4] } ;
+  assign calc8 = { 4'd0, w_BITS_7_TO_0_2_MUL_64___d13[7:4] } ;
   assign RDY_calc8 = 1'd1 ;
 
   // value method id
@@ -94,9 +95,9 @@ module mkArith(CLK,
 
   // remaining internal signals
   assign _64__q4 = 8'd64 ;
-  assign w_BITS_7_TO_0_1_MUL_64___d12 = w_BITS_7_TO_0__q3 * _64__q4 ;
+  assign w_BITS_31_TO_0_EQ_4__q2 = w[31:0] == 32'd4 ;
+  assign w_BITS_31_TO_0_ULT_3__q1 = w[31:0] < 32'd3 ;
+  assign w_BITS_7_TO_0_2_MUL_64___d13 = w_BITS_7_TO_0__q3 * _64__q4 ;
   assign w_BITS_7_TO_0__q3 = w[7:0] ;
-  assign w_EQ_4__q2 = w == 32'd4 ;
-  assign w_ULT_3__q1 = w < 32'd3 ;
 endmodule  // mkArith
 

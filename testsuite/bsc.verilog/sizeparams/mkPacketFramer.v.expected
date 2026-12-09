@@ -23,8 +23,15 @@
 //
 //
 // Size parameter requirements:
+//   TMin#(lane_w, payload_w) <= 62 (TExp operand must be in domain)
+//   TDiv#(payload_w, lane_w) + TLog#(payload_w) <= 4294967295 (size expression must fit in Bit#(32))
+//   TExp#(TMin#(lane_w, payload_w)) <= 4294967295 (size expression must fit in Bit#(32))
+//   TMax#(lane_w, payload_w) <= 4294967295 (size expression must fit in Bit#(32))
 //   lane_w >= 1 (TSub operand must be in domain)
 //   payload_w >= lane_w (TSub operand must be in domain)
+//   lane_w + 4294967295 >= 2 * payload_w (size expression must fit in Bit#(32))
+//   2 * payload_w >= lane_w + TLog#(TMax#(0, 2 * payload_w - lane_w) + 1) (size expression must fit in Bit#(2 * payload_w - lane_w))
+//   2 * payload_w >= lane_w + TLog#(TMax#(1, 2 * lane_w - 4 * payload_w)) (size expression must fit in Bit#(2 * payload_w - lane_w))
 //   TLog#(payload_w) >= 1 (bit-slice bounds must be valid)
 //
 //
@@ -61,8 +68,8 @@ module mkPacketFramer(CLK,
 
 		      stretchBits,
 		      RDY_stretchBits);
-  parameter payload_w = 2;
-  parameter lane_w = 1;
+  parameter [63 : 0] payload_w = 2;
+  parameter [63 : 0] lane_w = 1;
   input  CLK;
   input  RST_N;
 
@@ -82,7 +89,7 @@ module mkPacketFramer(CLK,
   output RDY_widerVal;
 
   // value method oneHotMin
-  output [(1 << ((lane_w <= payload_w) ? lane_w : payload_w)) -
+  output [(64'd1 << ((lane_w <= payload_w) ? lane_w : payload_w)) -
 	  1 : 0] oneHotMin;
   output RDY_oneHotMin;
 
@@ -90,12 +97,44 @@ module mkPacketFramer(CLK,
   output [2 * payload_w - (lane_w + 1) : 0] stretchBits;
   output RDY_stretchBits;
 
+  // local parameter helpers
+  localparam [63 : 0] lane_w_PLUS_payload_w_MINUS_1_QUOT_lane_w__q5 =
+      (lane_w + payload_w - 64'd1) / lane_w;
+  localparam [$clog2(payload_w) + 31 : 0] clog2_payload_w__q6 =
+      { {$clog2(payload_w){1'b0}}, $clog2(payload_w) };
+  localparam [$clog2(payload_w) -
+	      1 : 0] clog2_payload_w_BITS_clog2_payload_w_MINUS_1__ETC__q7 =
+      clog2_payload_w__q6[$clog2(payload_w) - 1:0];
+  localparam [(lane_w + payload_w - 1) / lane_w +
+	      63 : 0] lane_w_PLUS_payload_w_MINUS_1_QUOT_lane_w__q8 =
+      { {((lane_w + payload_w - 1) / lane_w){1'b0}},
+	(lane_w + payload_w - 64'd1) / lane_w };
+  localparam [(lane_w + payload_w - 1) / lane_w -
+	      1 : 0] lane_w_PLUS_payload_w_MINUS_1_QUOT_lane_w_BITS_ETC__q9 =
+      lane_w_PLUS_payload_w_MINUS_1_QUOT_lane_w__q8[(lane_w + payload_w - 1) /
+						    lane_w -
+						    1:0];
+  localparam [63 : 0] IF_lane_w_ULT_payload_w_THEN_payload_w_ELSE_la_ETC__q10 =
+      (lane_w < payload_w) ? payload_w : lane_w;
+  localparam [((lane_w >= payload_w) ? lane_w : payload_w) +
+	      63 : 0] IF_lane_w_ULT_payload_w_THEN_payload_w_ELSE_la_ETC__q11 =
+      { {((lane_w >= payload_w) ? lane_w : payload_w){1'b0}},
+	(lane_w < payload_w) ? payload_w : lane_w };
+  localparam [63 : 0] IF_lane_w_ULT_payload_w_THEN_lane_w_ELSE_paylo_ETC__q12 =
+      (lane_w < payload_w) ? lane_w : payload_w;
+  localparam [2 * payload_w + 1 - lane_w : 0] _2__q13 =
+      { {(2 * payload_w - lane_w){1'b0}}, 2'd2 };
+  localparam [2 * payload_w + 63 - lane_w : 0] payload_w__q14 =
+      { {(2 * payload_w - lane_w){1'b0}}, payload_w };
+  localparam [2 * payload_w + 63 - lane_w : 0] lane_w__q15 =
+      { {(2 * payload_w - lane_w){1'b0}}, lane_w };
+
   // signals for module outputs
   wire [((lane_w >= payload_w) ? lane_w : payload_w) - 1 : 0] widerVal;
   wire [(lane_w + payload_w - 1) / lane_w + $clog2(payload_w) - 1 : 0] header;
-  wire [2 * payload_w - (lane_w + 1) : 0] stretchBits;
-  wire [(1 << ((lane_w <= payload_w) ? lane_w : payload_w)) -
+  wire [(64'd1 << ((lane_w <= payload_w) ? lane_w : payload_w)) -
 	1 : 0] oneHotMin;
+  wire [2 * payload_w - (lane_w + 1) : 0] stretchBits;
   wire RDY_header, RDY_load, RDY_oneHotMin, RDY_stretchBits, RDY_widerVal;
 
   // register rHdr
@@ -105,8 +144,9 @@ module mkPacketFramer(CLK,
   wire rHdr$EN;
 
   // register rOneHot
-  reg [(1 << ((lane_w <= payload_w) ? lane_w : payload_w)) - 1 : 0] rOneHot;
-  wire [(1 << ((lane_w <= payload_w) ? lane_w : payload_w)) -
+  reg [(64'd1 << ((lane_w <= payload_w) ? lane_w : payload_w)) -
+       1 : 0] rOneHot;
+  wire [(64'd1 << ((lane_w <= payload_w) ? lane_w : payload_w)) -
 	1 : 0] rOneHot$D_IN;
   wire rOneHot$EN;
 
@@ -121,17 +161,11 @@ module mkPacketFramer(CLK,
   wire rWider$EN;
 
   // remaining internal signals
-  wire [$clog2(payload_w) + 31 : 0] _0_CONCAT_clog2_payload_w__q1;
-  wire [((lane_w >= payload_w) ? lane_w : payload_w) +
-	31 : 0] _0_CONCAT_IF_lane_w_ULT_payload_w_THEN_payload__ETC__q5;
-  wire [(lane_w + payload_w - 1) / lane_w -
-	1 : 0] _1_SL_lane_w_PLUS_payload_w_MINUS_1_QUOT_lane_w_ETC__q2;
-  wire [(lane_w + payload_w - 1) / lane_w +
-	31 : 0] _0_CONCAT_lane_w_PLUS_payload_w_MINUS_1_QUOT_la_ETC__q4;
-  wire [2 * payload_w + 31 -
-	lane_w : 0] SEXT__2_MUL_payload_w_MINUS_lane_w__q7;
-  wire [2 * payload_w - 1 : 0] load_payload_CONCAT_load_payload__q3;
-  wire [31 : 0] _2_MUL_payload_w_MINUS_lane_w__q6;
+  wire [$clog2(payload_w) -
+	1 : 0] clog2_payload_w_BITS_clog2_payload_w_MINUS_1__ETC__q2;
+  wire [$clog2(payload_w) + 31 : 0] clog2_payload_w__q1;
+  wire [2 * payload_w - 1 : 0] load_payload_CONCAT_load_payload__q4;
+  wire [63 : 0] lane_w_PLUS_payload_w_MINUS_1_QUOT_lane_w__q3;
 
   // action method load
   assign RDY_load = 1'd1 ;
@@ -154,22 +188,23 @@ module mkPacketFramer(CLK,
 
   // register rHdr
   assign rHdr$D_IN =
-	     { _0_CONCAT_clog2_payload_w__q1[$clog2(payload_w) - 1:0] +
-	       load_payload[$clog2(payload_w) - 1:0],
-	       _1_SL_lane_w_PLUS_payload_w_MINUS_1_QUOT_lane_w_ETC__q2 } ;
+	     { clog2_payload_w_BITS_clog2_payload_w_MINUS_1__ETC__q2,
+	       ({ {((lane_w + payload_w - 1) / lane_w - 1){1'b0}}, 1'b1 } <<
+		lane_w_PLUS_payload_w_MINUS_1_QUOT_lane_w__q3[31:0]) -
+	       { {((lane_w + payload_w - 1) / lane_w - 1){1'b0}}, 1'b1 } } ;
   assign rHdr$EN = EN_load ;
 
   // register rOneHot
   assign rOneHot$D_IN =
-	     { {((1 << ((lane_w <= payload_w) ? lane_w : payload_w)) -
+	     { {((64'd1 << ((lane_w <= payload_w) ? lane_w : payload_w)) -
 		 1){1'b0}},
 	       1'b1 } <<
-	     load_lane[((lane_w < payload_w) ? lane_w : payload_w) - 1:0] ;
+	     load_lane[((lane_w <= payload_w) ? lane_w : payload_w) - 1:0] ;
   assign rOneHot$EN = EN_load ;
 
   // register rStretch
   assign rStretch$D_IN =
-	     load_payload_CONCAT_load_payload__q3[2 * payload_w -
+	     load_payload_CONCAT_load_payload__q4[2 * payload_w -
 						  (lane_w + 1):0] ;
   assign rStretch$EN = EN_load ;
 
@@ -184,24 +219,14 @@ module mkPacketFramer(CLK,
   assign rWider$EN = EN_load ;
 
   // remaining internal signals
-  assign SEXT__2_MUL_payload_w_MINUS_lane_w__q7 =
-	     { {(2 * payload_w -
-		 lane_w){_2_MUL_payload_w_MINUS_lane_w__q6[31]}},
-	       _2_MUL_payload_w_MINUS_lane_w__q6 } ;
-  assign _0_CONCAT_IF_lane_w_ULT_payload_w_THEN_payload__ETC__q5 =
-	     { {((lane_w >= payload_w) ? lane_w : payload_w){1'b0}},
-	       (lane_w < payload_w) ? payload_w : lane_w } ;
-  assign _0_CONCAT_clog2_payload_w__q1 =
+  assign clog2_payload_w_BITS_clog2_payload_w_MINUS_1__ETC__q2 =
+	     clog2_payload_w__q1[$clog2(payload_w) - 1:0] +
+	     load_payload[$clog2(payload_w) - 1:0] ;
+  assign clog2_payload_w__q1 =
 	     { {$clog2(payload_w){1'b0}}, $clog2(payload_w) } ;
-  assign _0_CONCAT_lane_w_PLUS_payload_w_MINUS_1_QUOT_la_ETC__q4 =
-	     { {((lane_w + payload_w - 1) / lane_w){1'b0}},
-	       (lane_w + payload_w - 32'd1) / lane_w } ;
-  assign _1_SL_lane_w_PLUS_payload_w_MINUS_1_QUOT_lane_w_ETC__q2 =
-	     ({ {((lane_w + payload_w - 1) / lane_w - 1){1'b0}}, 1'b1 } <<
-	      (lane_w + payload_w - 1) / lane_w) -
-	     { {((lane_w + payload_w - 1) / lane_w - 1){1'b0}}, 1'b1 } ;
-  assign _2_MUL_payload_w_MINUS_lane_w__q6 = 32'd2 * payload_w - lane_w ;
-  assign load_payload_CONCAT_load_payload__q3 = {2{load_payload}} ;
+  assign lane_w_PLUS_payload_w_MINUS_1_QUOT_lane_w__q3 =
+	     (lane_w + payload_w - 64'd1) / lane_w ;
+  assign load_payload_CONCAT_load_payload__q4 = {2{load_payload}} ;
 
   // handling of inlined registers
 
@@ -210,24 +235,21 @@ module mkPacketFramer(CLK,
     if (RST_N == `BSV_RESET_VALUE)
       begin
         rHdr <= `BSV_ASSIGNMENT_DELAY
-	    { _0_CONCAT_clog2_payload_w__q1[$clog2(payload_w) - 1:0],
-	      _0_CONCAT_lane_w_PLUS_payload_w_MINUS_1_QUOT_la_ETC__q4[(lane_w +
-								       payload_w -
-								       1) /
-								      lane_w -
-								      1:0] };
+	    { clog2_payload_w_BITS_clog2_payload_w_MINUS_1__ETC__q7,
+	      lane_w_PLUS_payload_w_MINUS_1_QUOT_lane_w_BITS_ETC__q9 };
 	rOneHot <= `BSV_ASSIGNMENT_DELAY
-	    { {((1 << ((lane_w <= payload_w) ? lane_w : payload_w)) -
+	    { {((64'd1 << ((lane_w <= payload_w) ? lane_w : payload_w)) -
 		1){1'b0}},
 	      1'b1 };
 	rStretch <= `BSV_ASSIGNMENT_DELAY
-	    SEXT__2_MUL_payload_w_MINUS_lane_w__q7[2 * payload_w -
-						   (lane_w + 1):0];
+	    _2__q13[2 * payload_w - (lane_w + 1):0] *
+	    payload_w__q14[2 * payload_w - (lane_w + 1):0] -
+	    lane_w__q15[2 * payload_w - (lane_w + 1):0];
 	rWider <= `BSV_ASSIGNMENT_DELAY
-	    _0_CONCAT_IF_lane_w_ULT_payload_w_THEN_payload__ETC__q5[((lane_w <
+	    IF_lane_w_ULT_payload_w_THEN_payload_w_ELSE_la_ETC__q11[((lane_w >=
 								      payload_w) ?
-								       payload_w :
-								       lane_w) -
+								       lane_w :
+								       payload_w) -
 								    1:0];
       end
     else
@@ -250,8 +272,9 @@ module mkPacketFramer(CLK,
 	  {(((lane_w + payload_w - 1) / lane_w + $clog2(payload_w)) /
 	    2){2'b10}} };
     rOneHot =
-	{ {((1 << ((lane_w <= payload_w) ? lane_w : payload_w)) % 2){1'b0}},
-	  {((1 << ((lane_w <= payload_w) ? lane_w : payload_w)) /
+	{ {((64'd1 << ((lane_w <= payload_w) ? lane_w : payload_w)) %
+	    2){1'b0}},
+	  {((64'd1 << ((lane_w <= payload_w) ? lane_w : payload_w)) /
 	    2){2'b10}} };
     rStretch =
 	{ {((2 * payload_w - lane_w) % 2){1'b0}},

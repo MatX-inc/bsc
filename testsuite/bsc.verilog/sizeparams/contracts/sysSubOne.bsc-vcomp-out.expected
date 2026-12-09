@@ -5,12 +5,12 @@ Verilog file created: mkLeaf.v
 code generation for mkSubOuter starts
 Verilog file created: mkSubOuter.v
 code generation for sysSubOne starts
-Error: "ZeroWidthBad.bs", line 44, column 4: (G0140)
+Error: "ZeroWidthBad.bs", line 42, column 4: (G0140)
   Instantiation of size-parameterized module `mkSubOuter' violates numeric
-  requirement `w >= 2' (required by submodule mkLeaf (hardware primitive width
-  must be at least 1 bit)).
+  requirement `w >= 2' (required by submodule mkLeaf (signal width must be at
+  least 1 bit)).
   
     Evaluated w = 1, which is less than 2.
-    Requirement originated at "ZeroWidthBad.bs", line 18, column 4.
-  During elaboration of `u' at "ZeroWidthBad.bs", line 44, column 4.
-  During elaboration of `sysSubOne' at "ZeroWidthBad.bs", line 41, column 0.
+    Requirement originated at "ZeroWidthBad.bs", line 7, column 0.
+  During elaboration of `u' at "ZeroWidthBad.bs", line 42, column 4.
+  During elaboration of `sysSubOne' at "ZeroWidthBad.bs", line 39, column 0.

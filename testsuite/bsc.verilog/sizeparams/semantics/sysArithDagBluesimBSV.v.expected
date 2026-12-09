@@ -68,42 +68,42 @@ module sysArithDagBluesimBSV(CLK,
 		  .RDY_id());
 
   // submodule a_poly
-  mkArith #(.w(32'd4)) a_poly(.CLK(CLK),
-			      .RST_N(RST_N),
-			      .id_x(a_poly$id_x),
-			      .calc(a_poly$calc),
-			      .RDY_calc(),
-			      .calc8(a_poly$calc8),
-			      .RDY_calc8(),
-			      .id(),
-			      .RDY_id());
+  mkArith #(.w(4)) a_poly(.CLK(CLK),
+			  .RST_N(RST_N),
+			  .id_x(a_poly$id_x),
+			  .calc(a_poly$calc),
+			  .RDY_calc(),
+			  .calc8(a_poly$calc8),
+			  .RDY_calc8(),
+			  .id(),
+			  .RDY_id());
 
   // submodule dag17
-  mkDag30 #(.w(32'd17)) dag17(.CLK(CLK),
-			      .RST_N(RST_N),
-			      .pass_x(dag17$pass_x),
-			      .out(dag17$out),
-			      .RDY_out(),
-			      .pass(),
-			      .RDY_pass());
+  mkDag30 #(.w(17)) dag17(.CLK(CLK),
+			  .RST_N(RST_N),
+			  .pass_x(dag17$pass_x),
+			  .out(dag17$out),
+			  .RDY_out(),
+			  .pass(),
+			  .RDY_pass());
 
   // submodule l70
-  mkLeafWide #(.w(32'd70)) l70(.CLK(CLK),
-			       .RST_N(RST_N),
-			       .set_v(l70$set_v),
-			       .EN_set(l70$EN_set),
-			       .RDY_set(),
-			       .get(l70$get),
-			       .RDY_get());
+  mkLeafWide #(.w(70)) l70(.CLK(CLK),
+			   .RST_N(RST_N),
+			   .set_v(l70$set_v),
+			   .EN_set(l70$EN_set),
+			   .RDY_set(),
+			   .get(l70$get),
+			   .RDY_get());
 
   // submodule l8
-  mkLeafWide #(.w(32'd8)) l8(.CLK(CLK),
-			     .RST_N(RST_N),
-			     .set_v(l8$set_v),
-			     .EN_set(l8$EN_set),
-			     .RDY_set(),
-			     .get(l8$get),
-			     .RDY_get());
+  mkLeafWide #(.w(8)) l8(.CLK(CLK),
+			 .RST_N(RST_N),
+			 .set_v(l8$set_v),
+			 .EN_set(l8$EN_set),
+			 .RDY_set(),
+			 .get(l8$get),
+			 .RDY_get());
 
   // register step
   assign step$D_IN = 2'd1 ;

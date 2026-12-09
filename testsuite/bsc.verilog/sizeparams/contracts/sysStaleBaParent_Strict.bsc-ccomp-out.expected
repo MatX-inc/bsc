@@ -1,0 +1,6 @@
+Error: "StaleBaParent.bsv", line 8, column 22: (G0140)
+  Instantiation of size-parameterized module `mkStaleChild' violates numeric
+  requirement `w >= 8' (literal 128 must fit in Bit).
+  
+    Evaluated w = 4, which is less than 8.
+    Requirement originated at "StaleBaChild.bsv", line 10, column 25.

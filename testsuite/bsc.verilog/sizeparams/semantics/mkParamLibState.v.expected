@@ -38,6 +38,7 @@
 //
 //
 // Size parameter requirements:
+//   2 * w <= 4294967295 (size expression must fit in Bit#(32))
 //   w >= 3 (literal 5 must fit in Bit)
 //
 //
@@ -89,7 +90,7 @@ module mkParamLibState(CLK,
 		       rdVec_idx,
 		       rdVec,
 		       RDY_rdVec);
-  parameter w = 3;
+  parameter [63 : 0] w = 3;
   input  CLK;
   input  RST_N;
 
@@ -198,6 +199,7 @@ module mkParamLibState(CLK,
 
   // remaining internal signals
   reg [7 : 0] CASE_classify_x_0_0xA0_1_0xA1_5_0xA5_0xFF__q1;
+  wire [w - 1 : 0] INV_req_put_BITS_w_MINUS_1_TO_0__q2;
 
   // action method req_put
   assign RDY_req_put = !logPending && q$FULL_N ;
@@ -236,7 +238,7 @@ module mkParamLibState(CLK,
   assign RDY_rdVec = 1'd1 ;
 
   // submodule q
-  SizedFIFO #(.p1width(32'd2 * w),
+  SizedFIFO #(.p1width(32'd2 * w[31:0]),
 	      .p2depth(32'd4),
 	      .p3cntr_width(32'd2),
 	      .guarded(1'd1)) q(.RST(RST_N),
@@ -290,12 +292,13 @@ module mkParamLibState(CLK,
   assign vr_3$EN = EN_wrVec && wrVec_idx == 2'd3 ;
 
   // submodule q
-  assign q$D_IN = { req_put[w - 1:0], ~req_put[w - 1:0] } ;
+  assign q$D_IN = { lastVal$D_IN, INV_req_put_BITS_w_MINUS_1_TO_0__q2 } ;
   assign q$ENQ = MUX_logPending$write_1__SEL_1 ;
   assign q$DEQ = EN_resp_get ;
   assign q$CLR = 1'b0 ;
 
   // remaining internal signals
+  assign INV_req_put_BITS_w_MINUS_1_TO_0__q2 = ~req_put[w - 1:0] ;
   always@(classify_x)
   begin
     case (classify_x)
@@ -361,7 +364,8 @@ module mkParamLibState(CLK,
   begin
     #0;
     if (RST_N != `BSV_RESET_VALUE)
-      if (logPending) $display("lib_put w=%0d v=%h", $signed(w), lastVal);
+      if (logPending)
+	$display("lib_put w=%0d v=%h", $signed(w[31:0]), lastVal);
   end
   // synopsys translate_on
 endmodule  // mkParamLibState

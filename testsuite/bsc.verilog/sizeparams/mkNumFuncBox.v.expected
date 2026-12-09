@@ -11,15 +11,15 @@
 // RDY_diffPort                   O     1 const
 // prodPort                       O a * b reg
 // RDY_prodPort                   O     1 const
-// quotPort                       O TDiv#(a, b) reg
+// quotPort                       O TDiv a b reg
 // RDY_quotPort                   O     1 const
-// logPort                        O TLog#(a) reg
+// logPort                        O TLog a reg
 // RDY_logPort                    O     1 const
-// expPort                        O TExp#(b) reg
+// expPort                        O TExp b reg
 // RDY_expPort                    O     1 const
-// maxPort                        O TMax#(a, b) reg
+// maxPort                        O TMax a b reg
 // RDY_maxPort                    O     1 const
-// minPort                        O TMin#(a, b) reg
+// minPort                        O TMin a b reg
 // RDY_minPort                    O     1 const
 // funcSizes                      O    64
 // RDY_funcSizes                  O     1 const
@@ -35,10 +35,11 @@
 //
 //
 // Size parameter requirements:
-//   TMax#(a, b) <= 32 (TSub operand must be in domain)
-//   TExp#(b) <= 255 (size expression must fit in Bit#(8))
+//   TMax a b <= 32 (TSub operand must be in domain)
+//   TExp b <= 255 (size expression must fit in Bit 8)
 //   a >= b + 1 (TSub operand must be in domain)
 //   b >= 1 (TSub operand must be in domain)
+//   TMax a b >= TLog (TDiv a b + TLog a + 1) (size expression must fit in Bit (TMax a b))
 //
 //
 
@@ -92,8 +93,8 @@ module mkNumFuncBox(CLK,
 
 		    childInfo,
 		    RDY_childInfo);
-  parameter a = 2;
-  parameter b = 1;
+  parameter [63 : 0] a = 2;
+  parameter [63 : 0] b = 1;
   input  CLK;
   input  RST_N;
 
@@ -124,7 +125,7 @@ module mkNumFuncBox(CLK,
   output RDY_logPort;
 
   // value method expPort
-  output [(1 << b) - 1 : 0] expPort;
+  output [(64'd1 << b) - 1 : 0] expPort;
   output RDY_expPort;
 
   // value method maxPort
@@ -143,6 +144,11 @@ module mkNumFuncBox(CLK,
   output [31 : 0] childInfo;
   output RDY_childInfo;
 
+  // local parameter helpers
+  localparam [63 : 0] a_PLUS_b_MINUS_1_QUOT_b__q14 = (a + b - 64'd1) / b;
+  localparam [63 : 0] IF_a_ULT_b_THEN_b_ELSE_a__q15 = (a < b) ? b : a;
+  localparam [63 : 0] IF_a_ULT_b_THEN_a_ELSE_b__q16 = (a < b) ? a : b;
+
   // signals for module outputs
   wire [$clog2(a) - 1 : 0] logPort;
   wire [((a >= b) ? a : b) - 1 : 0] maxPort;
@@ -151,7 +157,7 @@ module mkNumFuncBox(CLK,
   wire [a + b - 1 : 0] sumPort;
   wire [a * b - 1 : 0] prodPort;
   wire [(a + b - 1) / b - 1 : 0] quotPort;
-  wire [(1 << b) - 1 : 0] expPort;
+  wire [(64'd1 << b) - 1 : 0] expPort;
   wire [63 : 0] funcSizes;
   wire [31 : 0] childInfo;
   wire RDY_childInfo,
@@ -172,8 +178,8 @@ module mkNumFuncBox(CLK,
   wire rDiff$EN;
 
   // register rExp
-  reg [(1 << b) - 1 : 0] rExp;
-  wire [(1 << b) - 1 : 0] rExp$D_IN;
+  reg [(64'd1 << b) - 1 : 0] rExp;
+  wire [(64'd1 << b) - 1 : 0] rExp$D_IN;
   wire rExp$EN;
 
   // register rLog
@@ -212,18 +218,19 @@ module mkNumFuncBox(CLK,
   wire leaf$EN_putMax;
 
   // remaining internal signals
-  wire [$clog2(a) + 31 : 0] _0_CONCAT_clog2_a__q11;
-  wire [((a >= b) ? a : b) + 31 : 0] _0_CONCAT_IF_a_ULT_b_THEN_b_ELSE_a__q9,
-				     _0_CONCAT_a_PLUS_b_MINUS_1_QUOT_b_PLUS_clog2_a__q10;
-  wire [(a + b - 1) / b + 31 : 0] _0_CONCAT_a_PLUS_b_MINUS_1_QUOT_b__q12;
-  wire [31 : 0] IF_a_ULT_b_THEN_a_ELSE_b__q8,
+  wire [$clog2(a) + 31 : 0] clog2_a__q12;
+  wire [((a >= b) ? a : b) + 63 : 0] IF_a_ULT_b_THEN_b_ELSE_a__q9,
+				     a_PLUS_b_MINUS_1_QUOT_b__q10;
+  wire [((a >= b) ? a : b) + 31 : 0] clog2_a__q11;
+  wire [(a + b - 1) / b + 63 : 0] a_PLUS_b_MINUS_1_QUOT_b__q13;
+  wire [63 : 0] IF_a_ULT_b_THEN_a_ELSE_b__q8,
 		IF_a_ULT_b_THEN_b_ELSE_a__q7,
-		_1_SL_b__q6,
-		a_MINUS_b__q2,
-		a_MUL_b__q3,
-		a_PLUS_b_MINUS_1_QUOT_b__q4,
-		a_PLUS_b__q1,
-		clog2_a__q5;
+		a_PLUS_b_MINUS_1_QUOT_b__q4;
+  wire [31 : 0] clog2_a__q5;
+  wire [7 : 0] _1_SL_b_BITS_31_TO_0__q6,
+	       a_BITS_7_TO_0_MINUS_b_BITS_7_TO_0__q2,
+	       a_BITS_7_TO_0_MUL_b_BITS_7_TO_0__q3,
+	       a_BITS_7_TO_0_PLUS_b_BITS_7_TO_0__q1;
 
   // action method step
   assign RDY_step = 1'd1 ;
@@ -262,12 +269,12 @@ module mkNumFuncBox(CLK,
 
   // value method funcSizes
   assign funcSizes =
-	     { a_PLUS_b__q1[7:0],
-	       a_MINUS_b__q2[7:0],
-	       a_MUL_b__q3[7:0],
+	     { a_BITS_7_TO_0_PLUS_b_BITS_7_TO_0__q1,
+	       a_BITS_7_TO_0_MINUS_b_BITS_7_TO_0__q2,
+	       a_BITS_7_TO_0_MUL_b_BITS_7_TO_0__q3,
 	       a_PLUS_b_MINUS_1_QUOT_b__q4[7:0],
 	       clog2_a__q5[7:0],
-	       _1_SL_b__q6[7:0],
+	       _1_SL_b_BITS_31_TO_0__q6,
 	       IF_a_ULT_b_THEN_b_ELSE_a__q7[7:0],
 	       IF_a_ULT_b_THEN_a_ELSE_b__q8[7:0] } ;
   assign RDY_funcSizes = 1'd1 ;
@@ -296,20 +303,19 @@ module mkNumFuncBox(CLK,
   assign rDiff$EN = EN_step ;
 
   // register rExp
-  assign rExp$D_IN = { {((1 << b) - 1){1'b0}}, 1'b1 } << step_2 ;
+  assign rExp$D_IN = { {((64'd1 << b) - 1){1'b0}}, 1'b1 } << step_2 ;
   assign rExp$EN = EN_step ;
 
   // register rLog
-  assign rLog$D_IN = _0_CONCAT_clog2_a__q11[$clog2(a) - 1:0] ;
+  assign rLog$D_IN = clog2_a__q12[$clog2(a) - 1:0] ;
   assign rLog$EN = EN_step ;
 
   // register rMax
-  assign rMax$D_IN =
-	     _0_CONCAT_IF_a_ULT_b_THEN_b_ELSE_a__q9[((a < b) ? b : a) - 1:0] ;
+  assign rMax$D_IN = IF_a_ULT_b_THEN_b_ELSE_a__q9[((a >= b) ? a : b) - 1:0] ;
   assign rMax$EN = EN_step ;
 
   // register rMin
-  assign rMin$D_IN = step_2[((a < b) ? a : b) - 1:0] ;
+  assign rMin$D_IN = step_2[((a <= b) ? a : b) - 1:0] ;
   assign rMin$EN = EN_step ;
 
   // register rProd
@@ -319,8 +325,7 @@ module mkNumFuncBox(CLK,
   assign rProd$EN = EN_step ;
 
   // register rQuot
-  assign rQuot$D_IN =
-	     _0_CONCAT_a_PLUS_b_MINUS_1_QUOT_b__q12[(a + b - 1) / b - 1:0] ;
+  assign rQuot$D_IN = a_PLUS_b_MINUS_1_QUOT_b__q13[(a + b - 1) / b - 1:0] ;
   assign rQuot$EN = EN_step ;
 
   // register rSum
@@ -329,27 +334,26 @@ module mkNumFuncBox(CLK,
 
   // submodule leaf
   assign leaf$putMax_1 =
-	     _0_CONCAT_a_PLUS_b_MINUS_1_QUOT_b_PLUS_clog2_a__q10[((a < b) ?
-								    b :
-								    a) -
-								 1:0] ;
+	     a_PLUS_b_MINUS_1_QUOT_b__q10[((a >= b) ? a : b) - 1:0] +
+	     clog2_a__q11[((a >= b) ? a : b) - 1:0] ;
   assign leaf$EN_putMax = EN_step ;
 
   // remaining internal signals
   assign IF_a_ULT_b_THEN_a_ELSE_b__q8 = (a < b) ? a : b ;
   assign IF_a_ULT_b_THEN_b_ELSE_a__q7 = (a < b) ? b : a ;
-  assign _0_CONCAT_IF_a_ULT_b_THEN_b_ELSE_a__q9 =
+  assign IF_a_ULT_b_THEN_b_ELSE_a__q9 =
 	     { {((a >= b) ? a : b){1'b0}}, (a < b) ? b : a } ;
-  assign _0_CONCAT_a_PLUS_b_MINUS_1_QUOT_b_PLUS_clog2_a__q10 =
-	     { {((a >= b) ? a : b){1'b0}}, (a + b - 32'd1) / b + $clog2(a) } ;
-  assign _0_CONCAT_a_PLUS_b_MINUS_1_QUOT_b__q12 =
-	     { {((a + b - 1) / b){1'b0}}, (a + b - 32'd1) / b } ;
-  assign _0_CONCAT_clog2_a__q11 = { {$clog2(a){1'b0}}, $clog2(a) } ;
-  assign _1_SL_b__q6 = 32'd1 << b ;
-  assign a_MINUS_b__q2 = a - b ;
-  assign a_MUL_b__q3 = a * b ;
-  assign a_PLUS_b_MINUS_1_QUOT_b__q4 = (a + b - 32'd1) / b ;
-  assign a_PLUS_b__q1 = a + b ;
+  assign _1_SL_b_BITS_31_TO_0__q6 = 8'd1 << b[31:0] ;
+  assign a_BITS_7_TO_0_MINUS_b_BITS_7_TO_0__q2 = a[7:0] - b[7:0] ;
+  assign a_BITS_7_TO_0_MUL_b_BITS_7_TO_0__q3 = a[7:0] * b[7:0] ;
+  assign a_BITS_7_TO_0_PLUS_b_BITS_7_TO_0__q1 = a[7:0] + b[7:0] ;
+  assign a_PLUS_b_MINUS_1_QUOT_b__q10 =
+	     { {((a >= b) ? a : b){1'b0}}, (a + b - 64'd1) / b } ;
+  assign a_PLUS_b_MINUS_1_QUOT_b__q13 =
+	     { {((a + b - 1) / b){1'b0}}, (a + b - 64'd1) / b } ;
+  assign a_PLUS_b_MINUS_1_QUOT_b__q4 = (a + b - 64'd1) / b ;
+  assign clog2_a__q11 = { {((a >= b) ? a : b){1'b0}}, $clog2(a) } ;
+  assign clog2_a__q12 = { {$clog2(a){1'b0}}, $clog2(a) } ;
   assign clog2_a__q5 = $clog2(a) ;
 
   // handling of inlined registers
@@ -359,7 +363,7 @@ module mkNumFuncBox(CLK,
     if (RST_N == `BSV_RESET_VALUE)
       begin
         rDiff <= `BSV_ASSIGNMENT_DELAY {(a - b){1'b0}};
-	rExp <= `BSV_ASSIGNMENT_DELAY {(1 << b){1'b0}};
+	rExp <= `BSV_ASSIGNMENT_DELAY {(64'd1 << b){1'b0}};
 	rLog <= `BSV_ASSIGNMENT_DELAY {$clog2(a){1'b0}};
 	rMax <= `BSV_ASSIGNMENT_DELAY {((a >= b) ? a : b){1'b0}};
 	rMin <= `BSV_ASSIGNMENT_DELAY {((a <= b) ? a : b){1'b0}};
@@ -386,7 +390,7 @@ module mkNumFuncBox(CLK,
   initial
   begin
     rDiff = { {((a - b) % 2){1'b0}}, {((a - b) / 2){2'b10}} };
-    rExp = { {((1 << b) % 2){1'b0}}, {((1 << b) / 2){2'b10}} };
+    rExp = { {((64'd1 << b) % 2){1'b0}}, {((64'd1 << b) / 2){2'b10}} };
     rLog = { {($clog2(a) % 2){1'b0}}, {($clog2(a) / 2){2'b10}} };
     rMax =
 	{ {(((a >= b) ? a : b) % 2){1'b0}},

@@ -59,53 +59,53 @@ module sysSatGuardsBSV(CLK,
   wire WILL_FIRE_RL_s0, WILL_FIRE_RL_s1, WILL_FIRE_RL_s2;
 
   // submodule g12
-  mkGCD #(.w(32'd12)) g12(.CLK(CLK),
-			  .RST_N(RST_N),
-			  .start_a(g12$start_a),
-			  .start_b(g12$start_b),
-			  .EN_start(g12$EN_start),
-			  .RDY_start(g12$RDY_start),
-			  .result(g12$result),
-			  .RDY_result(g12$RDY_result));
+  mkGCD #(.w(12)) g12(.CLK(CLK),
+		      .RST_N(RST_N),
+		      .start_a(g12$start_a),
+		      .start_b(g12$start_b),
+		      .EN_start(g12$EN_start),
+		      .RDY_start(g12$RDY_start),
+		      .result(g12$result),
+		      .RDY_result(g12$RDY_result));
 
   // submodule g8
-  mkGCD #(.w(32'd8)) g8(.CLK(CLK),
-			.RST_N(RST_N),
-			.start_a(g8$start_a),
-			.start_b(g8$start_b),
-			.EN_start(g8$EN_start),
-			.RDY_start(g8$RDY_start),
-			.result(g8$result),
-			.RDY_result(g8$RDY_result));
+  mkGCD #(.w(8)) g8(.CLK(CLK),
+		    .RST_N(RST_N),
+		    .start_a(g8$start_a),
+		    .start_b(g8$start_b),
+		    .EN_start(g8$EN_start),
+		    .RDY_start(g8$RDY_start),
+		    .result(g8$result),
+		    .RDY_result(g8$RDY_result));
 
   // submodule ns1
-  mkNegSound #(.w(32'd1)) ns1(.CLK(CLK),
-			      .RST_N(RST_N),
-			      .load_v(ns1$load_v),
-			      .EN_load(ns1$EN_load),
-			      .RDY_load(ns1$RDY_load),
-			      .hits(ns1$hits),
-			      .RDY_hits(ns1$RDY_hits));
+  mkNegSound #(.w(1)) ns1(.CLK(CLK),
+			  .RST_N(RST_N),
+			  .load_v(ns1$load_v),
+			  .EN_load(ns1$EN_load),
+			  .RDY_load(ns1$RDY_load),
+			  .hits(ns1$hits),
+			  .RDY_hits(ns1$RDY_hits));
 
   // submodule ns4
-  mkNegSound #(.w(32'd4)) ns4(.CLK(CLK),
-			      .RST_N(RST_N),
-			      .load_v(ns4$load_v),
-			      .EN_load(ns4$EN_load),
-			      .RDY_load(ns4$RDY_load),
-			      .hits(ns4$hits),
-			      .RDY_hits(ns4$RDY_hits));
+  mkNegSound #(.w(4)) ns4(.CLK(CLK),
+			  .RST_N(RST_N),
+			  .load_v(ns4$load_v),
+			  .EN_load(ns4$EN_load),
+			  .RDY_load(ns4$RDY_load),
+			  .hits(ns4$hits),
+			  .RDY_hits(ns4$RDY_hits));
 
   // submodule t5
-  mkTimer #(.w(32'd5)) t5(.CLK(CLK),
-			  .RST_N(RST_N),
-			  .start_n(t5$start_n),
-			  .EN_start(t5$EN_start),
-			  .RDY_start(t5$RDY_start),
-			  .done(t5$done),
-			  .RDY_done(),
-			  .cur(t5$cur),
-			  .RDY_cur());
+  mkTimer #(.w(5)) t5(.CLK(CLK),
+		      .RST_N(RST_N),
+		      .start_n(t5$start_n),
+		      .EN_start(t5$EN_start),
+		      .RDY_start(t5$RDY_start),
+		      .done(t5$done),
+		      .RDY_done(),
+		      .cur(t5$cur),
+		      .RDY_cur());
 
   // rule RL_s0
   assign WILL_FIRE_RL_s0 =

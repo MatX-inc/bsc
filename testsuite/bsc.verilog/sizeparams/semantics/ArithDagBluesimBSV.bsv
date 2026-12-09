@@ -58,7 +58,8 @@ interface LeafIfc#(numeric type w);
 endinterface
 
 (* synthesize *)
-module mkLeafWide(LeafIfc#(w));
+module mkLeafWide(LeafIfc#(w))
+   provisos (Add#(1, _w, w));
    Reg#(Bit#(w)) r <- mkReg(0);
    method Action set(Bit#(w) v);
       r <= v;

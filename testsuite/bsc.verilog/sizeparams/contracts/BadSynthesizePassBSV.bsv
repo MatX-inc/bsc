@@ -3,7 +3,8 @@ interface Ifc#(numeric type w);
 endinterface
 
 (* synthesize *)
-module mkBadSynthPass(Ifc#(w));
+module mkBadSynthPass(Ifc#(w))
+   provisos (Add#(1, _w, w));
    Reg#(Bit#(w)) r <- mkReg(0);
    method Bit#(w) pass(Bit#(w) x) = r ^ x;
 endmodule

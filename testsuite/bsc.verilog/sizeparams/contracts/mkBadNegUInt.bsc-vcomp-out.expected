@@ -1,0 +1,9 @@
+checking package dependencies
+compiling ReviewDiagEdgesBSV.bsv
+code generation for mkBadNegUInt starts
+Error: "ReviewDiagEdgesBSV.bsv", line 43, column 38: (T0051)
+  Literal -1 is not a valid UInt#(w).
+  During elaboration of the interface method `get' at
+  "ReviewDiagEdgesBSV.bsv", line 42, column 8.
+  During elaboration of `mkBadNegUInt' at "ReviewDiagEdgesBSV.bsv", line 42,
+  column 8.

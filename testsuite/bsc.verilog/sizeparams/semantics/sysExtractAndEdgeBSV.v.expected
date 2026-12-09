@@ -75,86 +75,86 @@ module sysExtractAndEdgeBSV(CLK,
   wire [7 : 0] vz7$get;
 
   // submodule e11
-  mkEdgeCmp #(.w(32'd1), .n(32'd1)) e11(.CLK(CLK),
-					.RST_N(RST_N),
-					.idN_x(e11$idN_x),
-					.idW_x(e11$idW_x),
-					.flags(e11$flags),
-					.RDY_flags(),
-					.idW(),
-					.RDY_idW(),
-					.idN(),
-					.RDY_idN());
+  mkEdgeCmp #(.w(1), .n(1)) e11(.CLK(CLK),
+				.RST_N(RST_N),
+				.idN_x(e11$idN_x),
+				.idW_x(e11$idW_x),
+				.flags(e11$flags),
+				.RDY_flags(),
+				.idW(),
+				.RDY_idW(),
+				.idN(),
+				.RDY_idN());
 
   // submodule e22
-  mkEdgeCmp #(.w(32'd2), .n(32'd2)) e22(.CLK(CLK),
-					.RST_N(RST_N),
-					.idN_x(e22$idN_x),
-					.idW_x(e22$idW_x),
-					.flags(e22$flags),
-					.RDY_flags(),
-					.idW(),
-					.RDY_idW(),
-					.idN(),
-					.RDY_idN());
+  mkEdgeCmp #(.w(2), .n(2)) e22(.CLK(CLK),
+				.RST_N(RST_N),
+				.idN_x(e22$idN_x),
+				.idW_x(e22$idW_x),
+				.flags(e22$flags),
+				.RDY_flags(),
+				.idW(),
+				.RDY_idW(),
+				.idN(),
+				.RDY_idN());
 
   // submodule e83
-  mkEdgeCmp #(.w(32'd8), .n(32'd3)) e83(.CLK(CLK),
-					.RST_N(RST_N),
-					.idN_x(e83$idN_x),
-					.idW_x(e83$idW_x),
-					.flags(e83$flags),
-					.RDY_flags(),
-					.idW(),
-					.RDY_idW(),
-					.idN(),
-					.RDY_idN());
+  mkEdgeCmp #(.w(8), .n(3)) e83(.CLK(CLK),
+				.RST_N(RST_N),
+				.idN_x(e83$idN_x),
+				.idW_x(e83$idW_x),
+				.flags(e83$flags),
+				.RDY_flags(),
+				.idW(),
+				.RDY_idW(),
+				.idN(),
+				.RDY_idN());
 
   // submodule ex4
-  mkNonCanonExtract #(.w(32'd4)) ex4(.CLK(CLK),
-				     .RST_N(RST_N),
-				     .getTop_x(ex4$getTop_x),
-				     .get_x(ex4$get_x),
-				     .get(ex4$get),
-				     .RDY_get(),
-				     .getTop(ex4$getTop),
-				     .RDY_getTop());
+  mkNonCanonExtract #(.w(4)) ex4(.CLK(CLK),
+				 .RST_N(RST_N),
+				 .getTop_x(ex4$getTop_x),
+				 .get_x(ex4$get_x),
+				 .get(ex4$get),
+				 .RDY_get(),
+				 .getTop(ex4$getTop),
+				 .RDY_getTop());
 
   // submodule ex8
-  mkNonCanonExtract #(.w(32'd8)) ex8(.CLK(CLK),
-				     .RST_N(RST_N),
-				     .getTop_x(ex8$getTop_x),
-				     .get_x(ex8$get_x),
-				     .get(ex8$get),
-				     .RDY_get(),
-				     .getTop(ex8$getTop),
-				     .RDY_getTop());
+  mkNonCanonExtract #(.w(8)) ex8(.CLK(CLK),
+				 .RST_N(RST_N),
+				 .getTop_x(ex8$getTop_x),
+				 .get_x(ex8$get_x),
+				 .get(ex8$get),
+				 .RDY_get(),
+				 .getTop(ex8$getTop),
+				 .RDY_getTop());
 
   // submodule sl16
-  mkDynSlice #(.w(32'd16), .k(32'd4)) sl16(.CLK(CLK),
-					   .RST_N(RST_N),
-					   .slice_d(sl16$slice_d),
-					   .slice_lo(sl16$slice_lo),
-					   .slice(sl16$slice),
-					   .RDY_slice());
+  mkDynSlice #(.w(16), .k(4)) sl16(.CLK(CLK),
+				   .RST_N(RST_N),
+				   .slice_d(sl16$slice_d),
+				   .slice_lo(sl16$slice_lo),
+				   .slice(sl16$slice),
+				   .RDY_slice());
 
   // submodule sub2
-  mkSubWidth #(.w(32'd2)) sub2(.CLK(CLK),
-			       .RST_N(RST_N),
-			       .set_v(sub2$set_v),
-			       .EN_set(sub2$EN_set),
-			       .RDY_set(),
-			       .get(sub2$get),
-			       .RDY_get());
+  mkSubWidth #(.w(2)) sub2(.CLK(CLK),
+			   .RST_N(RST_N),
+			   .set_v(sub2$set_v),
+			   .EN_set(sub2$EN_set),
+			   .RDY_set(),
+			   .get(sub2$get),
+			   .RDY_get());
 
   // submodule sub6
-  mkSubWidth #(.w(32'd6)) sub6(.CLK(CLK),
-			       .RST_N(RST_N),
-			       .set_v(sub6$set_v),
-			       .EN_set(sub6$EN_set),
-			       .RDY_set(),
-			       .get(sub6$get),
-			       .RDY_get());
+  mkSubWidth #(.w(6)) sub6(.CLK(CLK),
+			   .RST_N(RST_N),
+			   .set_v(sub6$set_v),
+			   .EN_set(sub6$EN_set),
+			   .RDY_set(),
+			   .get(sub6$get),
+			   .RDY_get());
 
   // submodule vz0
   mkValParamZero #(.base(8'd0)) vz0(.CLK(CLK),

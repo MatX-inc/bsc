@@ -1,30 +1,37 @@
 // Example from BSV Reference Guide, "Synthesizing Modules -> Type Polymorphism"
 
-interface ArithIO #(type a_type);
-   method Action start(a_type num1, a_type num2);
-   method a_type result();
+interface ArithIO#(type a);
+   method Action start(a x, a y);
+   method a      result;
 endinterface: ArithIO
 
 (* synthesize *)
-module mkGCD (ArithIO#(Bit#(size_t)));
-   Reg#(Bit#(size_t)) x <- mkRegU;
-   Reg#(Bit#(size_t)) y <- mkReg(0);
+module mkGCD(ArithIO#(Bit#(size_t)))
+   provisos (Add#(1, _s, size_t));
 
-   rule subtract (x > y && y != 0);
-      x <= x - y;
-   endrule
+   Reg#(Bit#(size_t)) x();
+   mkRegU reg_1(x);
 
-   rule swap (x <= y && y != 0);
+   Reg#(Bit#(size_t)) y();
+   mkRegU reg_2(y);
+
+   rule flip (x > y && y != 0);
       x <= y;
       y <= x;
    endrule
 
+   rule sub (x <= y && y != 0);
+      y <= y - x;
+   endrule
+
    method Action start(Bit#(size_t) num1, Bit#(size_t) num2) if (y == 0);
-      x <= num1;
-      y <= num2;
-   endmethod
+      action
+         x <= num1;
+         y <= num2;
+      endaction
+   endmethod: start
 
    method Bit#(size_t) result() if (y == 0);
-      return x;
-   endmethod
-endmodule
+      result = x;
+   endmethod: result
+endmodule: mkGCD

@@ -62,7 +62,7 @@
 // Size parameter requirements:
 //   a >= 3 (literal 4 must fit in Bit)
 //   b >= 2 (literal 1 must fit in Int)
-//   c >= 1 (hardware primitive width must be at least 1 bit)
+//   c >= 1 (method argument width must be at least 1 bit)
 //
 //
 
@@ -130,9 +130,9 @@ module mkSymOptBox(CLK,
 		   addNegConst_1,
 		   addNegConst,
 		   RDY_addNegConst);
-  parameter a = 3;
-  parameter b = 2;
-  parameter c = 1;
+  parameter [63 : 0] a = 3;
+  parameter [63 : 0] b = 2;
+  parameter [63 : 0] c = 1;
   input  CLK;
   input  RST_N;
 
@@ -251,11 +251,12 @@ module mkSymOptBox(CLK,
   assign RDY_invViaXor = 1'd1 ;
 
   // value method isNeg
-  assign isNeg = isNeg_1[a - 1] ;
+  assign isNeg = (isNeg_1 ^ 1'b1 << (a - 1)) < ({a{1'b0}} ^ 1'b1 << (a - 1)) ;
   assign RDY_isNeg = 1'd1 ;
 
   // value method isNegLE
-  assign isNegLE = isNegLE_1[b - 1] ;
+  assign isNegLE =
+	     (isNegLE_1 ^ 1'b1 << (b - 1)) <= ({b{1'b1}} ^ 1'b1 << (b - 1)) ;
   assign RDY_isNegLE = 1'd1 ;
 
   // value method addNegConst

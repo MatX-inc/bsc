@@ -6,7 +6,7 @@ interface PipeIfc width =
     getWidth :: Bit 32
 
 {-# verilog mkPipe #-}
-mkPipe :: Module (PipeIfc width)
+mkPipe :: (Add 1 _w width) => Module (PipeIfc width)
 mkPipe =
   module
     r :: Reg (Bit width) <- mkReg 0
@@ -16,7 +16,7 @@ mkPipe =
       getWidth = fromInteger (valueOf width)
 
 {-# verilog mkDoublePipe #-}
-mkDoublePipe :: Module (PipeIfc width)
+mkDoublePipe :: (Add 1 _w width) => Module (PipeIfc width)
 mkDoublePipe =
   module
     s1 :: PipeIfc width           <- mkPipe
@@ -51,7 +51,7 @@ interface SwapIfc a_w b_w =
     swap :: Tuple2 (Bit a_w) (Bit b_w) -> Tuple2 (Bit b_w) (Bit a_w)
 
 {-# verilog mkPairSwap #-}
-mkPairSwap :: Module (SwapIfc a_w b_w)
+mkPairSwap :: (Add 1 _a a_w, Add 1 _b b_w) => Module (SwapIfc a_w b_w)
 mkPairSwap =
   module
     interface

@@ -2,6 +2,8 @@ checking package dependencies
 compiling SymOptTest.bs
 code generation for mkSymOptBox starts
 Verilog file created: mkSymOptBox.v
+Elaborated module file created: mkSymOptBox.ba
 code generation for sysSymOptTest starts
 Verilog file created: sysSymOptTest.v
+Elaborated module file created: sysSymOptTest.ba
 All packages are up to date.

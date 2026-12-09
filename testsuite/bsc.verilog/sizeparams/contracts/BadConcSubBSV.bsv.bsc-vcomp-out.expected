@@ -1,0 +1,10 @@
+checking package dependencies
+compiling BadConcSubBSV.bsv
+code generation for mkConcBadSub starts
+Error: "Prelude.bs", line 2014, column 5: (G0141)
+  Module `mkConcBadSub' has unsatisfiable numeric requirements:
+    0 >= 1 (TSub operand must be in domain)
+
+  During elaboration of `r' at "BadConcSubBSV.bsv", line 8, column 28.
+  During elaboration of `mkConcBadSub' at "BadConcSubBSV.bsv", line 7, column
+  8.

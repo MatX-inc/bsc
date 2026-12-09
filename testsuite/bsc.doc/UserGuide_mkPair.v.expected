@@ -17,8 +17,10 @@
 //
 //
 // Size parameter requirements:
-//   a_w >= 1 (hardware primitive width must be at least 1 bit)
-//   b_w >= 1 (hardware primitive width must be at least 1 bit)
+//   a_w <= 4294967295 (size expression must fit in Bit#(32))
+//   b_w <= 4294967295 (size expression must fit in Bit#(32))
+//   a_w >= 1 (TSub operand must be in domain)
+//   b_w >= 1 (TSub operand must be in domain)
 //
 //
 
@@ -45,8 +47,8 @@ module mkPair(CLK,
 
 	      both,
 	      RDY_both);
-  parameter a_w = 1;
-  parameter b_w = 1;
+  parameter [63 : 0] a_w = 1;
+  parameter [63 : 0] b_w = 1;
   input  CLK;
   input  RST_N;
 

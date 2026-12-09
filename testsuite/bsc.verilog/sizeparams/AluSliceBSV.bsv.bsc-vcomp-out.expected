@@ -2,6 +2,8 @@ checking package dependencies
 compiling AluSliceBSV.bsv
 code generation for mkSplitJoin starts
 Verilog file created: mkSplitJoin.v
+Elaborated module file created: mkSplitJoin.ba
 code generation for sysAluSliceBSV starts
 Verilog file created: sysAluSliceBSV.v
+Elaborated module file created: sysAluSliceBSV.ba
 All packages are up to date.

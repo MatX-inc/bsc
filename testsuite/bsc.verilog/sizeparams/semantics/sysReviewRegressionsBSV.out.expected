@@ -1,0 +1,6 @@
+mem rf=abc,15fedcba9876543210 bram=456,2a0123456789abcdef
+bo10 p=2a5 de=e9 sc=50,ee ops=1110 zx=201 sx=e01 nn1=002 le=b inv=0 rv=004,001
+bo70 p=351122334455667788 wp=1000000000000000000000005 de=af nn1=000000000000000002
+sat tag=a1,a1 z1=0,0
+erg cp=555,2bc,10 sr=0d cb=5a ord=13,6 fp=9,2,2a,1 pt=1a2d,d
+sat2 z1=0,0

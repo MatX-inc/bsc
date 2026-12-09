@@ -15,6 +15,7 @@
 //
 //
 // Size parameter requirements:
+//   w <= 4294967295 (size expression must fit in Bit 32)
 //   w >= 1 (TSub operand must be in domain)
 //
 //
@@ -40,7 +41,7 @@ module mkParamInoutPassthrough(CLK,
 
 			       widthTag,
 			       RDY_widthTag);
-  parameter w = 1;
+  parameter [63 : 0] w = 1;
   input  CLK;
   input  RST_N;
   inout  [w - 1 : 0] io_in;
@@ -49,6 +50,9 @@ module mkParamInoutPassthrough(CLK,
   // value method widthTag
   output [w - 1 : 0] widthTag;
   output RDY_widthTag;
+
+  // local parameter helpers
+  localparam [w + 63 : 0] w__q1 = { {w{1'b0}}, w };
 
   // signals for module outputs
   wire [w - 1 : 0] widthTag;
@@ -59,9 +63,6 @@ module mkParamInoutPassthrough(CLK,
   wire [w - 1 : 0] rTag$D_IN;
   wire rTag$EN;
 
-  // remaining internal signals
-  wire [w + 31 : 0] _0_CONCAT_w__q1;
-
   // value method widthTag
   assign widthTag = rTag ;
   assign RDY_widthTag = 1'd1 ;
@@ -70,16 +71,13 @@ module mkParamInoutPassthrough(CLK,
   assign rTag$D_IN = {w{1'b0}} ;
   assign rTag$EN = 1'b0 ;
 
-  // remaining internal signals
-  assign _0_CONCAT_w__q1 = { {w{1'b0}}, w } ;
-
   // handling of inlined registers
 
   always@(posedge CLK)
   begin
     if (RST_N == `BSV_RESET_VALUE)
       begin
-        rTag <= `BSV_ASSIGNMENT_DELAY _0_CONCAT_w__q1[w - 1:0];
+        rTag <= `BSV_ASSIGNMENT_DELAY w__q1[w - 1:0];
       end
     else
       begin

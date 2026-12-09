@@ -111,11 +111,13 @@ foreach m {mkPass mkPipe mkDoublePipe mkWiden mkPairSwap mkShiftReg
 #     size-parameterized top-level rejection (G0143)
 
 if { $ctest == 1 } {
+    erase Pass.bo
     compile_object_pass Pass.bs
     gen_modules_pass {mkPass}
     compare_file [make_bsc_ccomp_output_name mkPass] mkPass.c-gen.bsc-ccomp-out.expected
     link_objects_fail_error_output {mkPass.ba} mkPass G0143 mkPass.link.bsc-ccomp-out.expected
 
+    erase AluSliceBSV.bo
     compile_object_pass AluSliceBSV.bsv
     gen_modules_pass {mkSplitJoin}
     compare_file [make_bsc_ccomp_output_name mkSplitJoin] mkSplitJoin.c-gen.bsc-ccomp-out.expected

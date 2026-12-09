@@ -47,8 +47,8 @@ module mkSplitJoin(CLK,
 		   dupHi_pkt,
 		   dupHi,
 		   RDY_dupHi);
-  parameter hi_w = 1;
-  parameter lo_w = 2;
+  parameter [63 : 0] hi_w = 1;
+  parameter [63 : 0] lo_w = 2;
   input  CLK;
   input  RST_N;
 
@@ -68,28 +68,33 @@ module mkSplitJoin(CLK,
   wire RDY_dupHi, RDY_splitWord;
 
   // remaining internal signals
-  wire [lo_w - 1 : 0] l_flipped__h297,
-		      splitWord_word_BITS_lo_w_MINUS_1_TO_0__q2;
-  wire [hi_w - 1 : 0] hi__h298;
-  wire [hi_w + 31 : 0] _0_CONCAT_hi_w__q1;
+  wire [lo_w - 2 : 0] splitWord_word_BITS_lo_w_MINUS_1_TO_1__q3;
+  wire [lo_w - 1 : 0] l_flipped__h303,
+		      splitWord_word_BITS_lo_w_MINUS_1_TO_0__q4;
+  wire [hi_w - 1 : 0] dupHi_pkt_BITS_hi_w_PLUS_lo_w_MINUS_1_TO_lo_w__q1,
+		      hi__h304;
+  wire [hi_w + 63 : 0] hi_w__q2;
 
   // value method splitWord
-  assign splitWord = { hi__h298, l_flipped__h297 } ;
+  assign splitWord = { hi__h304, l_flipped__h303 } ;
   assign RDY_splitWord = 1'd1 ;
 
   // value method dupHi
-  assign dupHi = {2{dupHi_pkt[hi_w + lo_w - 1:lo_w]}} ;
+  assign dupHi = {2{dupHi_pkt_BITS_hi_w_PLUS_lo_w_MINUS_1_TO_lo_w__q1}} ;
   assign RDY_dupHi = 1'd1 ;
 
   // remaining internal signals
-  assign _0_CONCAT_hi_w__q1 = { {hi_w{1'b0}}, hi_w } ;
-  assign hi__h298 =
-	     splitWord_word[hi_w + lo_w - 1:lo_w] +
-	     _0_CONCAT_hi_w__q1[hi_w - 1:0] ;
-  assign l_flipped__h297 =
-	     { splitWord_word[lo_w - 1:1],
-	       ~splitWord_word_BITS_lo_w_MINUS_1_TO_0__q2[0] } ;
-  assign splitWord_word_BITS_lo_w_MINUS_1_TO_0__q2 =
+  assign dupHi_pkt_BITS_hi_w_PLUS_lo_w_MINUS_1_TO_lo_w__q1 =
+	     dupHi_pkt[hi_w + lo_w - 1:lo_w] ;
+  assign hi__h304 =
+	     splitWord_word[hi_w + lo_w - 1:lo_w] + hi_w__q2[hi_w - 1:0] ;
+  assign hi_w__q2 = { {hi_w{1'b0}}, hi_w } ;
+  assign l_flipped__h303 =
+	     { splitWord_word_BITS_lo_w_MINUS_1_TO_1__q3,
+	       ~splitWord_word_BITS_lo_w_MINUS_1_TO_0__q4[0] } ;
+  assign splitWord_word_BITS_lo_w_MINUS_1_TO_0__q4 =
 	     splitWord_word[lo_w - 1:0] ;
+  assign splitWord_word_BITS_lo_w_MINUS_1_TO_1__q3 =
+	     splitWord_word[lo_w - 1:1] ;
 endmodule  // mkSplitJoin
 

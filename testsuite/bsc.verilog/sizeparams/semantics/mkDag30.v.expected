@@ -17,7 +17,8 @@
 //
 //
 // Size parameter requirements:
-//   w >= 1 (hardware primitive width must be at least 1 bit)
+//   w <= 4294967295 (size expression must fit in Bit#(32))
+//   w >= 1 (method argument width must be at least 1 bit)
 //
 //
 
@@ -43,7 +44,7 @@ module mkDag30(CLK,
 	       pass_x,
 	       pass,
 	       RDY_pass);
-  parameter w = 1;
+  parameter [63 : 0] w = 1;
   input  CLK;
   input  RST_N;
 
@@ -62,69 +63,69 @@ module mkDag30(CLK,
   wire RDY_out, RDY_pass;
 
   // remaining internal signals
-  wire [31 : 0] w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d104,
-		w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d110,
-		w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d116,
-		w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d122,
-		w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d128,
-		w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d134,
-		w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d14,
-		w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d140,
-		w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d146,
-		w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d152,
-		w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d158,
-		w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d164,
-		w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d170,
-		w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d176,
-		w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d20,
-		w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d26,
-		w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d32,
-		w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d38,
-		w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d44,
-		w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d50,
-		w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d56,
-		w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d62,
-		w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d68,
-		w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d74,
-		w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d80,
-		w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d86,
-		w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d92,
-		w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d98,
-		w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC__q2,
-		w_XOR_w_SRL_1__q1,
-		x__h162,
-		x__h166,
-		x__h170,
-		x__h174,
-		x__h178,
-		x__h182,
-		x__h186,
-		x__h190,
-		x__h194,
-		x__h198,
-		x__h202,
-		x__h206,
-		x__h210,
-		x__h214,
-		x__h218,
-		x__h222,
-		x__h226,
-		x__h230,
-		x__h234,
-		x__h238,
-		x__h242,
-		x__h246,
-		x__h250,
-		x__h254,
-		x__h258,
-		x__h262,
-		x__h266,
-		x__h270;
+  wire [31 : 0] w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d105,
+		w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d111,
+		w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d117,
+		w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d123,
+		w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d129,
+		w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d135,
+		w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d141,
+		w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d147,
+		w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d15,
+		w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d153,
+		w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d159,
+		w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d165,
+		w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d171,
+		w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d177,
+		w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d21,
+		w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d27,
+		w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d33,
+		w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d39,
+		w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d45,
+		w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d51,
+		w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d57,
+		w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d63,
+		w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d69,
+		w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d75,
+		w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d81,
+		w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d87,
+		w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d9,
+		w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d93,
+		w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d99,
+		w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1__q1,
+		x__h164,
+		x__h168,
+		x__h172,
+		x__h176,
+		x__h180,
+		x__h184,
+		x__h188,
+		x__h192,
+		x__h196,
+		x__h200,
+		x__h204,
+		x__h208,
+		x__h212,
+		x__h216,
+		x__h220,
+		x__h224,
+		x__h228,
+		x__h232,
+		x__h236,
+		x__h240,
+		x__h244,
+		x__h248,
+		x__h252,
+		x__h256,
+		x__h260,
+		x__h264,
+		x__h268,
+		x__h272;
 
   // value method out
   assign out =
-	     { w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d176[31:1],
-	       ~w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d176[0] } ;
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d177[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d177[0] } ;
   assign RDY_out = 1'd1 ;
 
   // value method pass
@@ -132,205 +133,207 @@ module mkDag30(CLK,
   assign RDY_pass = 1'd1 ;
 
   // remaining internal signals
-  assign w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d104 =
-	     x__h222 ^
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d105 =
+	     x__h224 ^
 	     { 1'd0,
-	       w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d98[31:1] } ;
-  assign w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d110 =
-	     x__h226 ^
+	       w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d99[31:1] } ;
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d111 =
+	     x__h228 ^
 	     { 1'd0,
-	       w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d104[31:1] } ;
-  assign w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d116 =
-	     x__h230 ^
+	       w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d105[31:1] } ;
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d117 =
+	     x__h232 ^
 	     { 1'd0,
-	       w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d110[31:1] } ;
-  assign w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d122 =
-	     x__h234 ^
+	       w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d111[31:1] } ;
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d123 =
+	     x__h236 ^
 	     { 1'd0,
-	       w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d116[31:1] } ;
-  assign w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d128 =
-	     x__h238 ^
+	       w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d117[31:1] } ;
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d129 =
+	     x__h240 ^
 	     { 1'd0,
-	       w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d122[31:1] } ;
-  assign w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d134 =
-	     x__h242 ^
+	       w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d123[31:1] } ;
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d135 =
+	     x__h244 ^
 	     { 1'd0,
-	       w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d128[31:1] } ;
-  assign w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d14 =
-	     x__h162 ^
+	       w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d129[31:1] } ;
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d141 =
+	     x__h248 ^
 	     { 1'd0,
-	       w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC__q2[31:1] } ;
-  assign w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d140 =
-	     x__h246 ^
+	       w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d135[31:1] } ;
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d147 =
+	     x__h252 ^
 	     { 1'd0,
-	       w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d134[31:1] } ;
-  assign w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d146 =
-	     x__h250 ^
+	       w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d141[31:1] } ;
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d15 =
+	     x__h164 ^
 	     { 1'd0,
-	       w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d140[31:1] } ;
-  assign w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d152 =
-	     x__h254 ^
+	       w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d9[31:1] } ;
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d153 =
+	     x__h256 ^
 	     { 1'd0,
-	       w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d146[31:1] } ;
-  assign w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d158 =
-	     x__h258 ^
+	       w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d147[31:1] } ;
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d159 =
+	     x__h260 ^
 	     { 1'd0,
-	       w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d152[31:1] } ;
-  assign w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d164 =
-	     x__h262 ^
+	       w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d153[31:1] } ;
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d165 =
+	     x__h264 ^
 	     { 1'd0,
-	       w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d158[31:1] } ;
-  assign w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d170 =
-	     x__h266 ^
+	       w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d159[31:1] } ;
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d171 =
+	     x__h268 ^
 	     { 1'd0,
-	       w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d164[31:1] } ;
-  assign w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d176 =
-	     x__h270 ^
+	       w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d165[31:1] } ;
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d177 =
+	     x__h272 ^
 	     { 1'd0,
-	       w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d170[31:1] } ;
-  assign w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d20 =
-	     x__h166 ^
+	       w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d171[31:1] } ;
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d21 =
+	     x__h168 ^
 	     { 1'd0,
-	       w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d14[31:1] } ;
-  assign w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d26 =
-	     x__h170 ^
+	       w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d15[31:1] } ;
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d27 =
+	     x__h172 ^
 	     { 1'd0,
-	       w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d20[31:1] } ;
-  assign w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d32 =
-	     x__h174 ^
+	       w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d21[31:1] } ;
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d33 =
+	     x__h176 ^
 	     { 1'd0,
-	       w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d26[31:1] } ;
-  assign w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d38 =
-	     x__h178 ^
+	       w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d27[31:1] } ;
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d39 =
+	     x__h180 ^
 	     { 1'd0,
-	       w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d32[31:1] } ;
-  assign w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d44 =
-	     x__h182 ^
+	       w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d33[31:1] } ;
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d45 =
+	     x__h184 ^
 	     { 1'd0,
-	       w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d38[31:1] } ;
-  assign w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d50 =
-	     x__h186 ^
+	       w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d39[31:1] } ;
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d51 =
+	     x__h188 ^
 	     { 1'd0,
-	       w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d44[31:1] } ;
-  assign w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d56 =
-	     x__h190 ^
+	       w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d45[31:1] } ;
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d57 =
+	     x__h192 ^
 	     { 1'd0,
-	       w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d50[31:1] } ;
-  assign w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d62 =
-	     x__h194 ^
+	       w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d51[31:1] } ;
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d63 =
+	     x__h196 ^
 	     { 1'd0,
-	       w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d56[31:1] } ;
-  assign w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d68 =
-	     x__h198 ^
+	       w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d57[31:1] } ;
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d69 =
+	     x__h200 ^
 	     { 1'd0,
-	       w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d62[31:1] } ;
-  assign w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d74 =
-	     x__h202 ^
+	       w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d63[31:1] } ;
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d75 =
+	     x__h204 ^
 	     { 1'd0,
-	       w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d68[31:1] } ;
-  assign w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d80 =
-	     x__h206 ^
+	       w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d69[31:1] } ;
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d81 =
+	     x__h208 ^
 	     { 1'd0,
-	       w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d74[31:1] } ;
-  assign w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d86 =
-	     x__h210 ^
+	       w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d75[31:1] } ;
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d87 =
+	     x__h212 ^
 	     { 1'd0,
-	       w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d80[31:1] } ;
-  assign w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d92 =
-	     x__h214 ^
+	       w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d81[31:1] } ;
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d9 =
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1__q1[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1__q1[0] } ^
+	     { 1'd0, w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1__q1[31:1] } ;
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d93 =
+	     x__h216 ^
 	     { 1'd0,
-	       w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d86[31:1] } ;
-  assign w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d98 =
-	     x__h218 ^
+	       w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d87[31:1] } ;
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d99 =
+	     x__h220 ^
 	     { 1'd0,
-	       w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d92[31:1] } ;
-  assign w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC__q2 =
-	     { w_XOR_w_SRL_1__q1[31:1], ~w_XOR_w_SRL_1__q1[0] } ^
-	     { 1'd0, w_XOR_w_SRL_1__q1[31:1] } ;
-  assign w_XOR_w_SRL_1__q1 = w ^ w >> 1 ;
-  assign x__h162 =
-	     { w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC__q2[31:1],
-	       ~w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC__q2[0] } ;
-  assign x__h166 =
-	     { w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d14[31:1],
-	       ~w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d14[0] } ;
-  assign x__h170 =
-	     { w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d20[31:1],
-	       ~w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d20[0] } ;
-  assign x__h174 =
-	     { w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d26[31:1],
-	       ~w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d26[0] } ;
-  assign x__h178 =
-	     { w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d32[31:1],
-	       ~w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d32[0] } ;
-  assign x__h182 =
-	     { w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d38[31:1],
-	       ~w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d38[0] } ;
-  assign x__h186 =
-	     { w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d44[31:1],
-	       ~w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d44[0] } ;
-  assign x__h190 =
-	     { w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d50[31:1],
-	       ~w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d50[0] } ;
-  assign x__h194 =
-	     { w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d56[31:1],
-	       ~w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d56[0] } ;
-  assign x__h198 =
-	     { w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d62[31:1],
-	       ~w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d62[0] } ;
-  assign x__h202 =
-	     { w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d68[31:1],
-	       ~w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d68[0] } ;
-  assign x__h206 =
-	     { w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d74[31:1],
-	       ~w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d74[0] } ;
-  assign x__h210 =
-	     { w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d80[31:1],
-	       ~w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d80[0] } ;
-  assign x__h214 =
-	     { w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d86[31:1],
-	       ~w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d86[0] } ;
-  assign x__h218 =
-	     { w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d92[31:1],
-	       ~w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d92[0] } ;
-  assign x__h222 =
-	     { w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d98[31:1],
-	       ~w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d98[0] } ;
-  assign x__h226 =
-	     { w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d104[31:1],
-	       ~w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d104[0] } ;
-  assign x__h230 =
-	     { w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d110[31:1],
-	       ~w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d110[0] } ;
-  assign x__h234 =
-	     { w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d116[31:1],
-	       ~w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d116[0] } ;
-  assign x__h238 =
-	     { w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d122[31:1],
-	       ~w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d122[0] } ;
-  assign x__h242 =
-	     { w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d128[31:1],
-	       ~w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d128[0] } ;
-  assign x__h246 =
-	     { w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d134[31:1],
-	       ~w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d134[0] } ;
-  assign x__h250 =
-	     { w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d140[31:1],
-	       ~w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d140[0] } ;
-  assign x__h254 =
-	     { w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d146[31:1],
-	       ~w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d146[0] } ;
-  assign x__h258 =
-	     { w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d152[31:1],
-	       ~w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d152[0] } ;
-  assign x__h262 =
-	     { w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d158[31:1],
-	       ~w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d158[0] } ;
-  assign x__h266 =
-	     { w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d164[31:1],
-	       ~w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d164[0] } ;
-  assign x__h270 =
-	     { w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d170[31:1],
-	       ~w_XOR_w_SRL_1_BITS_31_TO_1_CONCAT_INV_w_XOR_w__ETC___d170[0] } ;
+	       w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d93[31:1] } ;
+  assign w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1__q1 =
+	     w[31:0] ^ w[31:0] >> 1 ;
+  assign x__h164 =
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d9[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d9[0] } ;
+  assign x__h168 =
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d15[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d15[0] } ;
+  assign x__h172 =
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d21[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d21[0] } ;
+  assign x__h176 =
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d27[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d27[0] } ;
+  assign x__h180 =
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d33[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d33[0] } ;
+  assign x__h184 =
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d39[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d39[0] } ;
+  assign x__h188 =
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d45[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d45[0] } ;
+  assign x__h192 =
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d51[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d51[0] } ;
+  assign x__h196 =
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d57[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d57[0] } ;
+  assign x__h200 =
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d63[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d63[0] } ;
+  assign x__h204 =
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d69[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d69[0] } ;
+  assign x__h208 =
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d75[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d75[0] } ;
+  assign x__h212 =
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d81[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d81[0] } ;
+  assign x__h216 =
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d87[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d87[0] } ;
+  assign x__h220 =
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d93[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d93[0] } ;
+  assign x__h224 =
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d99[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d99[0] } ;
+  assign x__h228 =
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d105[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d105[0] } ;
+  assign x__h232 =
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d111[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d111[0] } ;
+  assign x__h236 =
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d117[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d117[0] } ;
+  assign x__h240 =
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d123[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d123[0] } ;
+  assign x__h244 =
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d129[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d129[0] } ;
+  assign x__h248 =
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d135[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d135[0] } ;
+  assign x__h252 =
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d141[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d141[0] } ;
+  assign x__h256 =
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d147[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d147[0] } ;
+  assign x__h260 =
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d153[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d153[0] } ;
+  assign x__h264 =
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d159[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d159[0] } ;
+  assign x__h268 =
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d165[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d165[0] } ;
+  assign x__h272 =
+	     { w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d171[31:1],
+	       ~w_BITS_31_TO_0_XOR_w_BITS_31_TO_0_SRL_1_BITS_3_ETC___d171[0] } ;
 endmodule  // mkDag30
 

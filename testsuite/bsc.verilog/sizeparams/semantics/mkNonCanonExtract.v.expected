@@ -19,7 +19,8 @@
 //
 //
 // Size parameter requirements:
-//   w >= 1 (hardware primitive width must be at least 1 bit)
+//   w <= 4294967295 (size expression must fit in Bit#(32))
+//   w >= 1 (bit-slice bounds must be valid)
 //
 //
 
@@ -46,7 +47,7 @@ module mkNonCanonExtract(CLK,
 			 getTop_x,
 			 getTop,
 			 RDY_getTop);
-  parameter w = 1;
+  parameter [63 : 0] w = 1;
   input  CLK;
   input  RST_N;
 
@@ -66,17 +67,17 @@ module mkNonCanonExtract(CLK,
   wire RDY_get, RDY_getTop;
 
   // remaining internal signals
-  wire [w + 7 : 0] getTop_x_SRL_w__q1;
+  wire [w + 7 : 0] getTop_x_SRL_w_BITS_31_TO_0__q1;
 
   // value method get
   assign get = get_x[w + 1:2] ;
   assign RDY_get = 1'd1 ;
 
   // value method getTop
-  assign getTop = getTop_x_SRL_w__q1[7:0] ;
+  assign getTop = getTop_x_SRL_w_BITS_31_TO_0__q1[7:0] ;
   assign RDY_getTop = 1'd1 ;
 
   // remaining internal signals
-  assign getTop_x_SRL_w__q1 = getTop_x >> w ;
+  assign getTop_x_SRL_w_BITS_31_TO_0__q1 = getTop_x >> w[31:0] ;
 endmodule  // mkNonCanonExtract
 

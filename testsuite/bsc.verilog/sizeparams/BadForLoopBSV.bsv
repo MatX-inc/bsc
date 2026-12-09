@@ -1,7 +1,8 @@
 package BadForLoopBSV;
 
 (* synthesize *)
-module mkBadForLoopBSV(Reg#(Bit#(w)));
+module mkBadForLoopBSV(Reg#(Bit#(w)))
+   provisos (Add#(1, _w, w));
    Reg#(Bit#(w)) r <- mkReg(0);
 
    // Well-typed interface and body, but static loop bound valueOf(w)

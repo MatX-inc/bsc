@@ -21,7 +21,9 @@
 //
 //
 // Size parameter requirements:
-//   n >= 1 (hardware primitive width must be at least 1 bit)
+//   n <= 4294967295 (size expression must fit in Bit#(32))
+//   w <= 4294967295 (size expression must fit in Bit#(32))
+//   n >= 1 (method argument width must be at least 1 bit)
 //   w >= 1 (TLog operand must be in domain)
 //
 //
@@ -52,8 +54,8 @@ module mkEdgeCmp(CLK,
 		 idN_x,
 		 idN,
 		 RDY_idN);
-  parameter w = 1;
-  parameter n = 1;
+  parameter [63 : 0] w = 1;
+  parameter [63 : 0] n = 1;
   input  CLK;
   input  RST_N;
 
@@ -78,11 +80,15 @@ module mkEdgeCmp(CLK,
   wire RDY_flags, RDY_idN, RDY_idW;
 
   // remaining internal signals
-  wire NOT_clog2_w_EQ_0__q1, NOT_w_SRL_2_EQ_0__q2, NOT_w_ULE_n__q3;
+  wire NOT_clog2_w_EQ_0__q1,
+       NOT_w_BITS_31_TO_0_SRL_2_EQ_0__q2,
+       NOT_w_BITS_31_TO_0_ULE_n_BITS_31_TO_0__q3;
 
   // value method flags
   assign flags =
-	     { NOT_clog2_w_EQ_0__q1, NOT_w_SRL_2_EQ_0__q2, NOT_w_ULE_n__q3 } ;
+	     { NOT_clog2_w_EQ_0__q1,
+	       NOT_w_BITS_31_TO_0_SRL_2_EQ_0__q2,
+	       NOT_w_BITS_31_TO_0_ULE_n_BITS_31_TO_0__q3 } ;
   assign RDY_flags = 1'd1 ;
 
   // value method idW
@@ -95,7 +101,7 @@ module mkEdgeCmp(CLK,
 
   // remaining internal signals
   assign NOT_clog2_w_EQ_0__q1 = $clog2(w) != 32'd0 ;
-  assign NOT_w_SRL_2_EQ_0__q2 = w >> 2 != 32'd0 ;
-  assign NOT_w_ULE_n__q3 = w > n ;
+  assign NOT_w_BITS_31_TO_0_SRL_2_EQ_0__q2 = w[31:0] >> 2 != 32'd0 ;
+  assign NOT_w_BITS_31_TO_0_ULE_n_BITS_31_TO_0__q3 = w[31:0] > n[31:0] ;
 endmodule  // mkEdgeCmp
 

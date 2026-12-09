@@ -15,8 +15,8 @@
 //
 //
 // Size parameter requirements:
-//   a_w >= 1 (bit-slice bounds must be valid)
-//   b_w >= 1 (bit-slice bounds must be valid)
+//   a_w >= 1 (TSub operand must be in domain)
+//   b_w >= 1 (TSub operand must be in domain)
 //
 //
 
@@ -39,8 +39,8 @@ module mkPairSwap(CLK,
 		  swap_1,
 		  swap,
 		  RDY_swap);
-  parameter a_w = 1;
-  parameter b_w = 1;
+  parameter [63 : 0] a_w = 1;
+  parameter [63 : 0] b_w = 1;
   input  CLK;
   input  RST_N;
 
@@ -53,8 +53,19 @@ module mkPairSwap(CLK,
   wire [a_w + b_w - 1 : 0] swap;
   wire RDY_swap;
 
+  // remaining internal signals
+  wire [b_w - 1 : 0] swap_1_BITS_b_w_MINUS_1_TO_0__q1;
+  wire [a_w - 1 : 0] swap_1_BITS_a_w_PLUS_b_w_MINUS_1_TO_b_w__q2;
+
   // value method swap
-  assign swap = { swap_1[b_w - 1:0], swap_1[a_w + b_w - 1:b_w] } ;
+  assign swap =
+	     { swap_1_BITS_b_w_MINUS_1_TO_0__q1,
+	       swap_1_BITS_a_w_PLUS_b_w_MINUS_1_TO_b_w__q2 } ;
   assign RDY_swap = 1'd1 ;
+
+  // remaining internal signals
+  assign swap_1_BITS_a_w_PLUS_b_w_MINUS_1_TO_b_w__q2 =
+	     swap_1[a_w + b_w - 1:b_w] ;
+  assign swap_1_BITS_b_w_MINUS_1_TO_0__q1 = swap_1[b_w - 1:0] ;
 endmodule  // mkPairSwap
 

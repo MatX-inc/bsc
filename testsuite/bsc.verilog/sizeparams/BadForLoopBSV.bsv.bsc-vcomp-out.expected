@@ -1,15 +1,18 @@
 checking package dependencies
 compiling BadForLoopBSV.bsv
 code generation for mkBadForLoopBSV starts
-Error: "BadForLoopBSV.bsv", line 11, column 29: (G0142)
+Error: "BadForLoopBSV.bsv", line 12, column 29: (G0142)
   Elaboration-time value of type `Prelude.Bit 1' depends on synthesized size
   parameter `w' and cannot be evaluated statically.
   
-  Elaboration-time control flow (such as static loops, conditional module
-  instantiation, or static assertions) cannot branch on a synthesized numeric
-  type parameter unless the condition is determined by the module's provisos.
-  Remove the synthesize attribute so the module is specialized per call site,
-  or strengthen the module's numeric provisos.
+  PrimIntegerLT 1 w
+
+  
+  Elaboration-time decisions (such as Integer comparisons, Integer
+  div/mod/quot/rem, static loops, or conditional instantiation) cannot depend
+  on a synthesized numeric type parameter unless determined by the module's
+  provisos. Remove the synthesize attribute so the module is specialized per
+  call site, or strengthen the module's numeric provisos.
   During elaboration of the interface method `_write' at "BadForLoopBSV.bsv",
   line 4, column 8.
   During elaboration of `mkBadForLoopBSV' at "BadForLoopBSV.bsv", line 4,

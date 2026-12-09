@@ -54,49 +54,49 @@ module sysPassDirect(CLK,
   wire r8$EN__write;
 
   // submodule r1
-  mkPass #(.w(32'd1)) r1(.CLK(CLK),
-			 .RST_N(RST_N),
-			 ._write_1(r1$_write_1),
-			 .EN__write(r1$EN__write),
-			 .RDY__write(),
-			 ._read(r1$_read),
-			 .RDY__read());
+  mkPass #(.w(1)) r1(.CLK(CLK),
+		     .RST_N(RST_N),
+		     ._write_1(r1$_write_1),
+		     .EN__write(r1$EN__write),
+		     .RDY__write(),
+		     ._read(r1$_read),
+		     .RDY__read());
 
   // submodule r17
-  mkPass #(.w(32'd17)) r17(.CLK(CLK),
-			   .RST_N(RST_N),
-			   ._write_1(r17$_write_1),
-			   .EN__write(r17$EN__write),
-			   .RDY__write(),
-			   ._read(r17$_read),
-			   .RDY__read());
+  mkPass #(.w(17)) r17(.CLK(CLK),
+		       .RST_N(RST_N),
+		       ._write_1(r17$_write_1),
+		       .EN__write(r17$EN__write),
+		       .RDY__write(),
+		       ._read(r17$_read),
+		       .RDY__read());
 
   // submodule r32
-  mkPass #(.w(32'd32)) r32(.CLK(CLK),
-			   .RST_N(RST_N),
-			   ._write_1(r32$_write_1),
-			   .EN__write(r32$EN__write),
-			   .RDY__write(),
-			   ._read(r32$_read),
-			   .RDY__read());
+  mkPass #(.w(32)) r32(.CLK(CLK),
+		       .RST_N(RST_N),
+		       ._write_1(r32$_write_1),
+		       .EN__write(r32$EN__write),
+		       .RDY__write(),
+		       ._read(r32$_read),
+		       .RDY__read());
 
   // submodule r64
-  mkPass #(.w(32'd64)) r64(.CLK(CLK),
-			   .RST_N(RST_N),
-			   ._write_1(r64$_write_1),
-			   .EN__write(r64$EN__write),
-			   .RDY__write(),
-			   ._read(r64$_read),
-			   .RDY__read());
+  mkPass #(.w(64)) r64(.CLK(CLK),
+		       .RST_N(RST_N),
+		       ._write_1(r64$_write_1),
+		       .EN__write(r64$EN__write),
+		       .RDY__write(),
+		       ._read(r64$_read),
+		       .RDY__read());
 
   // submodule r8
-  mkPass #(.w(32'd8)) r8(.CLK(CLK),
-			 .RST_N(RST_N),
-			 ._write_1(r8$_write_1),
-			 .EN__write(r8$EN__write),
-			 .RDY__write(),
-			 ._read(r8$_read),
-			 .RDY__read());
+  mkPass #(.w(8)) r8(.CLK(CLK),
+		     .RST_N(RST_N),
+		     ._write_1(r8$_write_1),
+		     .EN__write(r8$EN__write),
+		     .RDY__write(),
+		     ._read(r8$_read),
+		     .RDY__read());
 
   // register cycle
   assign cycle$D_IN = cycle + 8'd1 ;

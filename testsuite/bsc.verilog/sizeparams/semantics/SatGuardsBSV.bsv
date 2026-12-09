@@ -6,7 +6,8 @@ interface GCD#(numeric type w);
 endinterface
 
 (* synthesize *)
-module mkGCD(GCD#(w));
+module mkGCD(GCD#(w))
+   provisos (Add#(1, _w, w));
    Reg#(Bit#(w)) x <- mkReg(0);
    Reg#(Bit#(w)) y <- mkReg(0);
 
@@ -36,7 +37,8 @@ interface Timer#(numeric type w);
 endinterface
 
 (* synthesize *)
-module mkTimer(Timer#(w));
+module mkTimer(Timer#(w))
+   provisos (Add#(1, _w, w));
    Reg#(Bit#(w)) cnt <- mkReg(0);
 
    rule tick (cnt != 0);
@@ -59,7 +61,8 @@ interface NegSound#(numeric type w);
 endinterface
 
 (* synthesize *)
-module mkNegSound(NegSound#(w));
+module mkNegSound(NegSound#(w))
+   provisos (Add#(1, _w, w));
    Reg#(Bit#(w)) x <- mkReg(0);
    Reg#(Bool) active <- mkReg(False);
    Reg#(Bit#(8)) acc <- mkReg(0);

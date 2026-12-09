@@ -1,7 +1,8 @@
-Bluesim object created: sysBdpiSymBSV.{h,o}
+Bluesim object created: mkBdpiSym_s_40.{h,o}
 Bluesim object created: mkBdpiSym_s_70.{h,o}
 Bluesim object created: mkBdpiSym_s_8.{h,o}
 Bluesim object created: model_sysBdpiSymBSV.{h,o}
+Bluesim object created: sysBdpiSymBSV.{h,o}
 User object created: bdpi_sym.o
 Simulation shared library created: sysBdpiSymBSV.cexe.so
 Simulation executable created: sysBdpiSymBSV.cexe

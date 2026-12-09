@@ -6,7 +6,7 @@ interface Ifc w =
     tag  :: Bit 8
 
 {-# verilog mkLitLeaf #-}
-mkLitLeaf :: Module (Ifc w)
+mkLitLeaf :: (Add 1 _w w) => Module (Ifc w)
 mkLitLeaf =
   module
     r :: Reg (Bit w) <- mkReg 6
@@ -16,7 +16,7 @@ mkLitLeaf =
       tag = 0
 
 {-# verilog mkCaseLeaf #-}
-mkCaseLeaf :: Module (Ifc w)
+mkCaseLeaf :: (Add 1 _w w) => Module (Ifc w)
 mkCaseLeaf =
   module
     r :: Reg (Bit w) <- mkReg 0

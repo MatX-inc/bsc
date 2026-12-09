@@ -1,9 +1,8 @@
 checking package dependencies
 compiling ImpossibleReqBadBSV.bsv
 code generation for mkImpossibleReq starts
-Error: "Prelude.bs", line MMM, column NNN: (G0141)
-  Size-parameterized module `mkImpossibleReq' has unsatisfiable numeric
-  requirements:
+Error: "ImpossibleReqBadBSV.bsv", line 8, column 29: (G0141)
+  Module `mkImpossibleReq' has unsatisfiable numeric requirements:
     w <= 255 (size expression must fit in Bit#(8))
 
   During elaboration of the interface method `narrowW' at

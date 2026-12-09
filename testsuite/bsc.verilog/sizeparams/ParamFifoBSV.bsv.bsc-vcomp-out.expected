@@ -2,6 +2,8 @@ checking package dependencies
 compiling ParamFifoBSV.bsv
 code generation for mkParamFIFOL1 starts
 Verilog file created: mkParamFIFOL1.v
+Elaborated module file created: mkParamFIFOL1.ba
 code generation for sysParamFifoBSV starts
 Verilog file created: sysParamFifoBSV.v
+Elaborated module file created: sysParamFifoBSV.ba
 All packages are up to date.

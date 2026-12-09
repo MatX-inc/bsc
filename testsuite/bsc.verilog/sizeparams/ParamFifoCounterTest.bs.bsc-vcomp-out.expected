@@ -2,10 +2,14 @@ checking package dependencies
 compiling ParamFifoCounterTest.bs
 code generation for mkParamFIFO1 starts
 Verilog file created: mkParamFIFO1.v
+Elaborated module file created: mkParamFIFO1.ba
 code generation for mkParamFIFO2 starts
 Verilog file created: mkParamFIFO2.v
+Elaborated module file created: mkParamFIFO2.ba
 code generation for mkParamCounter starts
 Verilog file created: mkParamCounter.v
+Elaborated module file created: mkParamCounter.ba
 code generation for sysParamFifoCounterTest starts
 Verilog file created: sysParamFifoCounterTest.v
+Elaborated module file created: sysParamFifoCounterTest.ba
 All packages are up to date.

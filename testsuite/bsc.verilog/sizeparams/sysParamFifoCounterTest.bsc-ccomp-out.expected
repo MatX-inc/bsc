@@ -1,4 +1,3 @@
-Bluesim object created: sysParamFifoCounterTest.{h,o}
 Bluesim object created: mkParamCounter_s_1.{h,o}
 Bluesim object created: mkParamCounter_s_128.{h,o}
 Bluesim object created: mkParamCounter_s_17.{h,o}
@@ -14,5 +13,6 @@ Bluesim object created: mkParamFIFO2_s_17.{h,o}
 Bluesim object created: mkParamFIFO2_s_2.{h,o}
 Bluesim object created: mkParamFIFO2_s_32.{h,o}
 Bluesim object created: model_sysParamFifoCounterTest.{h,o}
+Bluesim object created: sysParamFifoCounterTest.{h,o}
 Simulation shared library created: sysParamFifoCounterTest.cexe.so
 Simulation executable created: sysParamFifoCounterTest.cexe

@@ -8,16 +8,17 @@
 // result                         O size_t reg
 // RDY_result                     O     1
 // CLK                            I     1 clock
-// RST_N                          I     1 reset
-// start_num1                     I size_t
-// start_num2                     I size_t
+// RST_N                          I     1 unused
+// start_x                        I size_t
+// start_y                        I size_t
 // EN_start                       I     1
 //
 // No combinational paths from inputs to outputs
 //
 //
 // Size parameter requirements:
-//   size_t >= 1 (hardware primitive width must be at least 1 bit)
+//   size_t <= 4294967295 (size expression must fit in Bit#(32))
+//   size_t >= 1 (TSub operand must be in domain)
 //
 //
 
@@ -37,20 +38,20 @@
 module mkGCD(CLK,
 	     RST_N,
 
-	     start_num1,
-	     start_num2,
+	     start_x,
+	     start_y,
 	     EN_start,
 	     RDY_start,
 
 	     result,
 	     RDY_result);
-  parameter size_t = 1;
+  parameter [63 : 0] size_t = 1;
   input  CLK;
   input  RST_N;
 
   // action method start
-  input  [size_t - 1 : 0] start_num1;
-  input  [size_t - 1 : 0] start_num2;
+  input  [size_t - 1 : 0] start_x;
+  input  [size_t - 1 : 0] start_y;
   input  EN_start;
   output RDY_start;
 
@@ -62,78 +63,72 @@ module mkGCD(CLK,
   wire [size_t - 1 : 0] result;
   wire RDY_result, RDY_start;
 
-  // register x
-  reg [size_t - 1 : 0] x;
-  reg [size_t - 1 : 0] x$D_IN;
-  wire x$EN;
+  // register reg_1
+  reg [size_t - 1 : 0] reg_1;
+  wire [size_t - 1 : 0] reg_1$D_IN;
+  wire reg_1$EN;
 
-  // register y
-  reg [size_t - 1 : 0] y;
-  wire [size_t - 1 : 0] y$D_IN;
-  wire y$EN;
+  // register reg_2
+  reg [size_t - 1 : 0] reg_2;
+  reg [size_t - 1 : 0] reg_2$D_IN;
+  wire reg_2$EN;
 
   // rule scheduling signals
-  wire WILL_FIRE_RL_subtract, WILL_FIRE_RL_swap;
+  wire WILL_FIRE_RL_flip, WILL_FIRE_RL_sub;
 
   // inputs to muxes for submodule ports
-  wire [size_t - 1 : 0] MUX_x$write_1__VAL_3;
+  wire [size_t - 1 : 0] MUX_reg_2$write_1__VAL_3;
 
   // remaining internal signals
-  wire x_ULE_y___d3;
+  wire reg_1_ULE_reg_2___d3;
 
   // action method start
-  assign RDY_start = y == {size_t{1'b0}} ;
+  assign RDY_start = reg_2 == {size_t{1'b0}} ;
 
   // value method result
-  assign result = x ;
-  assign RDY_result = y == {size_t{1'b0}} ;
+  assign result = reg_1 ;
+  assign RDY_result = reg_2 == {size_t{1'b0}} ;
 
-  // rule RL_subtract
-  assign WILL_FIRE_RL_subtract = !x_ULE_y___d3 && y != {size_t{1'b0}} ;
+  // rule RL_flip
+  assign WILL_FIRE_RL_flip =
+	     !reg_1_ULE_reg_2___d3 && reg_2 != {size_t{1'b0}} ;
 
-  // rule RL_swap
-  assign WILL_FIRE_RL_swap = x_ULE_y___d3 && y != {size_t{1'b0}} ;
+  // rule RL_sub
+  assign WILL_FIRE_RL_sub = reg_1_ULE_reg_2___d3 && reg_2 != {size_t{1'b0}} ;
 
   // inputs to muxes for submodule ports
-  assign MUX_x$write_1__VAL_3 = x - y ;
+  assign MUX_reg_2$write_1__VAL_3 = reg_2 - reg_1 ;
 
-  // register x
+  // register reg_1
+  assign reg_1$D_IN = EN_start ? start_x : reg_2 ;
+  assign reg_1$EN = EN_start || WILL_FIRE_RL_flip ;
+
+  // register reg_2
   always@(EN_start or
-	  start_num1 or
-	  WILL_FIRE_RL_swap or
-	  y or WILL_FIRE_RL_subtract or MUX_x$write_1__VAL_3)
+	  start_y or
+	  WILL_FIRE_RL_flip or
+	  reg_1 or WILL_FIRE_RL_sub or MUX_reg_2$write_1__VAL_3)
   begin
     case (1'b1) // synopsys parallel_case
-      EN_start: x$D_IN = start_num1;
-      WILL_FIRE_RL_swap: x$D_IN = y;
-      WILL_FIRE_RL_subtract: x$D_IN = MUX_x$write_1__VAL_3;
-      default: x$D_IN =
+      EN_start: reg_2$D_IN = start_y;
+      WILL_FIRE_RL_flip: reg_2$D_IN = reg_1;
+      WILL_FIRE_RL_sub: reg_2$D_IN = MUX_reg_2$write_1__VAL_3;
+      default: reg_2$D_IN =
 		   { {(size_t % 2){1'b0}},
 		     {(size_t / 2){2'b10}} } /* unspecified value */ ;
     endcase
   end
-  assign x$EN = EN_start || WILL_FIRE_RL_swap || WILL_FIRE_RL_subtract ;
-
-  // register y
-  assign y$D_IN = EN_start ? start_num2 : x ;
-  assign y$EN = EN_start || WILL_FIRE_RL_swap ;
+  assign reg_2$EN = EN_start || WILL_FIRE_RL_flip || WILL_FIRE_RL_sub ;
 
   // remaining internal signals
-  assign x_ULE_y___d3 = x <= y ;
+  assign reg_1_ULE_reg_2___d3 = reg_1 <= reg_2 ;
 
   // handling of inlined registers
 
   always@(posedge CLK)
   begin
-    if (RST_N == `BSV_RESET_VALUE)
-      begin
-        y <= `BSV_ASSIGNMENT_DELAY {size_t{1'b0}};
-      end
-    else
-      begin
-        if (y$EN) y <= `BSV_ASSIGNMENT_DELAY y$D_IN;
-      end
-    if (x$EN) x <= `BSV_ASSIGNMENT_DELAY x$D_IN;
+    if (reg_1$EN) reg_1 <= `BSV_ASSIGNMENT_DELAY reg_1$D_IN;
+    if (reg_2$EN) reg_2 <= `BSV_ASSIGNMENT_DELAY reg_2$D_IN;
   end
 
   // synopsys translate_off
@@ -141,8 +136,8 @@ module mkGCD(CLK,
   `else // not BSV_NO_INITIAL_BLOCKS
   initial
   begin
-    x = { {(size_t % 2){1'b0}}, {(size_t / 2){2'b10}} };
-    y = { {(size_t % 2){1'b0}}, {(size_t / 2){2'b10}} };
+    reg_1 = { {(size_t % 2){1'b0}}, {(size_t / 2){2'b10}} };
+    reg_2 = { {(size_t % 2){1'b0}}, {(size_t / 2){2'b10}} };
   end
   `endif // BSV_NO_INITIAL_BLOCKS
   // synopsys translate_on

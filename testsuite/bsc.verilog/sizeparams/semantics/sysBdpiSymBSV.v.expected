@@ -29,27 +29,42 @@ module sysBdpiSymBSV(CLK,
   input  CLK;
   input  RST_N;
 
+  // ports of submodule b40
+  wire [39 : 0] b40$apply, b40$apply_a, b40$apply_b;
+
   // ports of submodule b70
   wire [69 : 0] b70$apply, b70$apply_a, b70$apply_b;
 
   // ports of submodule b8
   wire [7 : 0] b8$apply, b8$apply_a, b8$apply_b;
 
+  // submodule b40
+  mkBdpiSym #(.w(40)) b40(.CLK(CLK),
+			  .RST_N(RST_N),
+			  .apply_a(b40$apply_a),
+			  .apply_b(b40$apply_b),
+			  .apply(b40$apply),
+			  .RDY_apply());
+
   // submodule b70
-  mkBdpiSym #(.w(32'd70)) b70(.CLK(CLK),
-			      .RST_N(RST_N),
-			      .apply_a(b70$apply_a),
-			      .apply_b(b70$apply_b),
-			      .apply(b70$apply),
-			      .RDY_apply());
+  mkBdpiSym #(.w(70)) b70(.CLK(CLK),
+			  .RST_N(RST_N),
+			  .apply_a(b70$apply_a),
+			  .apply_b(b70$apply_b),
+			  .apply(b70$apply),
+			  .RDY_apply());
 
   // submodule b8
-  mkBdpiSym #(.w(32'd8)) b8(.CLK(CLK),
-			    .RST_N(RST_N),
-			    .apply_a(b8$apply_a),
-			    .apply_b(b8$apply_b),
-			    .apply(b8$apply),
-			    .RDY_apply());
+  mkBdpiSym #(.w(8)) b8(.CLK(CLK),
+			.RST_N(RST_N),
+			.apply_a(b8$apply_a),
+			.apply_b(b8$apply_b),
+			.apply(b8$apply),
+			.RDY_apply());
+
+  // submodule b40
+  assign b40$apply_a = 40'h1200000005 ;
+  assign b40$apply_b = 40'h0100000009 ;
 
   // submodule b70
   assign b70$apply_a = 70'h2AFEDCBA9876543210 ;
@@ -65,7 +80,7 @@ module sysBdpiSymBSV(CLK,
   always@(negedge CLK)
   begin
     #0;
-    $display("b8=%02h b70=%018h", b8$apply, b70$apply);
+    $display("b8=%02h b40=%010h b70=%018h", b8$apply, b40$apply, b70$apply);
     $finish(32'd0);
   end
   // synopsys translate_on

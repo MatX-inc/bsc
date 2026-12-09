@@ -47,8 +47,8 @@ module mkWiden(CLK,
 	       inc_1,
 	       inc,
 	       RDY_inc);
-  parameter in_w = 2;
-  parameter out_w = 2;
+  parameter [63 : 0] in_w = 2;
+  parameter [63 : 0] out_w = 2;
   input  CLK;
   input  RST_N;
 

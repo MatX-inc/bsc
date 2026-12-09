@@ -2,12 +2,17 @@ checking package dependencies
 compiling ArithDagBluesimBSV.bsv
 code generation for mkArith starts
 Verilog file created: mkArith.v
+Elaborated module file created: mkArith.ba
 code generation for mkArith4 starts
 Verilog file created: mkArith4.v
+Elaborated module file created: mkArith4.ba
 code generation for mkDag30 starts
 Verilog file created: mkDag30.v
+Elaborated module file created: mkDag30.ba
 code generation for mkLeafWide starts
 Verilog file created: mkLeafWide.v
+Elaborated module file created: mkLeafWide.ba
 code generation for sysArithDagBluesimBSV starts
 Verilog file created: sysArithDagBluesimBSV.v
+Elaborated module file created: sysArithDagBluesimBSV.ba
 All packages are up to date.

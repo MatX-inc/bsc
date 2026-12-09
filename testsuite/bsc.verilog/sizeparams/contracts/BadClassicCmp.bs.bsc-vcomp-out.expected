@@ -1,0 +1,19 @@
+checking package dependencies
+compiling BadClassicCmp.bs
+code generation for mkBadClassicCmp starts
+Error: "BadClassicCmp.bs", line 12, column 26: (G0142)
+  Elaboration-time value of type `Prelude.Bit 1' depends on synthesized size
+  parameter `k' and cannot be evaluated statically.
+  
+  PrimIntegerLE k 8
+
+  
+  Elaboration-time decisions (such as Integer comparisons, Integer
+  div/mod/quot/rem, static loops, or conditional instantiation) cannot depend
+  on a synthesized numeric type parameter unless determined by the module's
+  context. Remove the verilog pragma so the module is specialized per call
+  site, or strengthen the module's numeric context.
+  During elaboration of the interface method `get' at "BadClassicCmp.bs", line
+  8, column 0.
+  During elaboration of `mkBadClassicCmp' at "BadClassicCmp.bs", line 8,
+  column 0.

@@ -2,8 +2,11 @@ checking package dependencies
 compiling NumericFuncsTest.bs
 code generation for mkMinMaxLeaf starts
 Verilog file created: mkMinMaxLeaf.v
+Elaborated module file created: mkMinMaxLeaf.ba
 code generation for mkNumFuncBox starts
 Verilog file created: mkNumFuncBox.v
+Elaborated module file created: mkNumFuncBox.ba
 code generation for sysNumericFuncsTest starts
 Verilog file created: sysNumericFuncsTest.v
+Elaborated module file created: sysNumericFuncsTest.ba
 All packages are up to date.

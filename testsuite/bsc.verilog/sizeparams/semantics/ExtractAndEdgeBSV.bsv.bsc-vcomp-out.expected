@@ -2,14 +2,20 @@ checking package dependencies
 compiling ExtractAndEdgeBSV.bsv
 code generation for mkNonCanonExtract starts
 Verilog file created: mkNonCanonExtract.v
+Elaborated module file created: mkNonCanonExtract.ba
 code generation for mkDynSlice starts
 Verilog file created: mkDynSlice.v
+Elaborated module file created: mkDynSlice.ba
 code generation for mkSubWidth starts
 Verilog file created: mkSubWidth.v
+Elaborated module file created: mkSubWidth.ba
 code generation for mkEdgeCmp starts
 Verilog file created: mkEdgeCmp.v
+Elaborated module file created: mkEdgeCmp.ba
 code generation for mkValParamZero starts
 Verilog file created: mkValParamZero.v
+Elaborated module file created: mkValParamZero.ba
 code generation for sysExtractAndEdgeBSV starts
 Verilog file created: sysExtractAndEdgeBSV.v
+Elaborated module file created: sysExtractAndEdgeBSV.ba
 All packages are up to date.
