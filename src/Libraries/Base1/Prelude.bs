@@ -4836,7 +4836,7 @@ instance (Bits a n, WrapPorts b bb) =>
   packPorts (Port a, b) = (pack a, packPorts b)
   unpackPorts (ab, bb) = (Port (unpack ab), unpackPorts bb)
   savePortTypes _ modName (Cons h t) = do
-    if valueOf n > 0
+    if not (isStaticInteger (valueOf n) && (valueOf n == 0))
       then primSavePortType modName h $ typeOf (_ :: a)
       else return ()
     savePortTypes (_ :: b) modName t
@@ -4846,7 +4846,7 @@ instance (Bits a n) => WrapPorts (Port a) (Bit n) where
   packPorts (Port a) = pack a
   unpackPorts = Port ∘ unpack
   savePortTypes _ modName (Cons h Nil) =
-    if valueOf n > 0
+    if not (isStaticInteger (valueOf n) && (valueOf n == 0))
       then primSavePortType modName h $ typeOf (_ :: a)
       else return ()
   savePortTypes _ _ _ = error "savePortTypes: expected one port name"

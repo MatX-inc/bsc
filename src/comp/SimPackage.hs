@@ -387,12 +387,15 @@ getPortInfo pps aif =
         rt   = aIfaceResType aif
         -- A value method has at most one result.  In Bluesim that whole value
         -- is returned directly, so when the Verilog output is split across
-        -- several ports (vf_outputs) we keep just the first port, which carries
-        -- the entire value; the remaining ports are Verilog-only slicing
-        -- metadata and are not needed here.
-        ret  = case vf_outputs vfi of
-                 ((vn,_) : _) | aSize rt > 0 -> Just (rt, vn)
-                 _                           -> Nothing
+        -- several ports (vf_outputs) we keep the first non-zero-width physical
+        -- port (skipping dropped 0-bit tuple fields so the port name matches
+        -- the surviving Verilog port).
+        retPorts = case rt of
+                     ATTuple ts -> [ vn | (t, (vn, _)) <- zip ts (vf_outputs vfi), aSize t > 0 ]
+                     _          -> [ vn | (vn, _) <- vf_outputs vfi, aSize rt > 0 ]
+        ret  = case retPorts of
+                 (vn : _) -> Just (rt, vn)
+                 []       -> Nothing
         isAction = case aif of
                      (AIAction {})      -> True
                      (AIActionValue {}) -> True

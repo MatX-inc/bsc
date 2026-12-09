@@ -32,6 +32,7 @@ module SimCCBlock( SBId
                  , isPrimBlock
                  , primBlocks
                  , isWideDef
+                 , wideDataType
                  , adjustInstQuals
                  , pfxModel
                  , pfxMod
