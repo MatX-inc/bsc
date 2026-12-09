@@ -5906,6 +5906,8 @@ mkDynSelBoundsCheckM sel_pos idx_sz arr_bounds idx_e elem_ty elem_e =
                 in  iePrimULE sz_t idx_e lit
   in  if (max_idx <= last_elem_idx)
       then return elem_e
+      else if isStaticOnlyElabType elem_ty
+      then return (ieIf elem_ty range_e elem_e (icUndetAt sel_pos elem_ty UDontCare))
       else do
         P _ undet_e <- doBuildUndefined elem_ty sel_pos (undefKindToInteger UDontCare) []
         return (ieIf elem_ty range_e elem_e undet_e)
