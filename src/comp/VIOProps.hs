@@ -4,7 +4,6 @@ import Data.List(intersect)
 import Data.Maybe(catMaybes, isNothing)
 import qualified Data.Map as M
 import qualified Data.Set as S
-import Util
 import Eval(NFData(..), rnf)
 import Flags
 import PPrint

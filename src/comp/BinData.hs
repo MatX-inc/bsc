@@ -1207,6 +1207,7 @@ instance Bin DefProp where
     writeBytes (DefP_DictRendering s) = do putI 4 ; toBin s
     writeBytes (DefP_DictKids ks) = do putI 5 ; toBin ks
     writeBytes (DefP_DictTypes ts) = do putI 6 ; toBin ts
+    writeBytes DefP_LocalParam = putI 7
     readBytes = do
       select <- getI
       case select of
@@ -1217,6 +1218,7 @@ instance Bin DefProp where
         4 -> do s <- fromBin ; return $ DefP_DictRendering s
         5 -> do ks <- fromBin ; return $ DefP_DictKids ks
         6 -> do ts <- fromBin ; return $ DefP_DictTypes ts
+        7 -> return DefP_LocalParam
         n -> internalError $ "BinData.Bin(DefProp).readBytes: " ++ show n
 
 -- ------------

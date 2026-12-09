@@ -50,6 +50,7 @@ import Position( Position )
 import VModInfo(vArgs, vName, vFields, VName(..), VeriPortProp(..),
                 getIfcIdPosition, VArgInfo(..), VFieldInfo(..))
 import Prim
+import DefProp(defPropsIsLocalParam)
 import ASyntax
 import ASyntaxUtil
 import Verilog
@@ -81,7 +82,8 @@ data VConvtOpts = VConvtOpts {
                               -- foreign-function map and def widths, for
                               -- monomorphizing polymorphic DPI call names
                               vco_ffmap       :: ForeignFuncMap,
-                              vco_def_widths  :: M.Map AId ASize
+                              vco_def_widths  :: M.Map AId ASize,
+                              vco_size_params :: S.Set AId
                               }
 
 
@@ -92,7 +94,8 @@ flagsToVco flags = VConvtOpts {
                                vco_sv_tasks = systemVerilogOutput flags,
                                vco_use_dpi = useDPI flags,
                                vco_ffmap = M.empty,
-                               vco_def_widths = M.empty
+                               vco_def_widths = M.empty,
+                               vco_size_params = S.empty
                               }
 
 -- This has been abolished from the compiler everywhere but the Verilog backend
@@ -465,6 +468,11 @@ isAFunCallWithRetAsArg _ _ _ = False
 
 vDefMpd :: VConvtOpts -> ADef -> ForeignFuncMap
               -> [VMItem]
+vDefMpd vco (ADef i t e props) _ | defPropsIsLocalParam props =
+    let rng = case t of
+                ATBit sz -> Just (sizeToVRange sz)
+                _        -> Nothing
+    in  [VMDecl $ VVLocalParam rng (vId i) (vExpr vco e)]
 -- special case for two input mux, for readability
 {-
 vDefMpd _ (ADef i t (APrim _ _ PrimPriMux [ce,te,_,ee])) =
@@ -591,10 +599,14 @@ vDefMpd vco defin@(ADef i t (APrim _ _ PrimCase es@(x:defarm:ces_t)) _) _ =
                  }
         ]
   where vi = vId i
+        concreteSelector = isConcreteSize (aSize x)
         arms [] = []
-        arms ((c,e) : ces) =
-                let (cs, ces') = partition ((== e) . snd) ces
-                in  VCaseArm (map (vExpr vco) (c:map fst cs)) (VAssign (VLId vi) (vExpr vco e)) : arms ces'
+        arms ((c,e) : ces)
+          | concreteSelector =
+              let (cs, ces') = partition ((== e) . snd) ces
+              in  VCaseArm (map (vExpr vco) (c:map fst cs)) (VAssign (VLId vi) (vExpr vco e)) : arms ces'
+          | otherwise =
+              VCaseArm [vExpr vco c] (VAssign (VLId vi) (vExpr vco e)) : arms ces
         sensitivityList = nub (concatMap aIds es)
         ev = if (null sensitivityList)
              then (internalError("AVerilogUtil:: null sensitivity list for case" ++ ppReadable defin))
@@ -752,21 +764,26 @@ vExpr vco e@(APrim _ _ PrimCase _) = internalError ("vExpr vco CASE " ++ ppReada
 vExpr vco e@(APrim _ _ PrimMux es) = internalError ("vExpr vco MUX " ++ ppReadable e)
 vExpr vco e@(APrim _ _ PrimPriMux es) = internalError ("vExpr vco MUX " ++ ppReadable e)
 vExpr vco (APrim _ _ PrimResetUnassertedVal []) = mkNotReset
-vExpr vco (APrim _ _ PrimConcat es@(e:_)) | allSame es = VERepeat (VEConst (genericLength es)) (vExpr vco e)
-vExpr vco (APrim _ _ PrimConcat es) = VEConcat (map (vExpr vco) es)
+vExpr vco (APrim _ _ PrimConcat es) =
+    case filter ((/= SizeConst 0) . aSize) es of
+      [e] -> vExpr vco e
+      es'@(e:_) | allSame es' -> VERepeat (VEConst (genericLength es')) (vExpr vco e)
+      es' -> VEConcat (map (vExpr vco) es')
 -- Avoid repetition syntax for strings
 vExpr vco (APrim _ _ PrimStringConcat es) = VEConcat (map (vExpr vco) es)
 vExpr vco (APrim _ t PrimExtract [e1, e2, e3])
     | aSize (aType e1) == SizeConst 1
     , aSize t == SizeConst 1
-    , e2 == e3 || isExactPartSelect t e2 e3 = vExpr vco e1
+    , e2 == e3 || isExactPartSelectIn (vco_size_params vco) t e2 e3 = vExpr vco e1
 vExpr vco (APrim _ t PrimExtract [e1, e2, e3]) | e2 == e3 && aSize t == SizeConst 1 = VESelect1 (vExpr vco e1) (vExprC vco e2)
-vExpr vco (APrim _ t PrimExtract [e1, e2, e3]) | isExactPartSelect t e2 e3 = VESelect (vExpr vco e1) (vExprC vco e2) (vExprC vco e3)
+vExpr vco (APrim _ t PrimExtract [e1, e2, e3]) | isExactPartSelectIn (vco_size_params vco) t e2 e3 = VESelect (vExpr vco e1) (vExprC vco e2) (vExprC vco e3)
 vExpr vco (APrim _ _ PrimIf [e1, e2, e3]) = VEIf (vExpr vco e1) (vExpr vco e2) (vExpr vco e3)
 vExpr vco (APrim _ _ PrimBNot [e]) = vNot (vExpr vco e)
 vExpr vco (APrim _ _ PrimRange [_,_,e]) = vExpr vco e
 vExpr vco (APrim _ t PrimZeroExt [e]) =
-    VEConcat [vWConst (mkVId "0") (aSize t - aSize e) 10 0, vExpr vco e]
+    case aSize t - aSize e of
+      SizeConst 0 -> vExpr vco e
+      pad         -> VEConcat [vWConst (mkVId "0") pad 10 0, vExpr vco e]
 vExpr vco (APrim _ t PrimSignExt [e]) | aSize e == 1 =
     VERepeat (sizeToVExpr (aSize t)) (vExpr vco e)
 -- Replicate the sign bit.
@@ -832,17 +849,10 @@ vXor e1 e2 = mkVEOp e1 VXor e2
 -- need to understand what vExprC is used for
 -- emitting VEConst seems dangerous in some cases
 vExprC :: VConvtOpts -> AExpr -> VExpr
-vExprC vco e@(ASInt _ (ATBit _) (IntLit _ _ i)) = -- trace ("vExprC: " ++ (ppReadable e)) $
-  VEConst i
-vExprC vco (APrim aid _ p [e1, e2])
-    | p `elem` [PrimAdd, PrimSub, PrimMul, PrimQuot, PrimRem, PrimSL, PrimSRL]
-    , isConstOrParamExpr e1 && isConstOrParamExpr e2 =
-  VEOp (idToVId aid) (vExprC vco e1) (toVOp p) (vExprC vco e2)
-vExprC vco (AFunCall _ _ "$clog2" False es)
-    | all isConstOrParamExpr es =
-  VEFctCall (mkVId "$clog2") (map (vExprC vco) es)
-vExprC vco e = -- trace ("vExprC: " ++ (ppReadable e)) $
-  dropLeadingZeroes (vExpr vco e)
+vExprC _ (ASInt _ (ATBit _) (IntLit _ _ i)) = VEConst i
+vExprC vco e
+  | Just sz <- aExprToSizeExprIn (vco_size_params vco) e = sizeToVExpr sz
+vExprC vco e = dropLeadingZeroes (vExpr vco e)
 
 vNot :: VExpr -> VExpr
 vNot (VEOp vid e1 VULT e2) = VEOp vid e1 VUGE e2
@@ -947,10 +957,9 @@ wiredInstance item = internalError ("wiredInstance - not instance: " ++ ppReadab
 --    * a list of method input port signals, and
 --    * a list of method output port signals
 -- XXX this function is too big
-vState :: Flags -> M.Map AId AId -> AVInst -> (AId, VMItem, InstInfo)
-vState  flags rewire_map avinst =
-    let vco = flagsToVco flags
-        v_inst_name = avi_vname avinst
+vState :: Flags -> VConvtOpts -> M.Map AId AId -> AVInst -> (AId, VMItem, InstInfo)
+vState flags vco rewire_map avinst =
+    let v_inst_name = avi_vname avinst
         mts = avi_meth_types avinst
         vi = avi_vmi avinst
         es = avi_iargs avinst
@@ -1229,6 +1238,8 @@ sizeToVRange n = (sizeToVExpr (n - 1), VEConst 0)
 -- the size; this assumes the size is at least the width of those bits (see
 -- Verilog.subSymWidth), and has no VId to carry.
 vWConst :: VId -> ASize -> Integer -> Integer -> VExpr
+vWConst vi (SizeConst 0) _ _ =
+    internalError ("AVerilogUtil.vWConst: zero-width constant: " ++ ppReadable vi)
 vWConst vi (SizeConst w) b v = VEWConst vi w b v
 vWConst _  n             b v = VEWConstSym (sizeToVExpr n) b v
 

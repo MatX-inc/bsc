@@ -112,6 +112,7 @@ instance TclObjCvt DefProp where
   toTclObj (DefP_Method i) = do ti <- toTclObj i ; toTclObj (TLst [TStr "DefP_Method", TCL ti])
   toTclObj (DefP_Instance i) = do ti <- toTclObj i ; toTclObj (TLst [TStr "DefP_Instance", TCL ti])
   toTclObj DefP_NoCSE = toTclObj "DefP_NoCSE"
+  toTclObj DefP_LocalParam = toTclObj "DefP_LocalParam"
   toTclObj (DefP_DictRendering s) = toTclObj (TLst [TStr "DefP_DictRendering", TStr s])
   toTclObj (DefP_DictKids ks) = do tks <- mapM toTclObj ks
                                    toTclObj (TLst (TStr "DefP_DictKids" : map TCL tks))

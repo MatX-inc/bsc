@@ -11,7 +11,8 @@ import System.FilePath(takeDirectory)
 import System.IO(hFlush, stdout, hPutStr, stderr, hGetContents, hClose, hSetBuffering, BufferMode(LineBuffering))
 import System.IO(hSetEncoding, utf8)
 import System.Posix.Files(fileMode,  unionFileModes, ownerExecuteMode, groupExecuteMode, setFileMode, getFileStatus, fileAccess)
-import System.Directory(getDirectoryContents, doesFileExist, getCurrentDirectory)
+import System.Posix.Process(getProcessID)
+import System.Directory(getDirectoryContents, doesFileExist, getCurrentDirectory, renameFile, removeFile)
 import System.Time(getClockTime, ClockTime(TOD)) -- XXX: from old-time package
 import Data.Char(isSpace, toLower, ord)
 import Data.List(intersect, nub, partition, intersperse, sort,
@@ -1399,7 +1400,7 @@ genModuleC' errh flags dumpnames time prefix sim_system =
 
        blurb <- mkGenFileHeader flags
        let mkEncodedName s = genFileName mkNameWithoutSuffix (cdir flags) prefix s
-           -- write CCSyntax to file and return the relative file name
+           -- write CCSyntax to file atomically and return the relative file name
            writeFileC :: String -> String -> IO String
            writeFileC name file = do
              t_start <- getNow
@@ -1407,7 +1408,21 @@ genModuleC' errh flags dumpnames time prefix sim_system =
              encoded_name <- mkEncodedName name
              let full_name = getFullFilePath encoded_name
                  rel_name = getRelativeFilePath encoded_name
-             writeFileCatch errh full_name ((commentC blurb) ++ file)
+                 content = (commentC blurb) ++ file
+                 ignoreIO :: CE.IOException -> IO ()
+                 ignoreIO _ = return ()
+             pid <- getProcessID
+             let tmp_name = full_name ++ ".tmp." ++ show pid
+             writeFileCatch errh tmp_name content
+             CE.onException (renameFile tmp_name full_name)
+                            (CE.catch (removeFile tmp_name) ignoreIO)
+             -- When -sim -c rewrites a .h or .cxx file, remove any companion .o
+             -- so a subsequent link cannot reuse a stale object written in
+             -- the same second.
+             when (blockCodegen flags &&
+                   (hasDotSuf hSuffix full_name || hasDotSuf cxxSuffix full_name)) $ do
+               let o_name = dropSuf full_name ++ "." ++ objSuffix
+               CE.catch (removeFile o_name) ignoreIO
              _<- dumpStr errh flags t_start DFwriteC dumpnames name
              return rel_name
 

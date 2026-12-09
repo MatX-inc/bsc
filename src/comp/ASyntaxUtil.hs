@@ -14,7 +14,6 @@ import Util(separate)
 import Data.Bits(shiftR)
 import Data.List(nub, genericIndex, genericDrop)
 import Data.Maybe(mapMaybe, fromMaybe)
-import IntegerUtil(ext)
 import Id(Id)
 import Control.Monad(liftM)
 import PreIds(idInout_)
@@ -65,48 +64,43 @@ isConst (ASInt _ _ (IntLit {})) = True
 isConst (ASAny {}) = True
 isConst _ = False
 
-isConstOrParamExpr :: AExpr -> Bool
-isConstOrParamExpr e | isConst e = True
-isConstOrParamExpr (ASParam {}) = True
-isConstOrParamExpr (AFunCall _ _ "$clog2" False es) = all isConstOrParamExpr es
-isConstOrParamExpr (APrim _ _ _ es) = all isConstOrParamExpr es
-isConstOrParamExpr _ = False
+-- True when e is a Verilog constant expression built strictly from literals
+-- and size parameters in `spset` (excluding ordinary value parameters).
+isConstOrSizeParamExpr :: S.Set AId -> AExpr -> Bool
+isConstOrSizeParamExpr _     e | isConst e = True
+isConstOrSizeParamExpr spset (ASParam _ i) = S.member i spset
+isConstOrSizeParamExpr spset (AFunCall _ _ "$clog2" False es) =
+    all (isConstOrSizeParamExpr spset) es
+isConstOrSizeParamExpr spset (APrim _ _ _ es) =
+    all (isConstOrSizeParamExpr spset) es
+isConstOrSizeParamExpr _ _ = False
 
-hasParamExpr :: AExpr -> Bool
-hasParamExpr (ASParam {}) = True
-hasParamExpr (AFunCall _ _ _ _ es) = any hasParamExpr es
-hasParamExpr (APrim _ _ _ es) = any hasParamExpr es
-hasParamExpr _ = False
+hasSizeParamExpr :: S.Set AId -> AExpr -> Bool
+hasSizeParamExpr spset (ASParam _ i) = S.member i spset
+hasSizeParamExpr spset (AFunCall _ _ _ _ es) = any (hasSizeParamExpr spset) es
+hasSizeParamExpr spset (APrim _ _ _ es) = any (hasSizeParamExpr spset) es
+hasSizeParamExpr _ _ = False
 
--- Extract static size bounds (hi, lo) from a PrimExtract's index operands.
-extractBounds :: AExpr -> AExpr -> Maybe (ASize, ASize)
-extractBounds h l = (,) <$> aExprToSizeExpr h <*> aExprToSizeExpr l
+-- Extract static size bounds (hi, lo) from a PrimExtract's index operands,
+-- accepting only literals and sizeToAExpr expressions over `spset`.
+extractBoundsIn :: S.Set AId -> AExpr -> AExpr -> Maybe (ASize, ASize)
+extractBoundsIn spset h l = (,) <$> aExprToSizeExprIn spset h <*> aExprToSizeExprIn spset l
 
 -- Match a canonical static slice (source, hi, lo): both bounds are static size
--- expressions and the extract's result width is provably equal to hi - lo + 1.
-staticSlice :: AExpr -> Maybe (AExpr, ASize, ASize)
-staticSlice (APrim _ (ATBit k) PrimExtract [e, h, l])
-  | Just (hi, lo) <- extractBounds h l
+-- expressions over `spset` and the extract's result width is provably hi - lo + 1.
+staticSliceIn :: S.Set AId -> AExpr -> Maybe (AExpr, ASize, ASize)
+staticSliceIn spset (APrim _ (ATBit k) PrimExtract [e, h, l])
+  | Just (hi, lo) <- extractBoundsIn spset h l
   , compareSize k (hi - lo + 1) == SizeEQ = Just (e, hi, lo)
-staticSlice _ = Nothing
+staticSliceIn _ _ = Nothing
 
 -- Whether e[h:l] :: t may be printed as a Verilog part-select (or folded as a
--- slice of width hi - lo + 1): the bounds are static size expressions whose
--- slice width hi - lo + 1 provably equals the result width for every value of
--- the size parameters.
-isExactPartSelect :: AType -> AExpr -> AExpr -> Bool
-isExactPartSelect (ATBit k) h l
-  | Just (hi, lo) <- extractBounds h l = compareSize k (hi - lo + 1) == SizeEQ
-isExactPartSelect _ _ _ = False
-
--- True when every operand is a Verilog constant/parameter expression whose
--- width matches the result type `t`. Rejects widening arithmetic (such as
--- 8-bit x 8-bit -> 16-bit PrimMul) over value parameters, whose operands must
--- be bound to narrow wires so Verilog does not evaluate subexpressions at the
--- wider result width.
-isSameWidthConstArith :: AType -> [AExpr] -> Bool
-isSameWidthConstArith t es =
-    all isConstOrParamExpr es && all ((== aSize t) . aSize) es
+-- slice of width hi - lo + 1): the bounds are static size expressions over
+-- `spset` whose slice width hi - lo + 1 provably equals the result width.
+isExactPartSelectIn :: S.Set AId -> AType -> AExpr -> AExpr -> Bool
+isExactPartSelectIn spset (ATBit k) h l
+  | Just (hi, lo) <- extractBoundsIn spset h l = compareSize k (hi - lo + 1) == SizeEQ
+isExactPartSelectIn _ _ _ _ = False
 
 -- True when `v` is in the canonical unsigned range [0, 2^w - 1] for width `w >= 0`.
 isCanonicalBitLit :: Integer -> Integer -> Bool
@@ -125,12 +119,6 @@ maskToWidth w v
   | w <= 0                = 0
   | isCanonicalBitLit w v = v
   | otherwise             = v `mod` (2 ^ w)
-
--- Interpret an integer value as a two's-complement signed w-bit value.
-toSignedAtWidth :: Integer -> Integer -> Integer
-toSignedAtWidth w v
-  | w <= 0    = 0
-  | otherwise = ext w (maskToWidth w v)
 
 -- Canonical sized bit literal with value masked to [0, 2^w - 1].
 mkSizedLit :: AId -> Integer -> Integer -> AExpr
@@ -343,9 +331,6 @@ class ATypeC a where
 
 aSizeConcrete :: (ATypeC a) => a -> Maybe Integer
 aSizeConcrete = concreteSize . aSize
-
-aSizeIntInst :: (ATypeC a) => String -> a -> Integer
-aSizeIntInst caller e = instantiatedSize caller (aSize e)
 
 aSizeInt :: (ATypeC a) => a -> Integer
 aSizeInt e = instantiatedSize "aSizeInt" (aSize e)

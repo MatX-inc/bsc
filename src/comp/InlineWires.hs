@@ -4,7 +4,6 @@ import ASyntax
 import ASyntaxUtil
 import Data.List(partition)
 import PFPrint
-import IntLit(IntLit(..))
 import qualified Data.Map as M
 import qualified Data.Set as S
 import BackendNamingConventions

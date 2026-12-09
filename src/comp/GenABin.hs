@@ -34,7 +34,7 @@ import qualified Data.ByteString as B
 -- .ba file tag -- change this whenever the .ba format changes
 -- See also GenBin.header
 header :: [Byte]
-header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-ba-20261209-1"
+header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-ba-20261209-2"
 
 headerBS :: B.ByteString
 headerBS = B.pack header
@@ -138,6 +138,7 @@ instance Bin APackage where
                apkg_backend = be,
                apkg_size_params = ps,
                apkg_size_reqs = sreqs,
+               apkg_unspec_to = unspec,
                apkg_inputs = inps,
                apkg_clock_domains = clks,
                apkg_external_wires = wi,
@@ -158,6 +159,7 @@ instance Bin APackage where
                         toBin be
                         toBin ps
                         toBin sreqs
+                        toBin unspec
                         toBin inps
                         toBin clks
                         toBin wi
@@ -177,6 +179,7 @@ instance Bin APackage where
                    be <- fromBin
                    ps <- fromBin
                    sreqs <- fromBin
+                   unspec <- fromBin
                    inps <- fromBin
                    clks <- fromBin
                    wi <- fromBin
@@ -195,6 +198,7 @@ instance Bin APackage where
                              apkg_backend = be,
                              apkg_size_params = ps,
                              apkg_size_reqs = sreqs,
+                             apkg_unspec_to = unspec,
                              apkg_inputs = inps,
                              apkg_clock_domains = clks,
                              apkg_external_wires = wi,
@@ -895,6 +899,7 @@ instance Bin VMItem where
 instance Bin VVDecl where
     writeBytes (VVDecl t r vs) = do putI 0; toBin t; toBin r; toBin vs
     writeBytes (VVDWire r v e) = do putI 1; toBin r; toBin v; toBin e
+    writeBytes (VVLocalParam r i e) = do putI 2; toBin r; toBin i; toBin e
     readBytes = do
       i <- getI
       case i of
@@ -902,6 +907,8 @@ instance Bin VVDecl where
                 return (VVDecl t r vs)
         1 -> do r <- fromBin; v <- fromBin; e <- fromBin;
                 return (VVDWire r v e)
+        2 -> do r <- fromBin; i' <- fromBin; e <- fromBin;
+                return (VVLocalParam r i' e)
         n -> internalError $ "GenABin(VVDecl).readBytes: " ++ show n
 
 instance Bin VDType where

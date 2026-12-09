@@ -372,6 +372,7 @@ aDo imod@(IModule mi fmod be wi ps iks its clks rsts itvs pts idefs rs ifc ffcal
                             apkg_backend = be,
                             apkg_size_params = paramIds,
                             apkg_size_reqs = final_reqs,
+                            apkg_unspec_to = Nothing,
                             apkg_inputs = apkg_inps,
                             apkg_external_wires = wi,
                             apkg_external_wire_types = lookupInstPorts Nothing,

@@ -27,12 +27,12 @@ import PFPrint
 import Error(internalError, ErrorHandle, bsWarning,
              ErrMsg(WSVReservedIdent, WSVStdIdentRenamed, WSVStdIdentExternal))
 import Position(getPosition, Position)
-import qualified Data.Generics as Generic
 import Flags(Flags, systemVerilogOutput,
              removeInoutConnect, removeUnusedMods,
              useDPI, verilogDeclareAllFirst)
 import Id
 import Pragma(PProp(..))
+import DefProp(defPropsIsLocalParam)
 import ASyntax
 import ASyntaxUtil
 import Verilog
@@ -139,6 +139,7 @@ aVerilog errh flags pps aspack ffmap =
                 { vco_ffmap = ffmap
                 , vco_def_widths =
                     M.fromList [ (i, aSize t) | ADef i t _ _ <- aspkg_values aspack ]
+                , vco_size_params = S.fromList sizeParamIds
                 }
         -- look for pass-through comments, taking care of \n
         -- XXX should these attach to the main module instead of the
@@ -259,6 +260,8 @@ aVerilog errh flags pps aspack ffmap =
                 foreignfunc_block_group
 
         module_decls =
+            -- localparam helpers (must precede submodule instantiations)
+            localparam_decls_group ++
             -- output port re-declares
             output_decls_group ++
             -- signals for submodule ports
@@ -434,7 +437,7 @@ aVerilog errh flags pps aspack ffmap =
          inst_inputs, inst_declared_signals, inst_blocks,
          inout_rewire_map,
          inlined_submod_comments)
-             = genInstances errh flags foreignfunc_blocks vDef aspack
+             = genInstances errh flags vco foreignfunc_blocks vDef aspack
 
         -- currently, inst_blocks are only from inlined registers
         -- (the always blocks and initial blocks)
@@ -454,7 +457,7 @@ aVerilog errh flags pps aspack ffmap =
         -- XXX parameters are always given the default value of 0.
         -- XXX might be good to allow the user to specify a default
 
-        sizeParamIds = [ i | (i, ATAbstract c []) <- ps, c == i ]
+        sizeParamIds = aspkgSizeParams aspack
         sizeDomainForDefaults = mkSizeDomainFromReqs sizeParamIds (aspkg_size_reqs aspack)
         defaultSizeMap =
             case solveSizeDomain sizeDomainForDefaults of
@@ -499,12 +502,19 @@ aVerilog errh flags pps aspack ffmap =
     --   * used by foreign blocks
     --   * other
 
+        -- separate localparam helpers (emitted in dependency order before
+        -- submodule instantiations) from wire/reg defs
+        (localparam_ds, wire_ds) = partition (defPropsIsLocalParam . adef_props) ds
+        localparam_decls_group =
+            vGroupWithComment False (concatMap vDef localparam_ds)
+                              ["local parameter helpers"]
+
         -- remember to not redeclare any signals that needed to be
         -- declared for submodule instantiations
         isPreDeclared = isDeclFromList $ S.fromList inst_declared_signals
 
         -- make a map to hold the defs, for easy access
-        defmap = M.fromList [ (i,d) | d@(ADef i _ _ _) <- ds ]
+        defmap = M.fromList [ (i,d) | d@(ADef i _ _ _) <- wire_ds ]
 
         -- -----
         -- special outputs
@@ -566,7 +576,7 @@ aVerilog errh flags pps aspack ffmap =
         -- -----
         -- other
         -- (keep in the package order, for lack of a better order)
-        ds7 = filter (isADefFromMap defmap7) ds
+        ds7 = filter (isADefFromMap defmap7) wire_ds
         (other_decls, other_defs) = mkVDeclsAndDefs vDef ds7
         other_decls_filtered = filter (not . isPreDeclared) other_decls
 
@@ -996,7 +1006,7 @@ filterSharedInout args =
 -- * "ifc args", which are handled like instantiations
 --  XXX should make the return type a structure.
 -- XXX this function is too big
-genInstances :: ErrorHandle -> Flags -> [VMItem] -> (ADef -> [VMItem]) -> ASPackage ->
+genInstances :: ErrorHandle -> Flags -> VConvtOpts -> [VMItem] -> (ADef -> [VMItem]) -> ASPackage ->
                 ([ADef],    -- filtered (not yet converted) package defs
                  [VMItem],  -- decl groups
                  [VMItem],  -- def groups
@@ -1009,7 +1019,7 @@ genInstances :: ErrorHandle -> Flags -> [VMItem] -> (ADef -> [VMItem]) -> ASPack
                  [VMItem],  -- always and initial blocks
                  M.Map AId AId, -- inout rewiring map
                  [String])  -- toplevel comments for inlined submodules
-genInstances errh flags ff_blocks vDef aspack =
+genInstances errh flags vco ff_blocks vDef aspack =
     let
 
     -- ----------
@@ -1032,7 +1042,9 @@ genInstances errh flags ff_blocks vDef aspack =
 
         inst_comments = aspci_submod_insts (aspkg_comment_info aspack)
 
-        parent_ps = map fst (aspkg_parameters aspack)
+        parent_ps = map fst (aspkg_parameters aspack) ++
+                    [ i | ADef i _ _ props <- aspkg_values aspack
+                        , defPropsIsLocalParam props ]
 
     -- ----------
     -- Sort the instances by name so they are easier to find,
@@ -1106,7 +1118,7 @@ genInstances errh flags ff_blocks vDef aspack =
         -- their assignments), and to keep track of any CLK/RSTN uses for
         -- removed unused ports on other modules
         (inlined_reg_blocks, reg_infos) =
-            vInlineReg errh flags inlined_reg_instances
+            vInlineReg errh flags vco inlined_reg_instances
 
         -- generate the reg/wire declarations
         reg_decl_groups =
@@ -1129,7 +1141,7 @@ genInstances errh flags ff_blocks vDef aspack =
         --   * Verilog instance (VMInst)
         --   * an info tuple of lists of the ports and params of the inst
         inst_infos0 :: [ (AId, VMItem, InstInfo) ]
-        inst_infos0 = map (vState flags inout_rewire_map) noninlined_aspkg_instances
+        inst_infos0 = map (vState flags vco inout_rewire_map) noninlined_aspkg_instances
 
         -- if we're removing unused modules,
         -- filter out instances that don't connect any wires
@@ -1865,8 +1877,9 @@ getSizeAndTypeM = M.lookup
 
 -- assumes that decls haven't been merged yet
 isDeclFromList :: S.Set VId -> VMItem -> Bool
-isDeclFromList is (VMDecl (VVDWire _ vv _))  = vvName vv `S.member` is
-isDeclFromList is (VMDecl (VVDecl _ _ [vv])) = vvName vv `S.member` is
+isDeclFromList is (VMDecl (VVDWire _ vv _))      = vvName vv `S.member` is
+isDeclFromList is (VMDecl (VVDecl _ _ [vv]))     = vvName vv `S.member` is
+isDeclFromList is (VMDecl (VVLocalParam _ i _))  = i `S.member` is
 isDeclFromList _  _ = False
 
 -- lookup defs, maintaining their order, and returning the remaining defs
@@ -1906,7 +1919,8 @@ dropUnusedPortWires ff_blocks defs reg_uses inst_infos =
         used = S.fromList $ vuses (defs ++ ff_blocks) ++ vuses reg_uses
         -- the vars defined with values
         def_ids = S.fromList $ [ v | VMDecl (VVDecl _ _ vs) <- defs, VVar v <- vs ] ++
-                               [ v | VMDecl (VVDWire _ (VVar v) _) <- defs ]
+                               [ v | VMDecl (VVDWire _ (VVar v) _) <- defs ] ++
+                               [ v | VMDecl (VVLocalParam _ v _) <- defs ]
         -- just the instantiations
         insts = [ is | (_, is, _) <- inst_infos ]
         -- the ios of the modules
@@ -2024,6 +2038,7 @@ instance VUse VCaseArm where
 instance VUse VVDecl where
     vuses (VVDecl _ _ _) = []
     vuses (VVDWire _ _ e) = vuses e
+    vuses (VVLocalParam _ _ e) = vuses e
 
 instance VUse VEventExpr where
     vuses (VEEOr e e') = vuses e ++ vuses e'
@@ -2235,8 +2250,9 @@ vModuleDeclVIds vmod =
     go (VMFunction (VFunction n _ decls _)) = n : concatMap declVIds decls
     go (VMDPI (VDPI n _ _ _ args)) = n : [ a | (a, _, _) <- args ]
     declVIds :: VVDecl -> [VId]
-    declVIds (VVDecl _ _ vs) = map vvName vs
-    declVIds (VVDWire _ v _) = [vvName v]
+    declVIds (VVDecl _ _ vs)      = map vvName vs
+    declVIds (VVDWire _ v _)      = [vvName v]
+    declVIds (VVLocalParam _ i _) = [i]
 
 -- Apply a VId transformation to every renameable identifier position in a
 -- module body: everything except submodule instantiation port/parameter

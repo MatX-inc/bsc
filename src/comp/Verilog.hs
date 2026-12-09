@@ -680,9 +680,13 @@ vSeq ss = VSeq ss
 data VVDecl
         = VVDecl VDType (Maybe VRange) [VVar]
         | VVDWire (Maybe VRange) VVar VExpr
+        | VVLocalParam (Maybe VRange) VId VExpr
         deriving (Eq, Show, Generic.Data, Generic.Typeable)
 
 instance Ord VVDecl where
+         compare (VVLocalParam _ l _) (VVLocalParam _ r _) = compare l r
+         compare (VVLocalParam _ _ _) _                    = LT
+         compare _                    (VVLocalParam _ _ _) = GT
          compare (VVDecl _ _ _)  (VVDWire _ _ _)       = LT
          compare (VVDWire _ _ _) (VVDecl _ _ _)        = GT
          compare (VVDecl tl mrl vvl) (VVDecl tr mrr vvr)= compare (tl,mrr,vvl) (tr,mrl,vvr) -- vars with range are first, the mmr mrl swap is not a typo
@@ -701,9 +705,17 @@ instance PPrint VVDecl where
             sep [text "wire" <+> pPrint d 0 i <+> text "=",
                       nest 4 (pPrint d 0 e <> text ";")]
 
+        pPrint d p (VVLocalParam (Just (h, l)) i e) =
+            sep [text "localparam" <+> ppRange d h l <+> pPrint d 0 i <+> text "=",
+                      nest 4 (pPrint d 0 e <> text ";")]
+        pPrint d p (VVLocalParam Nothing i e) =
+            sep [text "localparam" <+> pPrint d 0 i <+> text "=",
+                      nest 4 (pPrint d 0 e <> text ";")]
+
 instance NFData VVDecl where
     rnf (VVDecl dtype mrange vars) = rnf3 dtype mrange vars
     rnf (VVDWire mrange var expr) = rnf3 mrange var expr
+    rnf (VVLocalParam mrange vid expr) = rnf3 mrange vid expr
 
 -- A short cut constructor
 vVDecl :: VDType -> Maybe VRange -> VVar -> VVDecl
@@ -906,7 +918,15 @@ instance PPrint VExpr where
         pPrint d p (VEUnOp _ op e) = pparen (p>11) (pPrint d 0 op <> pPrint d 100 e)
         pPrint d p (VEOp vid e1 op e2) = ppOp d p vid e1 op e2
         pPrint d p (VEVar i) = pPrint d p i
-        pPrint d p (VEConcat es) = text "{ " <> commaList d es <> text " }"
+        pPrint d p (VEConcat es) = text "{ " <> commaList d (concatMap flattenElem es) <> text " }"
+          where
+            -- Flatten symbolic "A" unknown patterns directly into an enclosing
+            -- concatenation so w = 0 does not form a zero-width inner concat.
+            flattenElem (VEUnknownSym w "A") =
+                [ VERepeat (mkVEOp w VRem (VEConst 2)) (VEWConst (mkVId "0") 1 2 0)
+                , VERepeat (mkVEOp w VQuot (VEConst 2)) (VEWConst (mkVId "2") 2 2 2)
+                ]
+            flattenElem e = [e]
         pPrint d p (VEIndex i e) = pPrint d 100 i <> text "[" <> pPrint d 0 e <> text "]"
         pPrint d p (VESelect e h l) = pPrint d 100 e <> text "[" <> pPrint d 0 h <> text ":" <> pPrint d 0 l <> text "]"
         pPrint d p (VESelect1 e pos) = pPrint d 100 e <> text "[" <> pPrint d 0 pos <> text "]"

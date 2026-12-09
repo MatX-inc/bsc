@@ -56,7 +56,7 @@ module IExpandUtils(
         newIStateLoc, newIStateLocForRule,
         isNoInlinedFunc, isAggressive, setAggressive,
         getPragmas, setPragmas,
-        getSizeDomain, setSizeDomain, modifySizeDomain, recordSizeReqG,
+        getSizeDomain, setSizeDomain, recordSizeReqG,
         cleanupFinalRules,
         heapCellToHExpr,
         canLiftCond,
@@ -691,9 +691,6 @@ getSizeDomain = gets g_size_domain
 
 setSizeDomain :: SizeDomain -> G ()
 setSizeDomain sd = modify (\s -> s { g_size_domain = sd })
-
-modifySizeDomain :: (SizeDomain -> SizeDomain) -> G ()
-modifySizeDomain f = modify (\s -> s { g_size_domain = f (g_size_domain s) })
 
 recordSizeReqG :: SizeReq -> G ()
 recordSizeReqG req = do

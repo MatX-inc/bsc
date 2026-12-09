@@ -5,7 +5,6 @@ module InlineReg (
 
 import Data.List(partition)
 import qualified Data.Map as M
-import IntLit
 import PPrint
 import Error
 import Flags(Flags)
@@ -25,10 +24,9 @@ import BackendNamingConventions
 --      * the name of the instance
 --      * the list of inputs and their sizes
 --      * the output, to be declared "Reg" and its size
-vInlineReg :: ErrorHandle -> Flags -> [AVInst] -> ([VMItem], [RegInstInfo])
-vInlineReg errh flags avis =
+vInlineReg :: ErrorHandle -> Flags -> VConvtOpts -> [AVInst] -> ([VMItem], [RegInstInfo])
+vInlineReg errh flags vco avis =
     let
-        vco = flagsToVco flags
         -- separate the RegAs from the RegN and RegUN
         (regas, regns_and_reguns) = partition isRegA avis
 
@@ -46,13 +44,13 @@ vInlineReg errh flags avis =
 
         -- All the registers should all be set in an initial block --
         -- there is no guarantee that they will be reset properly
-        initial = mkInitialAssignments flags avis
+        initial = mkInitialAssignments flags vco avis
 
         -- the list of items to return
         items =  ns_and_uns_items ++ as_items ++ initial
 
         -- the register I/O info for AVerilog grouping
-        reg_infos = map (mkRegInstInfo errh flags) avis
+        reg_infos = map (mkRegInstInfo errh vco) avis
     in
         (items, reg_infos)
 
@@ -69,10 +67,9 @@ type RegInstInfo = (VId, String, [VExpr], [(VId, Maybe VRange)], (VId, Maybe VRa
 -- XXX the instantiation group for the inlined register (declare the
 -- XXX IO signals and the reg), or we can just do it ourselves here.
 -- XXX We do the former:
-mkRegInstInfo :: ErrorHandle -> Flags -> AVInst -> RegInstInfo
-mkRegInstInfo errh flags avi =
-    let vco = flagsToVco flags
-        reg_id = vId (mkQOUT avi)
+mkRegInstInfo :: ErrorHandle -> VConvtOpts -> AVInst -> RegInstInfo
+mkRegInstInfo errh vco avi =
+    let reg_id = vId (mkQOUT avi)
         din_id = vId (mkDIN avi)
         en_id = vId (mkEN avi)
         reg_size = case getInstDataWidth avi of
@@ -149,9 +146,9 @@ vInlineA vco ((clk, rstn), avis) =
 
 
 -- Assign an initial (debug) value to all RegUN
-mkInitialAssignments :: Flags -> [AVInst] -> [VMItem]
-mkInitialAssignments flags [] = []
-mkInitialAssignments flags avis =
+mkInitialAssignments :: Flags -> VConvtOpts -> [AVInst] -> [VMItem]
+mkInitialAssignments _ _ [] = []
+mkInitialAssignments flags vco avis =
     let
         -- make the assignment for one reg
         mkInit :: AVInst -> VStmt
@@ -159,7 +156,7 @@ mkInitialAssignments flags avis =
             let id = (mkQOUT avi)
                 -- tag the VId with the instance that would have existed without inlining.
                 -- XXX we pass in an empty rewiring map because registers have no inouts
-                (_, vminst, _) = vState flags M.empty avi
+                (_, vminst, _) = vState flags vco M.empty avi
                 qout = VLId (VId (getIdString id) id (Just vminst))
                 -- the same bits as -unspecified-to A (see mkVEAAAA)
                 val = case getInstDataWidth avi of

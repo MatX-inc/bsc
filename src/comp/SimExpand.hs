@@ -9,6 +9,7 @@ import Data.Bits (shiftL)
 import Data.Either (partitionEithers)
 import Data.Sequence (Seq, ViewL(..), (|>))
 import qualified Data.Sequence as Seq
+import Control.Exception (evaluate)
 import Control.Monad (when, unless, guard, msum, foldM {-, mapM_ -})
 import Debug.Trace
 import qualified Data.Map as M
@@ -24,12 +25,13 @@ import Flags
 import FStringCompat(mkFString)
 import Backend
 import IntLit (IntLit(..), ilValue, ilDec, ilSizedDec, ilSizedHex, ilBin)
+import IntegerUtil (aaaa)
 import Prim (PrimOp(..))
 
 import PreStrings (sSigned, sUnsigned)
 import PreIds (idDefaultClock, idDefaultReset, idInteger)
 import Id (Id, mkId,
-           setSignedId, getIdString, unQualId, isRdyId,
+           setSignedId, getIdString, getIdFString, unQualId, isRdyId,
            getIdBaseString, getIdQualString, setIdQualString, emptyId,
            mkIdTempReturn)
 import VModInfo
@@ -53,7 +55,7 @@ import SizeDomain(ReqViolation(..), checkSizeReqsConcreteByName,
 import SizeParamSupport(SizePolyReason(..), sizePolyUnsupported)
 import SchedInfo (methodConflictInfo, sSB)
 import ABin (ABin(..), ABinModInfo(..))
-import ABinUtil(HierMap, InstModMap, ABinMap,
+import ABinUtil(HierMap, ABinMap,
                 getABIHierarchy, hierMapToInstModMap, assertNoSchedErr)
 import SimDomainInfo
 
@@ -2512,7 +2514,8 @@ instantiateTemplates ::
        , M.Map String (String, [(String, Integer)])
        )
 instantiateTemplates errh topname hiermap instmap filemap modinfos_used_by_name
-  | all (null . apkg_size_params . abmi_apkg . fst . snd) modinfos_used_by_name =
+  | all (null . apkg_size_params . abmi_apkg . fst . snd) modinfos_used_by_name
+    && all (all (null . avi_size_args) . apkg_state_instances . abmi_apkg . fst . snd) modinfos_used_by_name =
       return (modinfos_used_by_name, hiermap, instmap, filemap, M.empty)
   | otherwise = do
       let orig_map = M.fromList modinfos_used_by_name
@@ -2559,7 +2562,17 @@ instantiateTemplates errh topname hiermap instmap filemap modinfos_used_by_name
                                    Just (child_abi, child_ver) ->
                                        let ps = apkg_size_params (abmi_apkg child_abi)
                                        in if null ps
-                                          then if child_name `M.member` is_mods st_acc
+                                          then if not (null (avi_size_args orig_avi))
+                                               then let extra_errs =
+                                                            [ (instPos,
+                                                               ESizeRequirementViolated child_name
+                                                                   (pname ++ " (unexpected size parameter)")
+                                                                   "extra size parameter argument (stale .ba file?)"
+                                                                   ("Module `" ++ child_name ++ "' does not declare size parameter `" ++ pname ++ "'.")
+                                                                   noPosition)
+                                                            | (VName pname, _) <- avi_size_args orig_avi ]
+                                                    in  ((addErrs extra_errs st_acc, work_acc), spec_avi)
+                                               else if child_name `M.member` is_mods st_acc
                                                then ((st_acc, work_acc), spec_avi)
                                                else let st1 = st_acc { is_mods = M.insert child_name (child_abi, child_ver) (is_mods st_acc) }
                                                         w1  = work_acc |> (child_name, M.empty, child_abi)
@@ -2670,7 +2683,8 @@ instantiateTemplates errh topname hiermap instmap filemap modinfos_used_by_name
                           let spec_name = child_name ++ "_s_" ++ intercalate "_" (map show vals)
                               origin = (child_name, binds)
                               clash_err
-                                | M.member spec_name orig_map =
+                                | Just (existing_abi, _) <- M.lookup spec_name orig_map
+                                , null (apkg_size_params (abmi_apkg existing_abi)) =
                                     Just (instPos, ESizeSpecNameClash spec_name child_name
                                                      ("existing module `" ++ spec_name ++ "'"))
                                 | isPrimitiveModule spec_name =
@@ -2726,7 +2740,11 @@ instantiateTemplates errh topname hiermap instmap filemap modinfos_used_by_name
 
       final_instmap <- either (bsError errh) return $
                        hierMapToInstModMap (is_hier final_st) topname
-      return ( M.toList (is_mods final_st)
+      let mods_list = M.toList (is_mods final_st)
+      -- Eagerly intern specialized module names in deterministic sorted order
+      -- so FString ranks never vary across GHC/containers versions.
+      mapM_ (\(_, (abi, _)) -> evaluate (getIdFString (apkg_name (abmi_apkg abi)))) mods_list
+      return ( mods_list
              , is_hier final_st
              , final_instmap
              , is_files final_st
@@ -2974,6 +2992,17 @@ specializeAPackageWith spec_name ps vals apkg =
               (PrimExtract, [e', hi', lo']) ->
                   let rhi = resolveConst hi'
                       rlo = resolveConst lo'
+                      truncIdx src_w idx =
+                          let need_w = log2 src_w
+                          in  case aType idx of
+                                ATBit (SizeConst idx_w) | idx_w > need_w ->
+                                    if need_w == 0
+                                    then mkSizedLit defaultAId 0 0
+                                    else case idx of
+                                           ASInt ioid _ lit -> mkSizedLit ioid need_w (ilValue lit)
+                                           _ -> APrim defaultAId (ATBit (SizeConst need_w))
+                                                      PrimExtract [idx, aNat (need_w - 1), aNat 0]
+                                _ -> idx
                       extExpr = APrim oid ty' PrimExtract [e', rhi, rlo]
                   in  case (ty', aType e', rhi, rlo) of
                         (ATBit (SizeConst out_w), ATBit (SizeConst src_w),
@@ -3017,6 +3046,11 @@ specializeAPackageWith spec_name ps vals apkg =
                                                  Left _    -> exactE
                                            _ | vlo == 0 && new_hi == src_w - 1 -> e'
                                              | otherwise                       -> exactE
+                        (_, ATBit (SizeConst src_w), _, _) | src_w > 0 ->
+                            -- Dynamic bit/part extract: narrow index widths to log2(src_w)
+                            -- matching AConv's concrete-width lowering so Bluesim's C++
+                            -- primExtract helpers never receive wide (>64-bit) indices.
+                            APrim oid ty' PrimExtract [e', truncIdx src_w rhi, truncIdx src_w rlo]
                         _ -> extExpr
               _ | ATBit (SizeConst w) <- ty'
                 , let rargs = map resolveConst args'
@@ -3110,7 +3144,15 @@ specializeAPackageWith spec_name ps vals apkg =
     specExpr (ASStr oid ty sval) =
         ASStr oid (specType ty) sval
     specExpr (ASAny ty mval) =
-        ASAny (specType ty) (fmap specExpr mval)
+        let ty' = specType ty
+        in  case (apkg_unspec_to apkg, ty', mval) of
+              (Just "A", ATBit (SizeConst w), Nothing) ->
+                  ASInt defaultAId ty' (ilSizedHex w (aaaa w))
+              (Just "0", ATBit (SizeConst w), Nothing) ->
+                  ASInt defaultAId ty' (ilSizedHex w 0)
+              (Just "1", ATBit (SizeConst w), Nothing) ->
+                  ASInt defaultAId ty' (ilSizedHex w ((2 ^ w) - 1))
+              _ -> ASAny ty' (fmap specExpr mval)
     specExpr (ASClock ty clk) =
         ASClock (specType ty) (specClock clk)
     specExpr (ASReset ty rst) =
@@ -3193,6 +3235,7 @@ specializeAPackageWith spec_name ps vals apkg =
     apkg' = apkg { apkg_name                = mkId pos (mkFString spec_name)
                  , apkg_size_params         = []
                  , apkg_size_reqs           = []
+                 , apkg_unspec_to           = Nothing
                  , apkg_inputs              = map specAbsInput (apkg_inputs apkg)
                  , apkg_clock_domains       = [ (cd, map specClock clks)
                                               | (cd, clks) <- apkg_clock_domains apkg ]

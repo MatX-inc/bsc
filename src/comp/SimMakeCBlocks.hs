@@ -76,7 +76,13 @@ simMakeCBlocks :: Flags -> SimSystem ->
                   ([SimCCBlock], [SimCCSched], [SimCCClockGroup], SimCCGateInfo, SBId)
 simMakeCBlocks flags sim_system =
   let pkg_map  = ssys_packages sim_system
-      pkgs     = M.elems pkg_map
+      pkgs0    = M.elems pkg_map
+      -- When template specializations are present, sort deterministically by
+      -- module name so block/C++ emission order never depends on FString intern
+      -- ranks across GHC/containers versions.
+      pkgs     = if any (isJust . sp_spec_of) pkgs0
+                 then sortOn (getIdBaseString . sp_name) pkgs0
+                 else pkgs0
       scheds   = ssys_schedules sim_system
       inst_map = ssys_instmap sim_system
 

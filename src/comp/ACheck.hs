@@ -7,9 +7,12 @@ import ErrorUtil(internalError)
 import Prim
 import ASyntax
 import ASyntaxUtil
+import DefProp(defPropsIsLocalParam)
+import VModInfo(VArgInfo(..), VName(..), isParam)
 import BackendNamingConventions(isRegInst)
 import Params(isConstAExpr, isConstOp)
 import Data.Maybe(isNothing)
+import qualified Data.Map as M
 import qualified Data.Set as S
 import Data.List(foldl', genericLength)
 import PreIds(idInout_)
@@ -18,12 +21,10 @@ import Debug.Trace
 -- type check the the state elements, definitions, rules and interface
 aMCheck :: APackage -> Bool
 aMCheck apkg =
-        all (chkAVInst hasSizeParams) (apkg_state_instances apkg)
+        all (chkAVInst M.empty False) (apkg_state_instances apkg)
         && all chkADef (apkg_local_defs apkg)
         && all chkARule (apkg_rules apkg)
         && all chkAIface (apkg_interface apkg)
-  where
-    hasSizeParams = not (null (apkg_size_params apkg))
 
         -- XXX when module parameters carry an expr for default value,
         -- XXX check that here
@@ -37,7 +38,7 @@ aMCheck apkg =
 -- scheduled package
 aSMCheck :: ASPackage -> Bool
 aSMCheck asp =
-        all (chkAVInst hasSizeParams) (aspkg_state_instances asp)
+        all (chkAVInst defMap hasSizeParams) (aspkg_state_instances asp)
         && all chkADef (aspkg_values asp)
         && all chkADef (aspkg_inout_values asp)
         && all chkAForeignBlock (aspkg_foreign_calls asp)
@@ -45,11 +46,8 @@ aSMCheck asp =
         -- XXX when module parameters carry an expr for default value,
         -- XXX check that here
   where
-    hasSizeParams =
-        any (\(i, t) -> case t of
-                          ATAbstract aid [] -> i == aid
-                          _                 -> False)
-            (aspkg_parameters asp)
+    hasSizeParams = not (null (aspkgSizeParams asp))
+    defMap = M.fromList [ (i, d) | d@(ADef i _ _ _) <- aspkg_values asp ]
 
 -- make sure a wire is never defined twice in an ASPackage
 chkDupWires :: ASPackage -> Bool
@@ -66,27 +64,43 @@ chkDupWires asp = tracePP "chkDupWires" dup_set (S.null dup_set)
 
 -----
 
-chkAVInst :: Bool -> AVInst -> Bool
-chkAVInst hasSizeParams aa =
+chkAVInst :: M.Map AId ADef -> Bool -> AVInst -> Bool
+chkAVInst defMap hasSizeParams aa =
   let
-      isConstOrConcatDef (APrim _ _ PrimConcat es) =
-          all (\x -> case x of ASDef {} -> True; _ -> isConstOrConcatDef x) es
-      isConstOrConcatDef e = isConstAExpr [] e
-      -- After AVeriQuirks, an inlined register's reset expression in a
-      -- size-parameterized module may reference helper wire defs (__qN)
-      -- introduced for Verilog syntax constraints (e.g. part-selects or
-      -- concats of symbolic size expressions).
-      isConstOrRegInit (ASDef {}) = True
-      isConstOrRegInit (APrim _ _ op es) = isConstOp op && all isConstOrRegInit es
-      isConstOrRegInit (AFunCall _ _ "$clog2" False es) = all isConstOrRegInit es
-      isConstOrRegInit e = isConstAExpr [] e
-      chkParam e = let t = chkAExpr e
-                       ok | isRegInst aa && hasSizeParams = isConstOrRegInit e
-                          | isRegInst aa                  = isConstOrConcatDef e
-                          | otherwise                     = isConstAExpr [] e
-                   in  ok && (isBit t || isString t || isReal t)
+      -- Verify a parameter expression is constant, resolving DefP_LocalParam
+      -- helpers (and, for inlined register init values in size-parameterized
+      -- modules, wire helpers) cycle-safely against defMap.
+      isConstViaDefs allowWireDef vis (ASDef _ i)
+        | S.member i vis = False
+        | otherwise =
+            case M.lookup i defMap of
+              Just (ADef _ _ rhs props)
+                | defPropsIsLocalParam props || allowWireDef ->
+                    isConstViaDefs allowWireDef (S.insert i vis) rhs
+              _ -> False
+      isConstViaDefs allowWireDef vis (APrim _ _ op es) =
+          isConstOp op && all (isConstViaDefs allowWireDef vis) es
+      isConstViaDefs allowWireDef vis (AFunCall _ _ "$clog2" False es) =
+          all (isConstViaDefs allowWireDef vis) es
+      isConstViaDefs _ _ e = isConstAExpr [] e
+
+      hasLocalParamRef (ASDef _ i) =
+          case M.lookup i defMap of
+            Just (ADef _ _ _ props) -> defPropsIsLocalParam props
+            Nothing                 -> False
+      hasLocalParamRef (APrim _ _ _ es) = any hasLocalParamRef es
+      hasLocalParamRef (AFunCall _ _ _ _ es) = any hasLocalParamRef es
+      hasLocalParamRef _ = False
+
+      chkParam (ai, e) =
+          let t = chkAExpr e
+              allowWireDef = isRegInst aa && hasSizeParams && ai == Param (VName "init")
+              ok | allowWireDef || hasLocalParamRef e = isConstViaDefs allowWireDef S.empty e
+                 | otherwise                          = isConstAExpr [] e
+          in  ok && (isBit t || isString t || isReal t)
+      paramArgs = [ p | p@(ai, _) <- getInstArgs aa, isParam ai ]
   in
-    (tracePP "chkAVInst Params" aa $ all chkParam (getParams aa)) &&
+    (tracePP "chkAVInst Params" aa $ all chkParam paramArgs) &&
     (tracePP "chkAVInst Ports"  aa $ all (isBitOrInout_ . chkAExpr) (getPorts aa)) &&
     (tracePP "chkAVInst Clocks" aa $ all (isClock . chkAExpr) (getClocks aa)) &&
     (tracePP "chkAVInst Resets" aa $ all (isReset . chkAExpr) (getResets aa)) &&

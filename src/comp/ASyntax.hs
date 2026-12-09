@@ -13,8 +13,6 @@ module ASyntax(
         AMethodId,
         AType(..),
         aTypeSizes,
-        aTypeHasSymbolicSize,
-        mapATypeSizes,
         module ASize,
         iTypeToSizeExpr,
         aExprToSizeExpr,
@@ -38,6 +36,8 @@ module ASyntax(
         AExpr(..),
         ADef(..),
         ASPackage(..),
+        isSizeParamEntry,
+        aspkgSizeParams,
         ASPSignalInfo(..),
         ASPMethodInfo(..),
         ASPCommentInfo(..),
@@ -171,6 +171,8 @@ data APackage = APackage {
     apkg_size_params :: [AId],
             -- numeric requirements on size parameters recorded during synthesis
     apkg_size_reqs :: [SizeReq],
+            -- compile-time -unspecified-to choice when -opt-undetermined-vals is off
+    apkg_unspec_to :: Maybe String,
             -- package inputs (ports and parameters)
             -- in the order described by wireinfo
             -- (i.e. clock, reset, inouts, provided method arguments,
@@ -203,8 +205,8 @@ data APackage = APackage {
     } deriving (Eq, Show)
 
 instance NFData APackage where
-    rnf (APackage n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17 n18) =
-        rnf18 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17 n18
+    rnf (APackage n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17 n18 n19) =
+        rnf18 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17 n18 `seq` rnf n19
 
 getAPackageFieldInfos :: APackage -> [VFieldInfo]
 getAPackageFieldInfos = map aif_fieldinfo . apkg_interface
@@ -305,6 +307,13 @@ data ASPackage = ASPackage {
 instance NFData ASPackage where
     rnf (ASPackage n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15) =
         rnf15 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15
+
+isSizeParamEntry :: (AId, AType) -> Bool
+isSizeParamEntry (i, ATAbstract aid []) = i == aid
+isSizeParamEntry _                      = False
+
+aspkgSizeParams :: ASPackage -> [AId]
+aspkgSizeParams pkg = [ i | p@(i, _) <- aspkg_parameters pkg, isSizeParamEntry p ]
 
 data ASPSignalInfo = ASPSignalInfo {
         -- input params, ports, clocks, and resets are all in one list
@@ -543,17 +552,6 @@ aTypeSizes ATReal             = []
 aTypeSizes (ATArray len ety)  = len : aTypeSizes ety
 aTypeSizes (ATTuple ts)       = concatMap aTypeSizes ts
 aTypeSizes (ATAbstract _ szs) = szs
-
-aTypeHasSymbolicSize :: AType -> Bool
-aTypeHasSymbolicSize = any (not . isConcreteSize) . aTypeSizes
-
-mapATypeSizes :: (ASize -> ASize) -> AType -> AType
-mapATypeSizes f (ATBit sz)         = ATBit (f sz)
-mapATypeSizes f (ATString msz)     = ATString (fmap f msz)
-mapATypeSizes _ ATReal             = ATReal
-mapATypeSizes f (ATArray len ety)  = ATArray (f len) (mapATypeSizes f ety)
-mapATypeSizes f (ATTuple ts)       = ATTuple (map (mapATypeSizes f) ts)
-mapATypeSizes f (ATAbstract i szs) = ATAbstract i (map f szs)
 
 iTypeToSizeExpr :: IType -> Maybe ASize
 iTypeToSizeExpr (ITNum n) = Just (SizeConst n)

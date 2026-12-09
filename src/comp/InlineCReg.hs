@@ -5,7 +5,6 @@ import ASyntaxUtil
 import Prim
 import Data.List(partition)
 import PPrint
-import IntLit(IntLit(..))
 import qualified Data.Map as M
 import qualified Data.Set as S
 import BackendNamingConventions

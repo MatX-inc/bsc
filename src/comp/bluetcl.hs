@@ -1172,6 +1172,7 @@ tclModule ["methodconditions", modname] = do
            doProp (DefP_Method i) = [ tagStr "method" (getIdBaseString i) ]
            doProp (DefP_Instance i) = [ tagStr "instance" (getIdBaseString i) ]
            doProp DefP_NoCSE = []
+           doProp DefP_LocalParam = []
            -- lifted-dictionary evidence props live on IDefs, not ADefs
            doProp (DefP_DictRendering {}) = []
            doProp (DefP_DictKids {}) = []
@@ -3614,9 +3615,10 @@ getModPortInfo apkg pps tifc = do
 
     -- construct port info for a module argument
     let
+        sizeParamArgs =
+            [ getPortsModArgParam p aTSize (VName (getIdBaseString p))
+            | p <- apkg_size_params apkg ]
         getModArg (AAI_Port (i,t), Param v) =
-            [getPortsModArgParam i t v]
-        getModArg (AAI_Port (i,t), SizeParam v) =
             [getPortsModArgParam i t v]
         getModArg (AAI_Port (i,t), Port v mclk mrst) =
             getPortsModArgPort ptmap i t v mclk mrst
@@ -3630,7 +3632,7 @@ getModPortInfo apkg pps tifc = do
                                      ppReadable a)
 
     return
-        (concatMap getModArg inps,
+        (sizeParamArgs ++ concatMap getModArg inps,
          concatMap getIfcHier ifc_hier)
 
 
