@@ -182,10 +182,6 @@ cmdPosition = mkPosition fsEmpty (-2) (-1)
 noPosition :: Position
 noPosition = mkPosition fsEmpty (-1) (-1)
 
-remPositionFile :: Position -> Position
-remPositionFile (Position _ l c) = mkPosition fsEmpty l c
-remPositionFile p = remPositionFile (expandPos p)
-
 filePosition :: FString -> Position
 filePosition f = mkPosition f (-1) (-1)
 
@@ -222,18 +218,7 @@ updatePosBackspace pos@(Position file line column)
 updatePosBackspace p = updatePosBackspace (expandPos p)
 
 
-updatePosLineCol :: Position -> Int -> Int -> Position
-updatePosLineCol (Position f _ _) newl newc =
-        Position f newl newc
-updatePosLineCol p newl newc = updatePosLineCol (expandPos p) newl newc
-
--- The following two change the file's name and keep its kind
-
-updatePosFile :: Position -> FString -> Position
-updatePosFile (Position sf l c) newf =
-        Position (sf { sf_name = newf }) l c
-updatePosFile p newf = updatePosFile (expandPos p) newf
-
+-- This changes the file's name and keeps its kind
 updatePosFileLineCol :: Position -> FString -> Int -> Int -> Position
 updatePosFileLineCol (Position sf _ _) newf newl newc =
         Position (sf { sf_name = newf }) newl newc
