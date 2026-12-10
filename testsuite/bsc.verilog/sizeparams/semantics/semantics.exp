@@ -416,3 +416,9 @@ if { $vtest == 1 } {
 
 test_c_veri_bs_modules SymVecDeepSeqBH {mkSymVecDeepSeqBH}
 elaborate_verilog_defaults_pass mkSymVecDeepSeqBH
+
+# Mutually exclusive branch SizeReq guards, n=0 selWithHwIdx, and zero-width packArray.
+test_c_veri_bsv_modules BranchGuardAndZeroSelBSV {mkMutExclBranch mkZeroLenDynSel mkPackZeroElem}
+foreach m {mkMutExclBranch mkZeroLenDynSel mkPackZeroElem} {
+    elaborate_verilog_defaults_pass $m
+}

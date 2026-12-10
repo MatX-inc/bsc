@@ -170,6 +170,7 @@ foreach m {mkBadSignedDivTmpl mkBadMod1Tmpl mkBadEqBranchTmpl mkBadPackDropDivTm
 }
 
 compile_verilog_fail_error_output BadSymVecUninitBSV.bsv G0028
+compile_verilog_fail_error BadPackArrayShortBSV.bsv G0140 1 sysBadPackShort4
 
 # Mixed-version .bo / .ba header rejection (S0005) after PrimOp wire-format bump.
 if { $vtest == 1 } {

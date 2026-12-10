@@ -5673,11 +5673,11 @@ doArrayPack f@(ICon ci (ICPrim { primOp = PrimArrayPack })) (T sa_t : T vsz_t : 
                     evalAp "PrimArrayPack-concrete" (resizePackedBits wTot vsz_t resE) as
                   else do
                     -- Honor legacy Array::packArray whole-lane count `div(vsz, sa)`
-                    -- and declared result width `vsz`: require at least one lane
-                    -- when vsz > 0, zero any cell beyond whole-lane count, and resize.
-                    when (decideCmp sd CmpLE (SizeConst 1) vszSz == Just True ||
-                          decideCmp sd CmpLT vszSz saSz == Just True) $
-                        recordSizeReqG (SizeReq vszSz saSz pos (SRTypeOp "primArrayPack"))
+                    -- and declared result width `vsz`: for any nonempty array,
+                    -- `vsz >= sa` holds iff zero-width element (sa == 0) or at
+                    -- least one lane fits; zero any cell beyond whole-lane count,
+                    -- and resize.
+                    recordSizeReqG (SizeReq vszSz saSz pos (SRTypeOp "primArrayPack"))
                     let zeroCell = iMkLitAt pos elem_ty 0
                         maskCell j e =
                             let reqBits = normSizeExpr (SizeConst (j + 1) * saSz)
@@ -5703,7 +5703,8 @@ doArrayPack f@(ICon ci (ICPrim { primOp = PrimArrayPack })) (T sa_t : T vsz_t : 
               Nothing   -> return ()
             evalAp "PrimArrayPack-zero" (iMkLitAt pos (aitBit vsz_t) 0) as
           else do
-            oldSD <- getSizeDomain
+            oldSD    <- getSizeDomain
+            oldCache <- getSymGenCache
             mCancel <- withBoundedIdxVar pos (SizeConst 0) (normSizeExpr (len - SizeConst 1)) $ \testI -> do
                 let testIdx = ICon testI (ICSize itInteger (SizeVar testI))
                 (_, P pElem elemW0) <- evalUH (iAp genFn testIdx)
@@ -5774,6 +5775,7 @@ doArrayPack f@(ICon ci (ICPrim { primOp = PrimArrayPack })) (T sa_t : T vsz_t : 
                     evalAp "PrimArrayPack-slice-masked" resE as
               Nothing -> do
                 setSizeDomain oldSD
+                setSymGenCache oldCache
                 errG (sizePolyUnsupported pos SPRSymVecPack (sdParams oldSD))
     handleArrayPack arr_e' =
         nfError "primArrayPack" $ mkAp f [T sa_t, T vsz_t, E arr_e']
@@ -7719,9 +7721,14 @@ evalSymGenApp pos elem_t genFn idxSz =
         idxExpr = mkIntOrSize pos idxSz'
     in  case genFn of
           IRefT _ genPtr _ _ -> do
-              dynMap <- getDynInts
-              bfs    <- getBranchFacts
-              let bndsKey = [ (v, lo, hi) | (v, (_, lo, hi)) <- M.toList dynMap ]
+              dynMap  <- getDynInts
+              scoped  <- getScopedDynVars
+              bfs     <- getBranchFacts
+              let relVars = S.union (freeSizeVars idxSz') scoped
+                  bndsKey = [ (v, lo, hi)
+                            | v <- S.toList relVars
+                            , Just (_, lo, hi) <- [M.lookup v dynMap]
+                            ]
                   key     = (genPtr, idxSz', bndsKey, bfs)
               cache <- getSymGenCache
               case M.lookup key cache of
@@ -7771,16 +7778,21 @@ handleSymArrDynSel pos elem_ty sz_t _arr_i len genFn idx_e' idx_whnf as' = do
                               (ICPrim (itInteger `itFun` itInteger `itFun` itBit1) PrimIntegerLT)
             in  IAps ltPrim [] [mkIntOrSize pos aSz, mkIntOrSize pos bSz]
         selWithHwIdx = do
-            idx_ref <- toHeap "sym-dyn-sel-idx" (aitBit sz_t) idx_e' Nothing
-            let ext_ty = iTAddT sz_t (ITNum 64)
-                idx_ext = IAps icPrimZeroExt [ITNum 64, sz_t, ext_ty] [idx_ref]
-                len_ext = ICon (mkSizeId pos) (ICSize (aitBit ext_ty) len)
-                in_range = IAps icPrimULT [ext_ty] [idx_ext, len_ext]
-            dynId <- freshDynInt pos idx_ref sz_t (SizeConst 0) (normSizeExpr (len - SizeConst 1))
-            sel_e <- evalSymGenApp pos elem_ty genFn (SizeVar dynId)
-            undet_e <- mkUndetElem
-            let res_e = ieIf elem_ty in_range sel_e undet_e
-            evalAp "DynSel-symarr" res_e as'
+            sd <- getBranchSizeDomain
+            if decideCmp sd CmpLE len (SizeConst 0) == Just True
+              then doBuildUndefined elem_ty pos (undefKindToInteger UDontCare) as'
+              else do
+                idx_ref <- toHeap "sym-dyn-sel-idx" (aitBit sz_t) idx_e' Nothing
+                let ext_ty = iTAddT sz_t (ITNum 64)
+                    idx_ext = IAps icPrimZeroExt [ITNum 64, sz_t, ext_ty] [idx_ref]
+                    len_ext = ICon (mkSizeId pos) (ICSize (aitBit ext_ty) len)
+                    in_range = IAps icPrimULT [ext_ty] [idx_ext, len_ext]
+                dynId <- freshDynInt pos idx_ref sz_t (SizeConst 0) (normSizeExpr (len - SizeConst 1))
+                sel_e <- withBranchFacts [SFGe len (SizeConst 1)] $
+                             evalSymGenApp pos elem_ty genFn (SizeVar dynId)
+                undet_e <- mkUndetElem
+                let res_e = ieIf elem_ty in_range sel_e undet_e
+                evalAp "DynSel-symarr" res_e as'
     case idx_whnf of
       ICon _ (ICInt { iVal = IntLit { ilValue = idx_n } }) -> do
           sd <- getBranchSizeDomain

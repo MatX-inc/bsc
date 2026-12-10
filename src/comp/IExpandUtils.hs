@@ -60,6 +60,7 @@ module IExpandUtils(
         getBranchHeapFloor, withBranchFacts, withDynIntsAndGuards, recordSizeReqG,
         getSymCmpIfs, setSymCmpIfs, getSymCmpVisits, setSymCmpVisits,
         getDynInts, setDynInts, freshDynInt, withBoundedIdxVar, getBoundedVarMap,
+        getScopedDynVars,
         getSymGenCache, setSymGenCache,
         cleanupFinalRules,
         heapCellToHExpr,
@@ -647,6 +648,8 @@ data GState = GState {
         -- bounded index variables (for dynamic select on ICSymArray and symbolic
         -- generating-function inspection): maps fresh Id -> (Maybe (idxHExpr, idxWidthType), lo, hi)
         g_dyn_ints :: !(M.Map Id (Maybe (HExpr, IType), ASize, ASize)),
+        -- active scoped bounded index variables (probe vars and branch-refined dyn vars)
+        g_scoped_dyn_vars :: !(S.Set Id),
         g_dyn_int_next :: !Int,
         -- memoization cache for ICSymArray generator applications, keyed by
         -- (genFn heap ptr, index ASize, bounded-var intervals, branch facts)
@@ -719,6 +722,7 @@ initGState errh flags symt alldefs atf_cache defId is_noinlined_func pps =
                       g_sym_cmp_ifs = M.empty,
                       g_sym_cmp_visits = M.empty,
                       g_dyn_ints = M.empty,
+                      g_scoped_dyn_vars = S.empty,
                       g_dyn_int_next = 0,
                       g_sym_gen_cache = M.empty
  }
@@ -756,19 +760,31 @@ withBranchFacts :: [SizeFact] -> G a -> G a
 withBranchFacts [] act = act
 withBranchFacts newFs act = do
     s0 <- get
-    let oldFs    = g_branch_facts s0
-        oldBsd   = g_branch_sd s0
-        oldFloor = g_branch_heap_floor s0
-        curHp    = hp s0
-        newFloor = Just (case oldFloor of { Just f -> max f curHp; Nothing -> curHp })
-        allFs    = newFs ++ oldFs
-        bsd      = addSizeFacts allFs (g_size_domain s0)
+    let sd0       = g_size_domain s0
+        pSet      = sdParamSet sd0
+        oldFs     = g_branch_facts s0
+        oldGuards = g_branch_guards s0
+        oldBsd    = g_branch_sd s0
+        oldFloor  = g_branch_heap_floor s0
+        curHp     = hp s0
+        newFloor  = Just (case oldFloor of { Just f -> max f curHp; Nothing -> curHp })
+        factToGuards (SFGe a b)
+            | S.isSubsetOf (S.union (freeSizeVars a) (freeSizeVars b)) pSet = [(a, b)]
+        factToGuards (SFEq a b)
+            | S.isSubsetOf (S.union (freeSizeVars a) (freeSizeVars b)) pSet = [(a, b), (b, a)]
+        factToGuards _ = []
+        newGuards = concatMap factToGuards newFs
+        allFs     = newFs ++ oldFs
+        allGuards = newGuards ++ oldGuards
+        bsd       = addSizeFacts allFs sd0
     put s0 { g_branch_facts      = allFs
+           , g_branch_guards     = allGuards
            , g_branch_sd         = Just bsd
            , g_branch_heap_floor = newFloor
            }
     res <- act
     modify (\s1 -> s1 { g_branch_facts      = oldFs
+                      , g_branch_guards     = oldGuards
                       , g_branch_sd         = if null oldFs
                                               then Nothing
                                               else case oldBsd of
@@ -788,12 +804,20 @@ withDynIntsAndGuards Nothing act = act
 withDynIntsAndGuards (Just (newMap, newGuards)) act = do
     s0 <- get
     let oldMap    = g_dyn_ints s0
+        oldScoped = g_scoped_dyn_vars s0
         oldGuards = g_branch_guards s0
         oldFs     = g_branch_facts s0
         oldBsd    = g_branch_sd s0
         oldFloor  = g_branch_heap_floor s0
         curHp     = hp s0
         newFloor  = Just (case oldFloor of { Just f -> max f curHp; Nothing -> curHp })
+        changedVars = S.fromList
+            [ v
+            | (v, (_, lo1, hi1)) <- M.toList newMap
+            , case M.lookup v oldMap of
+                Just (_, lo0, hi0) -> lo1 /= lo0 || hi1 /= hi0
+                Nothing            -> True
+            ]
         guardFs   = [ SFGe a b | (a, b) <- newGuards ]
         allFs     = guardFs ++ oldFs
         allGuards = newGuards ++ oldGuards
@@ -801,6 +825,7 @@ withDynIntsAndGuards (Just (newMap, newGuards)) act = do
                       then oldBsd
                       else Just (addSizeFacts allFs (g_size_domain s0))
     put s0 { g_dyn_ints          = newMap
+           , g_scoped_dyn_vars   = S.union changedVars oldScoped
            , g_branch_guards     = allGuards
            , g_branch_facts      = allFs
            , g_branch_sd         = newBsd
@@ -812,6 +837,7 @@ withDynIntsAndGuards (Just (newMap, newGuards)) act = do
             newlyAdded  = M.difference afterMap oldMap
             restoredMap = M.union oldMap newlyAdded
         in  s1 { g_dyn_ints          = restoredMap
+               , g_scoped_dyn_vars   = oldScoped
                , g_branch_guards     = oldGuards
                , g_branch_facts      = oldFs
                , g_branch_sd         = if null oldFs
@@ -844,17 +870,19 @@ getBoundedVarMap = do
     m <- gets g_dyn_ints
     return (M.map (\(_, lo, hi) -> (lo, hi)) m)
 
+getScopedDynVars :: G (S.Set Id)
+getScopedDynVars = gets g_scoped_dyn_vars
+
 -- Allocate a fresh bounded-index identifier disjoint from every module size
--- parameter base name and every active bounded index variable.
+-- parameter base name (monotonic g_dyn_int_next guarantees uniqueness against
+-- all previously allocated bounded index variables in O(|params|)).
 allocFreshDynId :: Position -> String -> G Id
 allocFreshDynId pos prefix = do
     s <- get
     let usedParams = S.map getIdBaseString (sdParamSet (g_size_domain s))
-        usedDyn    = S.map getIdBaseString (M.keysSet (g_dyn_ints s))
-        usedNames  = S.union usedParams usedDyn
         pick k =
             let nm = prefix ++ show k
-            in  if S.member nm usedNames
+            in  if S.member nm usedParams
                   then pick (k + 1)
                   else (k + 1, mkId pos (mkFString nm))
         (nextN, vid) = pick (g_dyn_int_next s)
@@ -874,6 +902,7 @@ withBoundedIdxVar pos lo hi act = do
     let sd0       = g_size_domain s0
         bsd0      = fromMaybe sd0 (g_branch_sd s0)
         bmap0     = M.map (\(_, l, h) -> (l, h)) (g_dyn_ints s0)
+        oldScoped = g_scoped_dyn_vars s0
         oldGuards = g_branch_guards s0
         oldFs     = g_branch_facts s0
         oldBsd    = g_branch_sd s0
@@ -894,6 +923,7 @@ withBoundedIdxVar pos lo hi act = do
                       then oldBsd
                       else Just (addSizeFacts allFs sd0)
     put s0 { g_dyn_ints          = M.insert vid (Nothing, lo, hi) (g_dyn_ints s0)
+           , g_scoped_dyn_vars   = S.insert vid oldScoped
            , g_branch_guards     = allGuards
            , g_branch_facts      = allFs
            , g_branch_sd         = newBsd
@@ -901,6 +931,7 @@ withBoundedIdxVar pos lo hi act = do
            }
     res <- act vid
     modify (\s1 -> s1 { g_dyn_ints          = M.delete vid (g_dyn_ints s1)
+                      , g_scoped_dyn_vars   = oldScoped
                       , g_branch_guards     = oldGuards
                       , g_branch_facts      = oldFs
                       , g_branch_sd         = if null oldFs
