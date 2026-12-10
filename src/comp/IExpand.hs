@@ -4463,6 +4463,10 @@ conAp' i (ICPrim _ PrimUninitBitArray) fe [T (ITNum len), E pos, E name] = do
   let arr :: Array.Array Integer (ArrayCell HeapData)
       arr = Array.listArray (0, len-1) elems
   return (pExpr (ICon i (ICLazyArray (itBitN len) arr (Just (pos', name')))))
+conAp' i (ICPrim _ PrimUninitBitArray) _ (T sz : E pos : E name : as)
+  | isNumericIType sz =
+    conAp' i (ICPrim itUninitialized PrimRawUninitialized) icPrimRawUninitialized
+           (T (aitBit sz) : E pos : E name : as)
 
 conAp' _ (ICPrim _ PrimBitToInteger) fe [T ty, E e]
   | isNumericIType ty = handleUnsignedBitsToInt "primBitToInteger" fe ty e

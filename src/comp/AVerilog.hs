@@ -166,6 +166,8 @@ aVerilog' errh flags pps aspack ffmap defaultSizeMap =
                 , vco_def_widths =
                     M.fromList [ (i, aSize t) | ADef i t _ _ <- aspkg_values aspack ]
                 , vco_size_params = S.fromList sizeParamIds
+                , vco_const_defs = S.fromList
+                    [ i | ADef i _ _ props <- aspkg_values aspack, defPropsIsLocalParam props ]
                 }
         -- look for pass-through comments, taking care of \n
         -- XXX should these attach to the main module instead of the

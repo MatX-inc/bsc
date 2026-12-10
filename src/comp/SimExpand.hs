@@ -2970,6 +2970,13 @@ specializeAPackageWith spec_name ps vals apkg =
                              []  -> ASInt oid aTBool (ilBin 0)
                              [x] -> x
                              xs  -> APrim oid ty' PrimBOr xs
+              (PrimArrayDynSelect, [arrE, idx])
+                | APrim _ _ PrimBuildArray elemEs <- resolveConst arrE
+                , ASInt _ (ATBit (SizeConst widx)) lidx <- resolveConst idx ->
+                    let k = maskToWidth widx (ilValue lidx)
+                    in  case drop (fromInteger k) elemEs of
+                          (v : _) -> resolveConst v
+                          []      -> ASAny ty' Nothing
               (PrimCase, idx : dflt : rest)
                 | ASInt _ (ATBit (SizeConst widx)) lidx <- resolveConst idx ->
                     let target = maskToWidth widx (ilValue lidx)

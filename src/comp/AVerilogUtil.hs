@@ -83,7 +83,8 @@ data VConvtOpts = VConvtOpts {
                               -- monomorphizing polymorphic DPI call names
                               vco_ffmap       :: ForeignFuncMap,
                               vco_def_widths  :: M.Map AId ASize,
-                              vco_size_params :: S.Set AId
+                              vco_size_params :: S.Set AId,
+                              vco_const_defs  :: S.Set AId
                               }
 
 
@@ -95,7 +96,8 @@ flagsToVco flags = VConvtOpts {
                                vco_use_dpi = useDPI flags,
                                vco_ffmap = M.empty,
                                vco_def_widths = M.empty,
-                               vco_size_params = S.empty
+                               vco_size_params = S.empty,
+                               vco_const_defs = S.empty
                               }
 
 -- This has been abolished from the compiler everywhere but the Verilog backend
@@ -472,7 +474,7 @@ vDefMpd vco (ADef i t e props) _ | defPropsIsLocalParam props =
     let rng = case t of
                 ATBit sz -> Just (sizeToVRange sz)
                 _        -> Nothing
-    in  [VMDecl $ VVLocalParam rng (vId i) (vExpr vco e)]
+    in  [VMDecl $ VVLocalParam rng (vId i) (vExpr vco (aCaseMuxToIf e))]
 -- special case for two input mux, for readability
 {-
 vDefMpd _ (ADef i t (APrim _ _ PrimPriMux [ce,te,_,ee])) =
@@ -483,8 +485,11 @@ vDefMpd vco (ADef i t (APrim _ _ PrimPriMux []) _) _ = internalError("vDefMpd 11
 
 vDefMpd vco (ADef i t (APrim _ _ PrimPriMux [e]) _) _ = internalError("vDefMpd 12" )
 
-vDefMpd vco  def@(ADef i t (APrim _ _ PrimPriMux es) _) _ =
-    if (not (vco_readableMux vco)) then
+vDefMpd vco  def@(ADef i t e_orig@(APrim _ _ PrimPriMux es) _) _ =
+    if (not hasRuntime) then
+        [ VMDecl $ VVDecl VDWire (vSize t) [VVar vi],
+          VMAssign (VLId vi) (vExpr vco (aCaseMuxToIf e_orig)) ]
+    else if (not (vco_readableMux vco)) then
         [ VMDecl $ VVDecl VDWire (vSize t) [VVar (vId i)],
           muxInst vco True (aSize t) (vPrimInstId "priorityMux_" i) (VEVar (vId i) : map (vExpr vco) es) ]
     else
@@ -506,12 +511,17 @@ vDefMpd vco  def@(ADef i t (APrim _ _ PrimPriMux es) _) _ =
         arms ((c,e) : ces) =
             (VCaseArm [vExpr vco c] (VAssign (VLId vi) (vExpr vco e)) : arms ces)
         sensitivityList = nub (concatMap aIds es)
+        constVIds = S.map vId (S.union (vco_size_params vco) (vco_const_defs vco))
+        hasRuntime = any (\vid -> not (S.member vid constVIds)) sensitivityList
         ev = if (null sensitivityList)
              then (internalError("AVerilogUtil:: null sensitivity list for PrimPriMux" ++ ppReadable def))
              else foldr1 VEEOr (map (VEE . VEVar) sensitivityList)
 
-vDefMpd vco def@(ADef i t (APrim _ _ PrimMux es) _) _ =
-    if (not (vco_readableMux vco)) then
+vDefMpd vco def@(ADef i t e_orig@(APrim _ _ PrimMux es) _) _ =
+    if (not hasRuntime) then
+        [ VMDecl $ VVDecl VDWire (vSize t) [VVar vi],
+          VMAssign (VLId vi) (vExpr vco (aCaseMuxToIf e_orig)) ]
+    else if (not (vco_readableMux vco)) then
         [ VMDecl $ VVDecl VDWire (vSize t) [VVar (vId i)],
           muxInst vco False (aSize t) (vPrimInstId "mux_" i) (VEVar (vId i) : map (vExpr vco) es) ]
     else
@@ -534,6 +544,8 @@ vDefMpd vco def@(ADef i t (APrim _ _ PrimMux es) _) _ =
         arm (c,e) = VCaseArm [vExpr vco c] (VAssign (VLId vi) (vExpr vco e))
         defaultArm (c,e) = [VDefault (VAssign (VLId vi) (vExpr vco e))]
         sensitivityList = nub (concatMap aIds es)
+        constVIds = S.map vId (S.union (vco_size_params vco) (vco_const_defs vco))
+        hasRuntime = any (\vid -> not (S.member vid constVIds)) sensitivityList
         ev = if (null sensitivityList)
              then (internalError("AVerilogUtil:: null sensitivity list for PrimMux"  ++ ppReadable def))
              else foldr1 VEEOr (map (VEE . VEVar) sensitivityList)
@@ -586,7 +598,11 @@ vDefMpd vco (ADef i t
                 (wires', conns') = mkInputs (k+1) rest
             in  (wires ++ wires', conns ++ conns')
 
-vDefMpd vco defin@(ADef i t (APrim _ _ PrimCase es@(x:defarm:ces_t)) _) _ =
+vDefMpd vco defin@(ADef i t e_orig@(APrim _ _ PrimCase es@(x:defarm:ces_t)) _) _ =
+    if (not hasRuntime) then
+        [ VMDecl $ VVDecl VDWire (vSize t) [VVar vi],
+          VMAssign (VLId vi) (vExpr vco (aCaseMuxToIf e_orig)) ]
+    else
         [ VMDecl $ VVDecl VDReg (vSize t) [VVar vi],
           VMStmt { vi_translate_off = False,
                    vi_body =
@@ -608,6 +624,8 @@ vDefMpd vco defin@(ADef i t (APrim _ _ PrimCase es@(x:defarm:ces_t)) _) _ =
           | otherwise =
               VCaseArm [vExpr vco c] (VAssign (VLId vi) (vExpr vco e)) : arms ces
         sensitivityList = nub (concatMap aIds es)
+        constVIds = S.map vId (S.union (vco_size_params vco) (vco_const_defs vco))
+        hasRuntime = any (\vid -> not (S.member vid constVIds)) sensitivityList
         ev = if (null sensitivityList)
              then (internalError("AVerilogUtil:: null sensitivity list for case" ++ ppReadable defin))
              else foldr1 VEEOr (map (VEE . VEVar) sensitivityList)

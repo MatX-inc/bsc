@@ -235,3 +235,10 @@ if { $ctest == 1 } {
     compare_file sysStaleObjTmpl.out StaleObjTmpl.out.expected
     file delete -force [file join [absolute $srcdir] $subdir $sdir]
 }
+
+# =========================================================================
+# 13. Parameter-indexed PrimCase in wire and -no-inline-reg Param contexts
+# =========================================================================
+
+test_c_veri_bsv_modules_options ParamRomBSV {mkParamRom} "-no-inline-reg"
+elaborate_verilog_defaults_pass mkParamRom

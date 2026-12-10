@@ -10,7 +10,7 @@ import Prim
 import PPrint
 import IntLit
 import SCC(tsort)
-import Util(separate)
+import Util(separate, makePairs)
 import Data.Bits(shiftR)
 import Data.List(nub, genericIndex, genericDrop)
 import Data.Maybe(mapMaybe, fromMaybe)
@@ -19,6 +19,28 @@ import Control.Monad(liftM)
 import PreIds(idInout_)
 
 -- ---------------
+
+-- Lower a PrimCase / PrimPriMux / PrimMux into nested PrimIf expressions
+-- for Verilog-2001 constant-expression contexts (localparam / parameter args)
+-- and parameter-only combinational defs (which cannot use always @(param)).
+aCaseMuxToIf :: AExpr -> AExpr
+aCaseMuxToIf (APrim aid t PrimCase (x : defarm : ces)) =
+    let pairs = makePairs ces
+        fullcase = case aSize x of
+                     SizeConst n -> (2^n * 2) == length ces
+                     _           -> False
+        go [] = defarm
+        go [(_, e)] | fullcase = e
+        go ((c, e) : rest) =
+            APrim aid t PrimIf [APrim aid aTBool PrimEQ [x, c], e, go rest]
+    in  go pairs
+aCaseMuxToIf (APrim aid t op es)
+  | op == PrimPriMux || op == PrimMux =
+    let go []              = ASAny t Nothing
+        go [(_, e)]        = e
+        go ((c, e) : rest) = APrim aid t PrimIf [c, e, go rest]
+    in  go (makePairs es)
+aCaseMuxToIf e = e
 
 -- IsLiteral is a class to check if A or AX expressions are integer or string literals or not
 -- _ is counted as a literal for convenience

@@ -152,8 +152,18 @@ aVeriQuirks flags pkg =
 aQDef :: ADef -> QQState ()
 -- Top level case does not need to be pulled out
 aQDef (ADef i t e p) = do
-    e' <- aQExp True e
-    addDef (ADef i t e' p)
+    if defPropsIsLocalParam p
+      then do
+        prev <- gets qs_inParam
+        st <- get
+        put st { qs_inParam = True }
+        e' <- aQExp True (aCaseMuxToIf e)
+        st' <- get
+        put st' { qs_inParam = prev }
+        addDef (ADef i t e' p)
+      else do
+        e' <- aQExp True e
+        addDef (ADef i t e' p)
 
 
 -- The Bool says whether the instance is an inlined register (InlineReg),
@@ -344,11 +354,15 @@ aQExp top (APrim aid t PrimSignExt [ee]) | aSize ee /= 1 = do
 -- some primops need to be at the top of a definition
 -- e.g.  case, mux,
 aQExp False x@(APrim aid t op es) | topOp op = do
-    when debug $ traceM("aQExp topOp True:" ++ ppReadable x)
-    es' <- mapM (aQExp False) es
-    e <- aQExp True (APrim aid t op es')
-    i <- addExpr t e
-    return (ASDef t i)
+    inP <- gets qs_inParam
+    if inP
+      then aQExp False (aCaseMuxToIf x)
+      else do
+        when debug $ traceM("aQExp topOp True:" ++ ppReadable x)
+        es' <- mapM (aQExp False) es
+        e <- aQExp True (APrim aid t op es')
+        i <- addExpr t e
+        return (ASDef t i)
 
 -- noinline functions (that are module instantiations) need to be at the top
 aQExp False x@(ANoInlineFunCall t i f es) = do

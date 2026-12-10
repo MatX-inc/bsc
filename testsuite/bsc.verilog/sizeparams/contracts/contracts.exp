@@ -121,3 +121,7 @@ compile_verilog_fail_error_output BadOverflow64BSV.bsv G0140 1 sysBadBoundedLog 
 compile_verilog_fail_error_output BadOverflow64BSV.bsv G0140 1 sysBadTExp64 "" sysBadTExp64.bsc-vcomp-out.expected
 compile_verilog_fail_error_output BadOverflow64BSV.bsv G0140 1 sysBadHalfDynHi "" sysBadHalfDynHi.bsc-vcomp-out.expected
 compile_verilog_fail_error_output BadOverflow64BSV.bsv G0140 1 sysBadHalfDynLo "" sysBadHalfDynLo.bsc-vcomp-out.expected
+
+# Uninitialized compound symbolic-width values (UInt#(w), Maybe#(Bit#(w))) -> G0028.
+compile_verilog_fail_error BadUninitCompoundBSV.bsv G0028 1 mkBadUninitUInt
+compile_verilog_fail_error BadUninitCompoundBSV.bsv G0028 1 mkBadUninitMaybe
