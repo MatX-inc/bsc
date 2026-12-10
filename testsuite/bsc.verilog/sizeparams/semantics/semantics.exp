@@ -443,3 +443,9 @@ compare_compile_output SymVecReasoningBH.bs
 compare_verilog_modules {mkSymVecReasoningBH sysSymVecReasoningBH}
 compare_bluesim_link_output sysSymVecReasoningBH
 elaborate_verilog_defaults_pass mkSymVecReasoningBH
+
+# Review regressions: negated ICIndep condition, narrow TLog masked write, n=0 FIFO reduction.
+test_c_veri_bsv_modules SymVecReasoningReviewBSV {mkNegIndepCond mkNarrowTagUpd mkEmptyBoolFifo}
+foreach m {mkNegIndepCond mkNarrowTagUpd mkEmptyBoolFifo} {
+    elaborate_verilog_defaults_pass $m
+}

@@ -945,11 +945,17 @@ withBoundedIdxVar pos lo hi act = do
 withSizeFacts :: [SizeFact] -> G a -> G a
 withSizeFacts [] act = act
 withSizeFacts fs act = do
-    oldSd <- getSizeDomain
+    s0 <- get
+    let oldSd    = g_size_domain s0
+        oldFloor = g_branch_heap_floor s0
+        curHp    = hp s0
+        newFloor = Just (case oldFloor of { Just f -> max f curHp; Nothing -> curHp })
+    modify (\s -> s { g_branch_heap_floor = newFloor })
     setSizeDomain (assumeSizeFacts fs oldSd)
     res <- act
     newSd <- getSizeDomain
     setSizeDomain (restoreSizeFacts oldSd newSd)
+    modify (\s -> s { g_branch_heap_floor = oldFloor })
     return res
 
 recordSizeReqG :: SizeReq -> G ()

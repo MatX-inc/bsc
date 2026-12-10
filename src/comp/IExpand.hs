@@ -5721,7 +5721,9 @@ packElemExpr depth pos sd sa_t saSz mGenFn testI loIdx hiIdx segLen out_t pElem 
         return (pTrue, w)
     let pCur = pConj pElem pExtra
         outSz = normSizeExpr (segLen * saSz)
-    if segLen == SizeConst 0 || saSz == SizeConst 0
+    if segLen == SizeConst 0 || saSz == SizeConst 0 ||
+       decideCmp sd CmpLE segLen (SizeConst 0) == Just True ||
+       decideCmp sd CmpLE saSz (SizeConst 0) == Just True
       then return (Just (pTrue, iMkLitAt pos (aitBit out_t) 0, []))
       else do
         -- Rule 1: index-independent element (replicate / map f (replicate c) / etc.)
@@ -5805,7 +5807,9 @@ packIfElem depth pos sd sa_t saSz mGenFn testI loIdx hiIdx segLen out_t outSz pC
             then do
               (pT0, wT) <- evalPackElem thnE
               packElemExpr depth pos sd sa_t saSz mGenFn testI loIdx hiIdx segLen out_t (pConj pCur pT0) wT
-            else
+            else if decideCmp sd CmpLE (SizeConst 1) len1 == Just True &&
+                    decideCmp sd CmpLE (SizeConst 1) len2 == Just True
+            then
               case (sizeExprToIType (normSizeExpr (len1 * saSz)),
                     sizeExprToIType (normSizeExpr (len2 * saSz))) of
                 (Just w1_t, Just w2_t) -> do
@@ -5818,6 +5822,7 @@ packIfElem depth pos sd sa_t saSz mGenFn testI loIdx hiIdx segLen out_t outSz pC
                                         r1 ++ r2))
                       _ -> return Nothing
                 _ -> return Nothing
+            else return Nothing
 
       -- Point test `testI == pt`: covers cons, shiftInAt0, shiftInAtN, rotate, rotateR, and static/symbolic update
       ICPointStatic pt
@@ -6127,26 +6132,35 @@ doArrayAnyOrAll isAll f@(ICon ci _) (E arr_e : as) =
                      then foldr ieAnd (iTrueAt pos) (map mkElem cells)
                      else foldr ieOr (iFalseAt pos) (map mkElem cells)
         evalAp "PrimArrayAnyOrAll-concrete" (toBool resBit) as
-    handleArr (ICon _ (ICSymArray _ len _ genFn _))
-      | len == SizeConst 0 =
-          evalAp "PrimArrayAnyOrAll-empty" (toBool (if isAll then iTrueAt pos else iFalseAt pos)) as
-      | otherwise = do
-          oldSD <- getSizeDomain
-          sdCur <- getBranchSizeDomain
-          let iv = mkId pos (mkFString "_sym_bool_i")
-              bitGenBody = toBit (iAp genFn (IVar iv))
-          bitGenRef <- toHeap "sym-bool-gen" (itInteger `itFun` itBit1) (ILam iv itInteger bitGenBody) Nothing
-          mRes <- withBoundedIdxVar pos (SizeConst 0) (normSizeExpr (len - SizeConst 1)) $ \testI -> do
-              let testIdx = ICon testI (ICSize itInteger (SizeVar testI))
-              (pElem, elemW) <- evalPackElem (iAp bitGenRef testIdx)
-              reduceSymBool (6 :: Int) pos sdCur len (Just bitGenRef) testI isAll pElem elemW
-          case mRes of
-            Just (pRes, resBit, reqs) -> do
-                mapM_ recordSizeReqG reqs
-                addPredG pRes $ evalAp "PrimArrayAnyOrAll-sym" (toBool resBit) as
-            Nothing -> do
-                setSizeDomain oldSD
-                errG (sizePolyUnsupported pos SPRSymVecPack (sdParams oldSD))
+    handleArr (ICon _ (ICSymArray _ len _ genFn _)) = do
+        sdCur <- getBranchSizeDomain
+        if len == SizeConst 0 || decideCmp sdCur CmpLE len (SizeConst 0) == Just True
+          then evalAp "PrimArrayAnyOrAll-empty" (toBool (if isAll then iTrueAt pos else iFalseAt pos)) as
+          else do
+            oldSD    <- getSizeDomain
+            oldCache <- getSymGenCache
+            let iv = mkId pos (mkFString "_sym_bool_i")
+                bitGenBody = toBit (iAp genFn (IVar iv))
+            bitGenRef <- toHeap "sym-bool-gen" (itInteger `itFun` itBit1) (ILam iv itInteger bitGenBody) Nothing
+            mRes <- withBoundedIdxVar pos (SizeConst 0) (normSizeExpr (len - SizeConst 1)) $ \testI -> do
+                let testIdx = ICon testI (ICSize itInteger (SizeVar testI))
+                (pElem, elemW) <- evalPackElem (iAp bitGenRef testIdx)
+                reduceSymBool (6 :: Int) pos sdCur len (Just bitGenRef) testI isAll pElem elemW
+            case mRes of
+              Just (pRes, resBit, reqs) -> do
+                  mapM_ recordSizeReqG reqs
+                  pGuarded <-
+                      if pRes == pTrue || decideCmp sdCur CmpLE (SizeConst 1) len == Just True
+                        then return pRes
+                        else let lePrim = ICon (mkId pos (mkFString "primIntegerLE"))
+                                               (ICPrim (itInteger `itFun` itInteger `itFun` itBit1) PrimIntegerLE)
+                                 ge1 = IAps lePrim [] [iMkLitAt pos itInteger 1, mkIntOrSize pos len]
+                             in  pIf ge1 pRes pTrue
+                  addPredG pGuarded $ evalAp "PrimArrayAnyOrAll-sym" (toBool resBit) as
+              Nothing -> do
+                  setSizeDomain oldSD
+                  setSymGenCache oldCache
+                  errG (sizePolyUnsupported pos SPRSymVecPack (sdParams oldSD))
     handleArr arr_e' =
         nfError (if isAll then "primArrayAll" else "primArrayAny") $ mkAp f [E arr_e']
 doArrayAnyOrAll _ f as = internalError ("IExpand.doArrayAnyOrAll: " ++ ppReadable (f, as))
@@ -8196,12 +8210,13 @@ evalSymGenApp pos elem_t genFn idxSz =
               dynMap  <- getDynInts
               scoped  <- getScopedDynVars
               bfs     <- getBranchFacts
+              sd      <- getSizeDomain
               let relVars = S.union (freeSizeVars idxSz') scoped
                   bndsKey = [ (v, lo, hi)
                             | v <- S.toList relVars
                             , Just (_, lo, hi) <- [M.lookup v dynMap]
                             ]
-                  key     = (genPtr, idxSz', bndsKey, bfs)
+                  key     = (genPtr, idxSz', bndsKey, bfs ++ sdFacts sd)
               cache <- getSymGenCache
               case M.lookup key cache of
                 Just cachedRef -> return cachedRef
@@ -8331,13 +8346,8 @@ handleSymArrDynUpd pos arr_t elem_t sz_t arr_i len genFn idx_e' idx_whnf val_e =
       _ -> updWithHwIdx
 
 withDynIntsMap :: Maybe (M.Map Id (Maybe (HExpr, IType), ASize, ASize)) -> G a -> G a
-withDynIntsMap Nothing act = act
-withDynIntsMap (Just m) act = do
-    old <- getDynInts
-    setDynInts m
-    res <- act
-    setDynInts old
-    return res
+withDynIntsMap Nothing  act = act
+withDynIntsMap (Just m) act = withDynIntsAndGuards (Just (m, [])) act
 
 -- Refine bounded index variable intervals AND collect their domain
 -- reachability guards (a >= b) across the `then` and `else` branches of a

@@ -34,6 +34,7 @@ import Prelude hiding ((<>))
 #endif
 
 import qualified Data.Array as Array
+import Data.Bits (shiftL)
 import qualified Data.List as L
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -461,7 +462,7 @@ classifyIndexCond testI cnd0 = go False S.empty cnd0
           _ -> do
             indep <- exprFreeOfSizeVar testI e
             if indep
-              then return (ICIndep, neg)
+              then return (ICIndep, False)
               else case e of
                      IAps (ICon _ (ICPrim _ op)) _ [e1, e2]
                        | op `elem` [PrimIntegerEQ, PrimIntegerLT, PrimIntegerLE] -> do
@@ -645,33 +646,52 @@ mkMaskedBitUpdateDyn :: SizeDomain
                      -> ASize
                      -> HExpr
                      -> Maybe HExpr
-mkMaskedBitUpdateDyn sd pos sa_t saSz out_t loIdx segLen baseBs ext_t idx_ext off val =
+mkMaskedBitUpdateDyn sd pos sa_t saSz out_t loIdx segLen baseBs ext_t idx_ext off val = do
+    extSz <- iTypeToSizeExpr ext_t
     let adj = normSizeExpr (off + loIdx)
         adjNonNeg = adj == SizeConst 0 || decideCmp sd CmpLE (SizeConst 0) adj == Just True
-    in  if not adjNonNeg
-        then Nothing
-        else
-          let (rel_ext, in_range) =
-                if adj == SizeConst 0
-                  then ( idx_ext
-                       , IAps icPrimULT [ext_t] [idx_ext, mkSizeBitAt pos ext_t segLen] )
-                  else let adj_ext = mkSizeBitAt pos ext_t adj
-                           rel     = IAps icPrimSub [ext_t] [idx_ext, adj_ext]
-                           cLo     = IAps icPrimULE [ext_t] [adj_ext, idx_ext]
-                           cHi     = IAps icPrimULT [ext_t] [rel, mkSizeBitAt pos ext_t segLen]
-                       in  (rel, ieAnd cLo cHi)
-              rel32 = case iTypeToSizeExpr ext_t of
-                        Just extSz | decideCmp sd CmpLE (SizeConst 32) extSz == Just True ->
-                            IAps (icSelect pos) [ITNum 32, ITNum 0, ext_t] [rel_ext]
-                        _ -> mkZextToWidth pos ext_t (ITNum 32) rel_ext
-              sa32 = mkSizeBit32 pos saSz
-              shift32 =
-                if saSz == SizeConst 1
-                  then rel32
-                  else let prod64 = IAps icPrimMul [ITNum 32, ITNum 32, ITNum 64] [rel32, sa32]
-                       in  IAps (icSelect pos) [ITNum 32, ITNum 0, ITNum 64] [prod64]
-              updated = mkMaskedWriteCore pos sa_t out_t baseBs val shift32
-          in  Just (ieIf (aitBit out_t) in_range updated baseBs)
+        maxVal = normSizeExpr (adj + segLen - SizeConst 1)
+        extGe64 = decideCmp sd CmpLE (SizeConst 64) extSz == Just True
+        noWrap =
+            extGe64 ||
+            (case concreteSize extSz of
+               Just k | k >= 0 && k <= 63 ->
+                   decideCmp sd CmpLT maxVal (SizeConst ((1 :: Integer) `shiftL` fromInteger k)) == Just True
+               _ -> False) ||
+            decideCmp sd CmpLE (sizeLog2 (normSizeExpr (maxVal + SizeConst 1))) extSz == Just True
+    if not (adjNonNeg && noWrap)
+      then Nothing
+      else
+        let -- Widen narrow index comparisons by 1 bit so the exclusive bound
+            -- `segLen` (e.g. 4 in 2 bits) never truncates modulo 2^extW.
+            (cmp_t, idx_cmp) =
+                if extGe64
+                  then (ext_t, idx_ext)
+                  else let ct = case ext_t of
+                                  ITNum k -> ITNum (k + 1)
+                                  _       -> iTAddT ext_t (ITNum 1)
+                       in  (ct, IAps icPrimZeroExt [ITNum 1, ext_t, ct] [idx_ext])
+            (rel_cmp, in_range) =
+              if adj == SizeConst 0
+                then ( idx_cmp
+                     , IAps icPrimULT [cmp_t] [idx_cmp, mkSizeBitAt pos cmp_t segLen] )
+                else let adj_cmp = mkSizeBitAt pos cmp_t adj
+                         rel     = IAps icPrimSub [cmp_t] [idx_cmp, adj_cmp]
+                         cLo     = IAps icPrimULE [cmp_t] [adj_cmp, idx_cmp]
+                         cHi     = IAps icPrimULT [cmp_t] [rel, mkSizeBitAt pos cmp_t segLen]
+                     in  (rel, ieAnd cLo cHi)
+            rel32 = case iTypeToSizeExpr cmp_t of
+                      Just cmpSz | decideCmp sd CmpLE (SizeConst 32) cmpSz == Just True ->
+                          IAps (icSelect pos) [ITNum 32, ITNum 0, cmp_t] [rel_cmp]
+                      _ -> mkZextToWidth pos cmp_t (ITNum 32) rel_cmp
+            sa32 = mkSizeBit32 pos saSz
+            shift32 =
+              if saSz == SizeConst 1
+                then rel32
+                else let prod64 = IAps icPrimMul [ITNum 32, ITNum 32, ITNum 64] [rel32, sa32]
+                     in  IAps (icSelect pos) [ITNum 32, ITNum 0, ITNum 64] [prod64]
+            updated = mkMaskedWriteCore pos sa_t out_t baseBs val shift32
+        in  Just (ieIf (aitBit out_t) in_range updated baseBs)
 
 -- O(1) bit-vector shift-in at index 0 (`(bs << w) | zext(val0)`), valid for
 -- all `n >= 1` including `n == 1` without a zero-width slice.
