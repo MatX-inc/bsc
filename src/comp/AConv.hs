@@ -3,7 +3,7 @@ module AConv (aConv, aTypeConv, isLocalAId) where
 import Util(itos, headOrErr, initOrErr, lastOrErr, log2, concatMapM, makePairs)
 import qualified Data.Map as M
 import qualified Data.Set as S
-import Control.Monad(when, liftM, forM, zipWithM, foldM)
+import Control.Monad(when, unless, liftM, forM, zipWithM, foldM)
 import Control.Monad.Except(throwError)
 import Control.Monad.State(StateT, runStateT, gets, get, put)
 import Control.Monad.Reader(ReaderT, runReaderT, withReaderT, ask)
@@ -17,7 +17,7 @@ import PreStrings(sSigned)
 import PreIds(idBit, idActionValue_, idAVAction_, idAVValue_, idClockOsc, idClockGate,
               idInout_, idPrimArray, idPrimPair, idPrimFst, idPrimSnd, idPrimUnit)
 import Pragma
-import DefProp(DefProp, defPropsHasNoCSE)
+import DefProp(DefProp(..), defPropsHasNoCSE)
 import Error(internalError, EMsg, WMsg, ErrMsg(..),
              ErrorHandle, bsError, bsWarning)
 import ISyntax
@@ -26,7 +26,7 @@ import ITransform(iTransExpr, iTransBoolExpr)
 import Data.Bits(shiftL)
 import Data.List(genericLength, nub)
 import Data.Maybe(fromMaybe)
-import IntLit(IntLit(..), ilDec, ilSizedDec)
+import IntLit(IntLit(..), ilDec, ilSizedDec, ilBin)
 import ASyntax
 import ASyntaxUtil
 import GenWrapUtils(isGenId, dropGenSuffixId)
@@ -35,10 +35,11 @@ import VModInfo(lookupOutputClockWires, lookupOutputResetWire,
                 lookupIfcInoutWire, vArgs, VArgInfo(..))
 import SignalNaming
 import InstNodes(mkInstTree)
-import SizeDomain(SizeDomain, CmpOp(..), Itv(..), SatResult(..),
-                  mkSizeDomainFromFacts, evalItv, decideCmp, sizeLowerBound,
+import SizeDomain(SizeDomain, ReqDomain, CmpOp(..), Itv(..), SatResult(..),
+                  mkSizeDomainFromFacts, mkReqDomain, evalItv, decideCmp,
+                  sizeLowerBound, reqLowerBound, reqMayBeZero,
                   recordReq, getSizeReqs, solveSizeDomain,
-                  iTypeOpReqs, aSizeOpReqs, aSizeVerilogWidthReqs)
+                  iTypeOpReqs, aSizeOpReqs, aSizeIntermReqs, aSizeVerilogWidthReqs)
 import SizeParamSupport(SizePolyReason(..), sizePolyUnsupported)
 
 -- import Wires
@@ -75,12 +76,14 @@ data AState = AState {
         errHandle :: ErrorHandle,
         varNo :: !Int, -- for new variable names
         cseMap :: CSEMap, -- for CSE
+        lpCseMap :: CSEMap, -- for localparam CSE in parameter/$clog2 positions
         stVarMap :: IdMap, -- I-expr names to A-expr names
         ieDefMap :: IEDefMap, -- accumulated definitions
         flags :: Flags, -- to hold the flags on the Monad
         sizeParamList :: [Id], -- module size parameter Ids in declaration order
         sizeParamSet :: S.Set Id, -- module size parameter Ids
         acSizeDomain :: SizeDomain, -- module numeric proviso/requirement domain
+        acReqDomain :: ReqDomain, -- module requirement-derived domain (for unconditional non-zero guards)
         sizeReqs :: [SizeReq], -- size requirements collected during AConv
         wmsgs :: [WMsg] -- to hold accumulated warnings
         }
@@ -89,18 +92,20 @@ type IdMap = M.Map Id Id
 
 type M = ReaderT Bool (StateT AState (Either EMsg))
 
-aInitState :: ErrorHandle -> IdMap -> Flags -> [Id] -> SizeDomain -> AState
-aInitState errh svm flags splist sd =
+aInitState :: ErrorHandle -> IdMap -> Flags -> [Id] -> SizeDomain -> ReqDomain -> AState
+aInitState errh svm flags splist sd rd =
     AState {
              errHandle = errh,
              varNo = 1,
              cseMap = M.empty,
+             lpCseMap = M.empty,
              stVarMap = svm,
              ieDefMap = M.empty,
              flags = flags,
              sizeParamList = splist,
              sizeParamSet = S.fromList splist,
              acSizeDomain = sd,
+             acReqDomain = rd,
              sizeReqs = [],
              wmsgs = []
            }
@@ -128,6 +133,17 @@ addMap :: AExpr -> AId -> AType -> M ()
 addMap e i t = do
         s <- get
         put (s { cseMap = M.insert e (i, t, e) (cseMap s) })
+
+findLocalParam :: AExpr -> AType -> Position -> M (AId, AType, AExpr)
+findLocalParam e t pos = do
+        m <- gets lpCseMap
+        case M.lookup e m of
+         Just ite -> return ite
+         Nothing -> do
+                i <- newAIdFromAExpr pos e
+                s <- get
+                put (s { lpCseMap = M.insert e (i, t, e) (lpCseMap s) })
+                return (i, t, e)
 
 transId :: Id -> M Id
 transId i = do s <- get
@@ -165,7 +181,8 @@ aConv errh pps flags imod =
     let itr = makeIdMap (map fst (imod_state_insts imod))
         splist = map fst (imod_type_args imod)
         sd0 = mkSizeDomainFromFacts splist (imod_size_facts imod) []
-        state = aInitState errh itr flags splist sd0
+        rd0 = mkReqDomain splist (imod_size_reqs imod)
+        state = aInitState errh itr flags splist sd0 rd0
     in  case runStateT (runReaderT (aDo imod) False) state of
           Left emsg -> bsError errh [emsg]
           Right (apkg, s) ->
@@ -265,6 +282,7 @@ aDo imod@(IModule mi fmod be wi ps iks its clks rsts itvs pts idefs rs ifc ffcal
 
         defMap <- getDA
         cseMap <- getMap
+        lpMap  <- gets lpCseMap
         -- traceM $ "defMap = " ++ ppReadable defMap
         -- traceM $ "cseMap = " ++ ppReadable cseMap
 
@@ -322,7 +340,10 @@ aDo imod@(IModule mi fmod be wi ps iks its clks rsts itvs pts idefs rs ifc ffcal
                         [ ADef i (ae_type e) (aSubst subst_map e) props
                           | (i, (e, props)) <- M.toList defMap,
                             defPropsHasNoCSE props ]
-                in  defs_from_cse ++ non_cse_defs
+                    lp_defs =
+                        [ ADef i t e [DefP_LocalParam]
+                          | (_, (i, t, e)) <- M.toList lpMap ]
+                in  lp_defs ++ defs_from_cse ++ non_cse_defs
 
         reset_list <- mapM (\ir -> do ar <- aReset ir
                                       return (getResetId ir, ar))
@@ -545,19 +566,56 @@ aExprArg _         = aExpr
 aExprNoCSE :: IExpr a -> M AExpr
 aExprNoCSE e = withReaderT (const True) (aExpr e)
 
+-- Check whether every non-linear suboperation in an ASize has provably
+-- non-negative operands, so unsigned `sizeToAExpr` lowering is sound.
+allNonNegSizeOps :: SizeDomain -> ASize -> Bool
+allNonNegSizeOps sd = go
+  where
+    isNonNeg x = decideCmp sd CmpLE (SizeConst 0) x == Just True
+    go (SizeConst _)    = True
+    go (SizeVar _)      = True
+    go (SizeAdd a b)    = go a && go b
+    go (SizeSub a b)    = go a && go b
+    go (SizeMul a b)    = go a && go b
+    go (SizeDiv a b)    = isNonNeg a && decideCmp sd CmpLE (SizeConst 1) b == Just True && go a && go b
+    go (SizeLog2 a)     = decideCmp sd CmpLE (SizeConst 1) a == Just True && go a
+    go (SizeExp2 a)     = isNonNeg a && go a
+    go (SizeMax a b)    = isNonNeg a && isNonNeg b && go a && go b
+    go (SizeMin a b)    = isNonNeg a && isNonNeg b && go a && go b
+    go (SizeIDiv _ _ _) = False
+
 -- Recognize an IExpr as a static size expression strictly from integer literals
--- and exact ICSize nodes (never decoding arbitrary bit-vector arithmetic, which
--- wraps modulo its bit width). Value parameters (ICModParam) return Nothing so
--- they stay on the dynamic extract path.
+-- and exact ICSize nodes whose suboperations are safe for unsigned sizeToAExpr
+-- lowering (never decoding arbitrary bit-vector arithmetic, signed min/max, or
+-- SizeIDiv). Value parameters (ICModParam) return Nothing so they stay on the
+-- dynamic extract path.
 iExprToSizeExpr :: SizeDomain -> IExpr a -> Maybe ASize
 iExprToSizeExpr _  (ICon _ (ICInt { iVal = IntLit _ _ n })) = Just (SizeConst n)
 iExprToSizeExpr sd (ICon _ (ICSize { iConType = ty, iSizeVal = sz }))
-    | decideCmp sd CmpLE (SizeConst 0) sz == Just True || isBit32 ty = Just sz
+    | allNonNegSizeOps sd sz &&
+      (decideCmp sd CmpLE (SizeConst 0) sz == Just True || isBit32 ty) = Just sz
   where
     isBit32 (ITAp _ (ITNum 32)) = True
     isBit32 _                   = False
 iExprToSizeExpr sd (ICon _ (ICValue { iValDef = e })) = iExprToSizeExpr sd e
 iExprToSizeExpr _  _                                  = Nothing
+
+-- Extract an exact Integer-origin or literal bit-extract bound (including
+-- SizeIDiv and signed min/max) so SRExtractBounds contracts are preserved
+-- even when PrimExtract takes the dynamic lowering fallback.
+iExprToBoundSize :: IExpr a -> Maybe ASize
+iExprToBoundSize (ICon _ (ICInt { iVal = IntLit _ _ n })) = Just (SizeConst n)
+iExprToBoundSize (ICon _ (ICSize { iConType = ITAp _ (ITNum 32), iSizeVal = sz })) = Just sz
+iExprToBoundSize (ICon _ (ICValue { iValDef = e })) = iExprToBoundSize e
+iExprToBoundSize _ = Nothing
+
+-- Extract an exact ASize from an Integer-typed IExpr (ICInt or ICSize,
+-- unwrapping ICValue) for lowering symbolic Integer comparisons to hardware Bool.
+iExprToIntSize :: IExpr a -> Maybe ASize
+iExprToIntSize (ICon _ (ICInt { iVal = IntLit _ _ n })) = Just (SizeConst n)
+iExprToIntSize (ICon _ (ICSize { iSizeVal = sz }))      = Just sz
+iExprToIntSize (ICon _ (ICValue { iValDef = e }))       = iExprToIntSize e
+iExprToIntSize _                                        = Nothing
 
 -- Canonicalize a static size-parameter extract so every resulting PrimExtract
 -- node is an exact slice of width hi - lo + 1 (matching literal-index extract
@@ -646,13 +704,29 @@ aExpr (IAps (ICon i (ICPrim _ PrimExtract)) [t1, _, t2] [e,h,l])
               case iTypeToSizeExpr t1 of
                 Just srcSz -> do
                   let pos = getPosition i
+                      mh = iExprToBoundSize h
+                      ml = iExprToBoundSize l
                       recBound mb = case mb of
                         Just bsz | not (isConcreteSize srcSz && isConcreteSize bsz) -> do
                             addSizeReq (SizeReq bsz (SizeConst 0) pos SRExtractBounds)
                             addSizeReq (SizeReq (srcSz - 1) bsz pos SRExtractBounds)
                         _ -> return ()
-                  recBound (iExprToSizeExpr sd h)
-                  recBound (iExprToSizeExpr sd l)
+                  recBound mh
+                  recBound ml
+                  case (mh, ml) of
+                    (Just hi, Just lo)
+                      | not (isConcreteSize hi && isConcreteSize lo && isConcreteSize srcSz) -> do
+                          addSizeReq (SizeReq hi lo pos SRExtractBounds)
+                          let r = hi - lo + 1
+                          case decideCmp sd CmpLE r sz2 of
+                            Just False ->
+                                throwError (pos, EGeneric ("Bluespec evaluation-time error: Bit range [" ++
+                                                           ppString hi ++ ":" ++ ppString lo ++ "] selects " ++
+                                                           ppString r ++ " bits but only " ++ ppString sz2 ++
+                                                           " bits are expected from the result"))
+                            Nothing -> addSizeReq (SizeReq sz2 r pos SRExtractBounds)
+                            Just True -> return ()
+                    _ -> return ()
                 Nothing -> return ()
             case t1 of
               ITNum i1 -> do
@@ -674,6 +748,49 @@ aExpr e@(IAps (ICon i (ICPrim _ PrimSignExt)) [_,_,t] es)
     | Just sz <- iTypeToSizeExpr t = do
         es' <- mapM aSExpr es
         return $ APrim i (ATBit sz) PrimSignExt es'
+-- Lower undecided symbolic Integer comparisons (==, <=, <) over ICSize values
+-- to 64-bit hardware Bit 1 comparisons, recording 64-bit intermediate width
+-- requirements on both operands.
+aExpr (IAps (ICon i (ICPrim _ op)) _ [e1, e2])
+    | op `elem` [PrimIntegerEQ, PrimIntegerLE, PrimIntegerLT]
+    , Just s1 <- iExprToIntSize e1
+    , Just s2 <- iExprToIntSize e2 = do
+        sd <- gets acSizeDomain
+        let pos = getIdPosition i
+            isNonNeg x = case evalItv sd x of { Itv (Just lo) _ -> lo >= 0; _ -> False }
+            needSigned = not (isNonNeg s1 && isNonNeg s2)
+            minVal = if needSigned then -(1 `shiftL` 63) else 0
+            maxVal = if needSigned then (1 `shiftL` 63) - 1 else (1 `shiftL` 64) - 1
+            addBounds x = do
+                let Itv mLo mHi = evalItv sd x
+                when (needSigned && not (maybe False (>= minVal) mLo)) $
+                    addSizeReq (SizeReq x (SizeConst minVal) pos (SRIntermWidth 64))
+                unless (maybe False (<= maxVal) mHi) $
+                    addSizeReq (SizeReq (SizeConst maxVal) x pos (SRIntermWidth 64))
+                mapM_ addSizeReq (aSizeIntermReqs sd pos (SizeConst 64) x)
+            mkSimple expr = case expr of
+                ASInt {}   -> return expr
+                ASDef {}   -> return expr
+                ASPort {}  -> return expr
+                ASParam {} -> return expr
+                _ -> do
+                    noCSE <- ask
+                    (aid, ty, _) <- if noCSE
+                                      then findLocalParam expr (aType expr) pos
+                                      else find expr (aType expr) pos
+                    return (ASDef ty aid)
+        addBounds s1
+        addBounds s2
+        ea <- aSizeToAExpr sd i pos (SizeConst 64) s1 >>= mkSimple
+        eb <- aSizeToAExpr sd i pos (SizeConst 64) s2 >>= mkSimple
+        let aop = case (op, needSigned) of
+                    (PrimIntegerEQ, _)     -> PrimEQ
+                    (PrimIntegerLT, True)  -> PrimSLT
+                    (PrimIntegerLT, False) -> PrimULT
+                    (PrimIntegerLE, True)  -> PrimSLE
+                    (PrimIntegerLE, False) -> PrimULE
+                    _                      -> internalError ("AConv.aExpr: unexpected Integer cmp: " ++ show op)
+        return (APrim i aTBool aop [ea, eb])
 aExpr e@(IAps (ICon i (ICPrim _ p)) ts es) | realPrim p = do
         es' <- mapM aSExpr (if p `elem` assocPrims then concatMap (joinOp p) es else es)
         --traceM (ppReadable (es, es'))
@@ -1272,13 +1389,13 @@ aSizeToAExpr sd cid pos dst0 sz0 = go dst0 (normSizeExpr sz0)
         ASParam {} -> return expr
         _ -> do
             noCSE <- ask
-            if noCSE
-              then return expr
-              else do
-                (aid, ty, _) <- find expr (aType expr) pos
-                return (ASDef ty aid)
+            (aid, ty, _) <- if noCSE
+                              then findLocalParam expr (aType expr) pos
+                              else find expr (aType expr) pos
+            return (ASDef ty aid)
 
     isNonNeg x = case evalItv sd x of { Itv (Just lo) _ -> lo >= 0; _ -> False }
+    isPos    x = case evalItv sd x of { Itv (Just lo) _ -> lo >= 1; _ -> False }
     opWidthOf dstSz = case dstSz of { SizeConst k | k > 64 -> k; _ -> 64 }
 
     -- Resize a concrete `srcW`-bit expression to exact width `dstSz`.
@@ -1350,8 +1467,19 @@ aSizeToAExpr sd cid pos dst0 sz0 = go dst0 (normSizeExpr sz0)
           ed <- go (SizeConst opW) b   >>= mkSimple
           resizeExpr False opW dstSz (APrim cid (ATBit (SizeConst opW)) PrimQuot [en, ed])
       SizeLog2 a            -> do
-          let opW = opWidthOf dstSz
-          ea <- go (SizeConst opW) a >>= mkSimple
+          let opW  = opWidthOf dstSz
+              opTy = ATBit (SizeConst opW)
+          rd <- gets acReqDomain
+          -- Arguments of $clog2 must be elaboration-time constants (localparams,
+          -- never wires) in synthesizable Verilog.
+          ea0 <- withReaderT (const True) (go (SizeConst opW) a >>= mkSimple)
+          ea  <- if isPos a || reqLowerBound rd a >= 1
+                 then return ea0
+                 else withReaderT (const True) $ do
+                   let zeroW = ASInt cid opTy (ilSizedDec opW 0)
+                       oneW  = ASInt cid opTy (ilSizedDec opW 1)
+                   isZ <- mkSimple (APrim cid aTBool PrimEQ [ea0, zeroW])
+                   mkSimple (APrim cid opTy PrimIf [isZ, oneW, ea0])
           resizeExpr False 32 dstSz (mkClog2AExpr (ATBit (SizeConst 32)) cid ea)
       SizeExp2 a            -> do
           ea  <- go (SizeConst 32) a >>= mkSimple
@@ -1359,6 +1487,104 @@ aSizeToAExpr sd cid pos dst0 sz0 = go dst0 (normSizeExpr sz0)
           return (APrim cid (ATBit dstSz) PrimSL [one, ea])
       SizeMax a b           -> goMinMax dstSz True  a b
       SizeMin a b           -> goMinMax dstSz False a b
+      SizeIDiv k a b        -> goIDiv   dstSz k     a b
+
+    goIDiv dstSz kind a b = do
+        rd <- gets acReqDomain
+        let needSigned = not (isNonNeg a && isPos b)
+            opW   = opWidthOf dstSz
+            opTy  = ATBit (SizeConst opW)
+            zeroW = ASInt cid opTy (ilSizedDec opW 0)
+            oneW  = ASInt cid opTy (ilSizedDec opW 1)
+            guardZeroDiv d
+              | not (reqMayBeZero rd b) = return d
+              | otherwise = do
+                  isZ <- mkSimple (APrim cid aTBool PrimEQ [d, zeroW])
+                  mkSimple (APrim cid opTy PrimIf [isZ, oneW, d])
+        res <- if not needSigned
+          then do
+            ea <- go (SizeConst opW) a >>= mkSimple
+            eb <- go (SizeConst opW) b >>= mkSimple >>= guardZeroDiv
+            let primOp = case kind of
+                           IDiv  -> PrimQuot
+                           IQuot -> PrimQuot
+                           IMod  -> PrimRem
+                           IRem  -> PrimRem
+            return (APrim cid opTy primOp [ea, eb])
+          else do
+            -- Fold constant sign & magnitude at compile time so negative
+            -- constants like -7 emit 64'd7 rather than -64'hFFFFFFFFFFFFFFF9
+            -- (which Icarus evaluates at 65 bits in parameter overrides).
+            let signAndAbs (SizeConst n) =
+                    let isNeg = n < 0
+                        sExpr = ASInt cid aTBool (ilBin (if isNeg then 1 else 0))
+                        mag   = ASInt cid opTy (ilSizedDec opW (abs n))
+                    in  return (Just isNeg, sExpr, mag)
+                signAndAbs x = do
+                    ex   <- go (SizeConst opW) x >>= mkSimple
+                    s    <- mkSimple (APrim cid aTBool PrimExtract [ex, aNat (opW - 1), aNat (opW - 1)])
+                    negX <- mkSimple (APrim cid opTy PrimNeg [ex])
+                    mag  <- mkSimple (APrim cid opTy PrimIf [s, negX, ex])
+                    return (Nothing, s, mag)
+                mkSel (Just True)  _     tE _  = return tE
+                mkSel (Just False) _     _  fE = return fE
+                mkSel Nothing      cExpr tE fE = return (APrim cid opTy PrimIf [cExpr, tE, fE])
+            (mSa, sa, absA) <- signAndAbs a
+            (mSb, sb, absB0) <- signAndAbs b
+            absB <- guardZeroDiv absB0
+            (mNegQ, negQ) <- case (mSa, mSb) of
+              (Just ba, Just bb) ->
+                  let nq = ba /= bb
+                  in  return (Just nq, ASInt cid aTBool (ilBin (if nq then 1 else 0)))
+              (Just True, Nothing) -> do
+                  nq <- mkSimple (APrim cid aTBool PrimBNot [sb])
+                  return (Nothing, nq)
+              (Just False, Nothing) ->
+                  return (Nothing, sb)
+              (Nothing, Just True) -> do
+                  nq <- mkSimple (APrim cid aTBool PrimBNot [sa])
+                  return (Nothing, nq)
+              (Nothing, Just False) ->
+                  return (Nothing, sa)
+              (Nothing, Nothing) -> do
+                  eqSgn <- mkSimple (APrim cid aTBool PrimEQ [sa, sb])
+                  nq    <- mkSimple (APrim cid aTBool PrimBNot [eqSgn])
+                  return (Nothing, nq)
+            case kind of
+              IQuot -> do
+                q    <- mkSimple (APrim cid opTy PrimQuot [absA, absB])
+                negV <- mkSimple (APrim cid opTy PrimNeg [q])
+                mkSel mNegQ negQ negV q
+              IRem -> do
+                r    <- mkSimple (APrim cid opTy PrimRem [absA, absB])
+                negV <- mkSimple (APrim cid opTy PrimNeg [r])
+                mkSel mSa sa negV r
+              IDiv -> do
+                q     <- mkSimple (APrim cid opTy PrimQuot [absA, absB])
+                r     <- mkSimple (APrim cid opTy PrimRem  [absA, absB])
+                rZero <- mkSimple (APrim cid aTBool PrimEQ [r, zeroW])
+                rNz   <- mkSimple (APrim cid aTBool PrimBNot [rZero])
+                adj   <- case mNegQ of
+                           Just True  -> return rNz
+                           Just False -> return (ASInt cid aTBool (ilBin 0))
+                           Nothing    -> mkSimple (APrim cid aTBool PrimBAnd [negQ, rNz])
+                q1    <- mkSimple (APrim cid opTy PrimAdd [q, oneW])
+                qAdj  <- case mNegQ of
+                           Just False -> return q
+                           _          -> mkSimple (APrim cid opTy PrimIf [adj, q1, q])
+                negV  <- mkSimple (APrim cid opTy PrimNeg [qAdj])
+                mkSel mNegQ negQ negV q
+              IMod -> do
+                r     <- mkSimple (APrim cid opTy PrimRem [absA, absB])
+                rZero <- mkSimple (APrim cid aTBool PrimEQ [r, zeroW])
+                rSubB <- mkSimple (APrim cid opTy PrimSub [r, absB])
+                bSubR <- mkSimple (APrim cid opTy PrimSub [absB, r])
+                oppV  <- mkSel mSb sb rSubB bSubR >>= mkSimple
+                negR  <- mkSimple (APrim cid opTy PrimNeg [r])
+                sameV <- mkSel mSa sa negR r >>= mkSimple
+                nzV   <- mkSel mNegQ negQ oppV sameV >>= mkSimple
+                return (APrim cid opTy PrimIf [rZero, zeroW, nzV])
+        resizeExpr needSigned opW dstSz res
 
     goMinMax dstSz isMax a b = do
         let needSigned = not (isNonNeg a && isNonNeg b)

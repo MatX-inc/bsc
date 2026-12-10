@@ -2,6 +2,9 @@
 {-# LANGUAGE DeriveDataTypeable #-}
 module ASize (
     ASize(..),
+    IntDivKind(..),
+    intDivKindName,
+    hasSizeIDiv,
     isConcreteSize,
     concreteSize,
     instantiatedSize,
@@ -9,9 +12,11 @@ module ASize (
     compareSize,
     normSizeExpr,
     toSizeLin,
+    toSizeLinShallow,
     fromSizeLin,
     maxConcreteExp,
     sizeDiv,
+    sizeIDiv,
     sizeLog2,
     sizeExp2,
     sizeMax,
@@ -33,7 +38,8 @@ module ASize (
     ppSizeReason,
     showASizeCanon,
     showSizeReqCondCanon,
-    ppSizeReasonCanon
+    ppSizeReasonCanon,
+    isNonZeroReq
 ) where
 
 #if defined(__GLASGOW_HASKELL__) && (__GLASGOW_HASKELL__ >= 804)
@@ -72,6 +78,26 @@ import Util (itos, divC, log2)
 -- by base and qualifier name rather than intern order) for Map/Set keys and
 -- canonical term ordering; it is NOT semantic numeric ordering. Use compareSize
 -- (or SizeDomain for proviso-aware reasoning) for semantic comparisons.
+-- Integer division/remainder flavor for value-level `Integer` expressions.
+data IntDivKind
+    = IDiv   -- floored division toward -infinity (BSV/Haskell `div`)
+    | IMod   -- floored modulus matching `div` (BSV/Haskell `mod`)
+    | IQuot  -- truncated division toward 0 (BSV/Haskell `quot` / `/`)
+    | IRem   -- truncated remainder matching `quot` (BSV/Haskell `rem` / `%`)
+    deriving (Eq, Ord, Show, Generic.Data)
+
+instance NFData IntDivKind where
+    rnf IDiv  = ()
+    rnf IMod  = ()
+    rnf IQuot = ()
+    rnf IRem  = ()
+
+intDivKindName :: IntDivKind -> String
+intDivKindName IDiv  = "div"
+intDivKindName IMod  = "mod"
+intDivKindName IQuot = "quot"
+intDivKindName IRem  = "rem"
+
 data ASize
     = SizeConst !Integer
     | SizeVar   !Id
@@ -83,19 +109,21 @@ data ASize
     | SizeExp2  !ASize
     | SizeMax   !ASize !ASize
     | SizeMin   !ASize !ASize
+    | SizeIDiv  !IntDivKind !ASize !ASize
     deriving (Eq, Show, Generic.Data)
 
 sizeTag :: ASize -> Int
-sizeTag (SizeConst _) = 0
-sizeTag (SizeVar _)   = 1
-sizeTag (SizeAdd _ _) = 2
-sizeTag (SizeSub _ _) = 3
-sizeTag (SizeMul _ _) = 4
-sizeTag (SizeDiv _ _) = 5
-sizeTag (SizeLog2 _)  = 6
-sizeTag (SizeExp2 _)  = 7
-sizeTag (SizeMax _ _) = 8
-sizeTag (SizeMin _ _) = 9
+sizeTag (SizeConst _)    = 0
+sizeTag (SizeVar _)      = 1
+sizeTag (SizeAdd _ _)    = 2
+sizeTag (SizeSub _ _)    = 3
+sizeTag (SizeMul _ _)    = 4
+sizeTag (SizeDiv _ _)    = 5
+sizeTag (SizeLog2 _)     = 6
+sizeTag (SizeExp2 _)     = 7
+sizeTag (SizeMax _ _)    = 8
+sizeTag (SizeMin _ _)    = 9
+sizeTag (SizeIDiv _ _ _) = 10
 
 cmpASize :: ASize -> ASize -> Ordering
 cmpASize (SizeConst a) (SizeConst b) = compare a b
@@ -114,22 +142,27 @@ cmpASize (SizeMax a1 b1) (SizeMax a2 b2) =
     case cmpASize a1 a2 of { EQ -> cmpASize b1 b2; o -> o }
 cmpASize (SizeMin a1 b1) (SizeMin a2 b2) =
     case cmpASize a1 a2 of { EQ -> cmpASize b1 b2; o -> o }
+cmpASize (SizeIDiv k1 a1 b1) (SizeIDiv k2 a2 b2) =
+    case compare k1 k2 of
+      EQ -> case cmpASize a1 a2 of { EQ -> cmpASize b1 b2; o -> o }
+      o  -> o
 cmpASize a b = compare (sizeTag a) (sizeTag b)
 
 instance Ord ASize where
     compare = cmpASize
 
 instance NFData ASize where
-    rnf (SizeConst n) = rnf n
-    rnf (SizeVar v)   = rnf v
-    rnf (SizeAdd a b) = rnf2 a b
-    rnf (SizeSub a b) = rnf2 a b
-    rnf (SizeMul a b) = rnf2 a b
-    rnf (SizeDiv a b) = rnf2 a b
-    rnf (SizeLog2 a)  = rnf a
-    rnf (SizeExp2 a)  = rnf a
-    rnf (SizeMax a b) = rnf2 a b
-    rnf (SizeMin a b) = rnf2 a b
+    rnf (SizeConst n)    = rnf n
+    rnf (SizeVar v)      = rnf v
+    rnf (SizeAdd a b)    = rnf2 a b
+    rnf (SizeSub a b)    = rnf2 a b
+    rnf (SizeMul a b)    = rnf2 a b
+    rnf (SizeDiv a b)    = rnf2 a b
+    rnf (SizeLog2 a)     = rnf a
+    rnf (SizeExp2 a)     = rnf a
+    rnf (SizeMax a b)    = rnf2 a b
+    rnf (SizeMin a b)    = rnf2 a b
+    rnf (SizeIDiv k a b) = rnf k `seq` rnf2 a b
 
 instance Num ASize where
     a + b                = normSizeExpr (SizeAdd a b)
@@ -164,6 +197,14 @@ ppASizeWith classic d p (SizeMax a b)
 ppASizeWith classic d p (SizeMin a b)
     | classic   = pparen (p > 9) (text "TMin" <+> ppASizeWith classic d 10 a <+> ppASizeWith classic d 10 b)
     | otherwise = text "TMin#(" <> ppASizeWith classic d 0 a <> text ", " <> ppASizeWith classic d 0 b <> text ")"
+ppASizeWith classic d p (SizeIDiv k a b) =
+    case k of
+      IQuot -> pparen (p > 7) (ppASizeWith classic d 7 a <+> text "/" <+> ppASizeWith classic d 8 b)
+      IRem  -> pparen (p > 7) (ppASizeWith classic d 7 a <+> text "%" <+> ppASizeWith classic d 8 b)
+      IDiv  | classic   -> pparen (p > 9) (text "div" <+> ppASizeWith classic d 10 a <+> ppASizeWith classic d 10 b)
+            | otherwise -> text "div(" <> ppASizeWith classic d 0 a <> text ", " <> ppASizeWith classic d 0 b <> text ")"
+      IMod  | classic   -> pparen (p > 9) (text "mod" <+> ppASizeWith classic d 10 a <+> ppASizeWith classic d 10 b)
+            | otherwise -> text "mod(" <> ppASizeWith classic d 0 a <> text ", " <> ppASizeWith classic d 0 b <> text ")"
 
 instance PPrint ASize where
     pPrint = ppASizeWith (isClassic())
@@ -175,6 +216,18 @@ showASizeCanon sz =
     case reverse (pretty 100000 100000 (ppASizeWith False PDReadable 0 sz)) of
       ('\n':rs) -> reverse rs
       rs        -> reverse rs
+
+hasSizeIDiv :: ASize -> Bool
+hasSizeIDiv (SizeIDiv _ _ _) = True
+hasSizeIDiv (SizeAdd a b)    = hasSizeIDiv a || hasSizeIDiv b
+hasSizeIDiv (SizeSub a b)    = hasSizeIDiv a || hasSizeIDiv b
+hasSizeIDiv (SizeMul a b)    = hasSizeIDiv a || hasSizeIDiv b
+hasSizeIDiv (SizeDiv a b)    = hasSizeIDiv a || hasSizeIDiv b
+hasSizeIDiv (SizeLog2 a)     = hasSizeIDiv a
+hasSizeIDiv (SizeExp2 a)     = hasSizeIDiv a
+hasSizeIDiv (SizeMax a b)    = hasSizeIDiv a || hasSizeIDiv b
+hasSizeIDiv (SizeMin a b)    = hasSizeIDiv a || hasSizeIDiv b
+hasSizeIDiv _                = False
 
 -- ----------
 -- Total size queries and post-instantiation assertions
@@ -276,6 +329,23 @@ normSizeAtom (SizeMax a b) =
     normMaxMin True flattenMax toSizeLinShallow compare SizeMax (normSizeExpr a) (normSizeExpr b)
 normSizeAtom (SizeMin a b) =
     normMaxMin False flattenMin toSizeLinShallow compare SizeMin (normSizeExpr a) (normSizeExpr b)
+normSizeAtom (SizeIDiv k a b) =
+    case (normSizeExpr a, normSizeExpr b) of
+      (SizeConst x, SizeConst y) | y /= 0 ->
+          SizeConst $ case k of
+                        IDiv  -> x `div` y
+                        IMod  -> x `mod` y
+                        IQuot -> x `quot` y
+                        IRem  -> x `rem` y
+      (x, SizeConst 1) ->
+          case k of { IDiv -> x; IQuot -> x; IMod -> SizeConst 0; IRem -> SizeConst 0 }
+      (x, SizeConst (-1)) ->
+          case k of
+            IDiv  -> normSizeExpr (SizeSub (SizeConst 0) x)
+            IQuot -> normSizeExpr (SizeSub (SizeConst 0) x)
+            IMod  -> SizeConst 0
+            IRem  -> SizeConst 0
+      (a', b') -> SizeIDiv k a' b'
 normSizeAtom s = normSizeExpr s
 
 fromSizeLin :: LinForm ASize -> ASize
@@ -307,6 +377,9 @@ normSizeExpr s               = normSizeAtom s
 sizeDiv :: ASize -> ASize -> ASize
 sizeDiv a b = normSizeExpr (SizeDiv a b)
 
+sizeIDiv :: IntDivKind -> ASize -> ASize -> ASize
+sizeIDiv k a b = normSizeExpr (SizeIDiv k a b)
+
 sizeLog2 :: ASize -> ASize
 sizeLog2 a = normSizeExpr (SizeLog2 a)
 
@@ -337,19 +410,21 @@ substSizeExpr env = normSizeExpr . go
     go (SizeLog2 a)    = SizeLog2 (go a)
     go (SizeExp2 a)    = SizeExp2 (go a)
     go (SizeMax a b)   = SizeMax (go a) (go b)
-    go (SizeMin a b)   = SizeMin (go a) (go b)
+    go (SizeMin a b)      = SizeMin (go a) (go b)
+    go (SizeIDiv k a b)   = SizeIDiv k (go a) (go b)
 
 freeSizeVars :: ASize -> S.Set Id
-freeSizeVars (SizeConst _) = S.empty
-freeSizeVars (SizeVar v)   = S.singleton v
-freeSizeVars (SizeAdd a b) = S.union (freeSizeVars a) (freeSizeVars b)
-freeSizeVars (SizeSub a b) = S.union (freeSizeVars a) (freeSizeVars b)
-freeSizeVars (SizeMul a b) = S.union (freeSizeVars a) (freeSizeVars b)
-freeSizeVars (SizeDiv a b) = S.union (freeSizeVars a) (freeSizeVars b)
-freeSizeVars (SizeLog2 a)  = freeSizeVars a
-freeSizeVars (SizeExp2 a)  = freeSizeVars a
-freeSizeVars (SizeMax a b) = S.union (freeSizeVars a) (freeSizeVars b)
-freeSizeVars (SizeMin a b) = S.union (freeSizeVars a) (freeSizeVars b)
+freeSizeVars (SizeConst _)    = S.empty
+freeSizeVars (SizeVar v)      = S.singleton v
+freeSizeVars (SizeAdd a b)    = S.union (freeSizeVars a) (freeSizeVars b)
+freeSizeVars (SizeSub a b)    = S.union (freeSizeVars a) (freeSizeVars b)
+freeSizeVars (SizeMul a b)    = S.union (freeSizeVars a) (freeSizeVars b)
+freeSizeVars (SizeDiv a b)    = S.union (freeSizeVars a) (freeSizeVars b)
+freeSizeVars (SizeLog2 a)     = freeSizeVars a
+freeSizeVars (SizeExp2 a)     = freeSizeVars a
+freeSizeVars (SizeMax a b)    = S.union (freeSizeVars a) (freeSizeVars b)
+freeSizeVars (SizeMin a b)    = S.union (freeSizeVars a) (freeSizeVars b)
+freeSizeVars (SizeIDiv _ a b) = S.union (freeSizeVars a) (freeSizeVars b)
 
 -- ----------
 -- Total concrete evaluation
@@ -398,6 +473,16 @@ evalSizeConcrete env = go
                else Right (2 ^ va)
     go (SizeMax a b) = max <$> go a <*> go b
     go (SizeMin a b) = min <$> go a <*> go b
+    go s@(SizeIDiv k a b) = do
+        va <- go a
+        vb <- go b
+        if vb == 0
+          then Left (SizeEvalDivByZero s)
+          else Right $ case k of
+                         IDiv  -> va `div` vb
+                         IMod  -> va `mod` vb
+                         IQuot -> va `quot` vb
+                         IRem  -> va `rem` vb
 
 -- ----------
 -- Numeric requirements (module contract carrier)
@@ -503,13 +588,36 @@ instance NFData SizeFact where
     rnf (SFGe l r) = rnf2 l r
     rnf (SFEq l r) = rnf2 l r
 
-ppSizeReqCondWith :: Bool -> PDetail -> SizeReq -> Doc
-ppSizeReqCondWith classic d req =
+isIntDivOpName :: String -> Bool
+isIntDivOpName s = s == "div" || s == "mod" || s == "quot" || s == "rem"
+
+unwrapChildReason :: SizeReason -> SizeReason
+unwrapChildReason (SRChildReq _ r) = unwrapChildReason r
+unwrapChildReason r                = r
+
+isNonZeroReq :: SizeReq -> Maybe ASize
+isNonZeroReq req =
     case (sr_lhs req, sr_rhs req) of
-      (SizeConst n, rhs) | not (isConcreteSize rhs) ->
-          ppASizeWith classic d 0 rhs <+> text "<=" <+> text (itos n)
-      (lhs, rhs) ->
-          ppASizeWith classic d 0 lhs <+> text ">=" <+> ppASizeWith classic d 0 rhs
+      (SizeMax x y, SizeConst 1)
+        | normSizeExpr (SizeAdd x y) == SizeConst 0 ->
+            Just $ case termsLF (toSizeLin x) of
+                     ((_, c):_) | c < 0 -> y
+                     _                  -> x
+      (lhs, SizeConst 1)
+        | not (isConcreteSize lhs)
+        , SRTypeOp op <- unwrapChildReason (sr_reason req)
+        , isIntDivOpName op -> Just lhs
+      _ -> Nothing
+
+ppSizeReqCondWith :: Bool -> PDetail -> SizeReq -> Doc
+ppSizeReqCondWith classic d req
+    | Just expr <- isNonZeroReq req = ppASizeWith classic d 0 expr <+> text "must be non-zero"
+    | otherwise =
+        case (sr_lhs req, sr_rhs req) of
+          (SizeConst n, rhs) | not (isConcreteSize rhs) ->
+              ppASizeWith classic d 0 rhs <+> text "<=" <+> text (itos n)
+          (lhs, rhs) ->
+              ppASizeWith classic d 0 lhs <+> text ">=" <+> ppASizeWith classic d 0 rhs
 
 ppSizeReqCond :: PDetail -> SizeReq -> Doc
 ppSizeReqCond = ppSizeReqCondWith (isClassic())
@@ -539,7 +647,9 @@ ppSizeReasonWith _       (SRIntermWidth w)     =
     "intermediate integer subexpression must fit in " ++ itos w ++ " bits"
 ppSizeReasonWith classic (SRTypeOp "proviso")  =
     if classic then "required by module context" else "required by module proviso"
-ppSizeReasonWith _       (SRTypeOp op)         = op ++ " operand must be in domain"
+ppSizeReasonWith _       (SRTypeOp op)
+    | isIntDivOpName op = "divisor of " ++ op
+    | otherwise         = op ++ " operand must be in domain"
 ppSizeReasonWith _       SRExtractBounds       = "bit-slice bounds must be valid"
 ppSizeReasonWith classic (SRChildReq m r)      =
     "required by submodule " ++ m ++ " (" ++ ppSizeReasonWith classic r ++ ")"

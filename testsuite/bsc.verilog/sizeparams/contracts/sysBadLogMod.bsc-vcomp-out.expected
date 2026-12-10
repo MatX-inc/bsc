@@ -1,0 +1,26 @@
+checking package dependencies
+compiling BadSymDivZeroBSV.bsv
+code generation for mkDivShift starts
+Verilog file created: mkDivShift.v
+code generation for mkModNarrow starts
+Verilog file created: mkModNarrow.v
+code generation for mkQuotMod12 starts
+Verilog file created: mkQuotMod12.v
+code generation for mkDivBitSel8 starts
+Verilog file created: mkDivBitSel8.v
+code generation for mkMinDivNeg1 starts
+Verilog file created: mkMinDivNeg1.v
+code generation for mkDivShiftOne starts
+Verilog file created: mkDivShiftOne.v
+code generation for mkLogMod starts
+Verilog file created: mkLogMod.v
+code generation for sysBadLogMod starts
+Error: "BadSymDivZeroBSV.bsv", line 52, column 16: (G0140)
+  Instantiation of size-parameterized module `mkLogMod' violates numeric
+  requirement `w % 4 >= 1' (log2 operand must be in domain).
+  
+    Evaluated w % 4 = 0, which is less than 1.
+    Requirement originated at "BadSymDivZeroBSV.bsv", line 32, column 38.
+  During elaboration of `bad' at "BadSymDivZeroBSV.bsv", line 52, column 16.
+  During elaboration of `sysBadLogMod' at "BadSymDivZeroBSV.bsv", line 51,
+  column 8.

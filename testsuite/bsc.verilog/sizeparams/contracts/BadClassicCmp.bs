@@ -5,8 +5,9 @@ interface Ifc k =
     get :: Bit k
 
 {-# verilog mkBadClassicCmp #-}
-mkBadClassicCmp :: Module (Ifc k)
+mkBadClassicCmp :: (Add 1 _a k) => Module (Ifc k)
 mkBadClassicCmp =
   module
+    r :: Reg (Bit k) <- if (valueOf k > 8) then mkReg 1 else mkReg 0
     interface
-      get = if (valueOf k > 8) then 1 else 0
+      get = r

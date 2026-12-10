@@ -43,15 +43,17 @@ allSameAType mrd (t:ts)  = all (eqAType mrd t) ts
 -- type check the the state elements, definitions, rules and interface
 aMCheck :: APackage -> Bool
 aMCheck apkg =
-        all (chkAVInst mrd M.empty False) (apkg_state_instances apkg)
+        all (chkAVInst mrd defMap hasSizeParams) (apkg_state_instances apkg)
         && all (chkADef mrd) (apkg_local_defs apkg)
         && all (chkARule mrd) (apkg_rules apkg)
         && all (chkAIface mrd) (apkg_interface apkg)
   where
     sizeParams = apkg_size_params apkg
-    mrd = if null sizeParams
-          then Nothing
-          else Just (mkReqDomain sizeParams (apkg_size_reqs apkg))
+    hasSizeParams = not (null sizeParams)
+    mrd = if hasSizeParams
+          then Just (mkReqDomain sizeParams (apkg_size_reqs apkg))
+          else Nothing
+    defMap = M.fromList [ (i, d) | d@(ADef i _ _ _) <- apkg_local_defs apkg ]
 
         -- XXX when module parameters carry an expr for default value,
         -- XXX check that here

@@ -43,9 +43,11 @@ module mkBadNegUInt(UIntIfc#(w));
    method UInt#(w) get = fromInteger(-1);
 endmodule
 
-// 5. Runtime Integer div over valueOf(w) -> G0142.
-module mkBadSymDiv(WIfc#(w));
-   method Bit#(w) get = fromInteger(valueOf(w) / 3);
+// 5. Static compile-time messageM conditioned on valueOf(w) -> G0142.
+module mkBadSymMsg(WIfc#(w))
+   provisos (Add#(1, _w, w));
+   messageM((valueOf(w) > 8) ? "wide" : "narrow");
+   method Bit#(w) get = 0;
 endmodule
 
 // 6. Dynamic messageM on symbolic Reg -> G0013 (NOT G0142).

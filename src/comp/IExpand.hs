@@ -23,7 +23,7 @@ import Data.Maybe
 import Data.Foldable(foldrM)
 import Numeric(showIntAtBase)
 import Data.Char(intToDigit, ord, chr)
-import Control.Monad(when, foldM, zipWithM, mapAndUnzipM)
+import Control.Monad(when, unless, foldM, zipWithM, mapAndUnzipM)
 import Control.Monad.Fix(mfix)
 --import Control.Monad.Fix
 import Control.Monad.State(State, evalState, liftIO, get, put)
@@ -83,15 +83,15 @@ import IOUtil(progArgs)
 import ISyntaxXRef(mapIExprPosition)
 import IStateLoc
 import IType(iTypeToSizeExpr)
-import ASize(ASize(..), SizeReq(..), SizeReason(..), LitKind(..),
+import ASize(ASize(..), IntDivKind(..), intDivKindName, SizeReq(..), SizeReason(..), SizeFact(..), LitKind(..),
              litKindName, litKindRange, minBits, showSizeReqCond, ppSizeReason,
-             concreteSize, toSizeLin, freeSizeVars,
-             sizeLog2, sizeExp2, sizeMax)
+             concreteSize, toSizeLin, freeSizeVars, normSizeExpr,
+             sizeIDiv, sizeLog2, sizeExp2, sizeMax, sizeMin)
 import GenWrapUtils(dropGenSuffixId)
 import LinForm(termsLF, constPartLF)
 import SizeDomain(SizeDomain, sdParams, sdParamSet, sdFacts, CmpOp(..), Itv(..),
                   SatResult(..), ReqViolation(..), maxSymSizeBound,
-                  emptySizeDomain, mkSizeDomain,
+                  emptySizeDomain, mkSizeDomain, addSizeFacts, isDomainEmpty,
                   iTypeOpReqs, aSizeIntermReqs,
                   evalItv, decideCmp, recordReq, solveSizeDomain,
                   checkSizeReqsConcreteByName, propagateSizeReqsByName,
@@ -2116,8 +2116,11 @@ handlePrim isMFix curClkRstn ns p e@(ICon i (ICUndet { iuKind=iuKind })) =
 -- if it didn't it is because it didn't evaluate "all the way"
 -- report if/case/dynsel as a friendly user error and others with nfError
 handlePrim isMFix curClkRstn ns p e@(IAps (ICon _ (ICPrim { primOp = op })) _ _)
-  | (condPrim op) =
-    errG (getIExprPosition e, EDynamicModule)
+  | (condPrim op) = do
+    mc <- findSymIntCmpM 4096 e
+    case mc of
+      Just (_, stuckCmp) -> nfError "handlePrim" stuckCmp
+      Nothing            -> errG (getIExprPosition e, EDynamicModule)
 handlePrim isMFix curClkRstn ns p e = do
   when doDebug $ traceM ("handlePrim: no match " ++ (ppReadable e))
   nfError "handlePrim" e
@@ -3160,6 +3163,17 @@ walkNF e =
                     (p, es', ws) <- walkList walkNF es
                     upd (pConj p0 p) (IAps f ts es') ws -- (map (mapIExprPosition cross) (zip es es'))) ws
 
+                -- Undecided symbolic Integer comparisons lower to hardware Bit 1
+                -- comparisons in AConv; their Integer operands are ICSize/ICInt
+                -- constants rather than hardware wires.
+                IAps f@(ICon _ (ICPrim _ p)) ts [e1, e2]
+                  | p `elem` [PrimIntegerEQ, PrimIntegerLE, PrimIntegerLT] -> do
+                    e1' <- peekHExpr S.empty e1
+                    e2' <- peekHExpr S.empty e2
+                    if isJust (exprAsSymSize e1') && isJust (exprAsSymSize e2')
+                      then upd p0 (IAps f ts [e1', e2']) wsEmpty
+                      else nfError "walkNF intCmp" u
+
                 IAps f@(ICon i_sel (ICSel { })) ts es -> do
                     (p, es', ws) <- walkList walkNF es
 
@@ -3485,8 +3499,9 @@ evalStaticOp' doUH doBK doUndet e resultType handler = do
 
     -- found dynamic expression
     IAps f@(ICon _ (ICPrim _ PrimIf)) [t] [cnd, thn, els] -> do
-      P pthn thn' <- evalStaticOp' doUH doBK doUndet thn resultType handler
-      P pels els' <- evalStaticOp' doUH doBK doUndet els resultType handler
+      (thenFs, elseFs) <- extractBranchFactsM cnd
+      P pthn thn' <- withBranchFacts thenFs $ evalStaticOp' doUH doBK doUndet thn resultType handler
+      P pels els' <- withBranchFacts elseFs $ evalStaticOp' doUH doBK doUndet els resultType handler
       when doTraceIf $ traceM("evalStaticOp: improveIf try: " ++ ppReadable (t,thn',els'))
       (e'', _) <- improveIf f resultType cnd thn' els'
       when doTraceIf $ traceM("evalStaticOp: improveIf result: " ++ ppReadable e'')
@@ -3699,11 +3714,20 @@ evalAp' e@(IAps f tys es)      as =
 -- look up heap references for constants, but leave as heap reference for others
 -- XXX Lennart is not sure why
 -- Ravi: I think this is so conAp and friends can "see" all the relevant constants
-evalAp' e@(IRefT _ ptr _ ref)            [] = do
+evalAp' e@(IRefT t ptr _ ref)            [] = do
         pe <- evalHeap (ptr, ref)
         case pe of
             P _ (ICon _ _) -> return pe                -- expand constants
-            _ -> return (pExpr e)                -- keep heap pointer for rest
+            _ -> do
+              mFloor <- getBranchHeapFloor
+              case mFloor of
+                Just fl | ptr < fl -> do
+                  -- Pre-branch cell was not mutated in place; return a fresh
+                  -- branch-local WHNF cell so callers see the refined result
+                  -- without polluting outer branches.
+                  r' <- toHeapWHNF "branch-local" t pe Nothing
+                  return (pExpr r')
+                _ -> return (pExpr e)                -- keep heap pointer for rest
 evalAp' (IRefT t ptr _ ref)              as = do
         (P p e) <- evalHeap (ptr, ref)
 --        when (p /= pTrue) $ traceM ("implicit function condition lost: " ++ ppReadable (p, e)) -- XXX
@@ -3730,6 +3754,11 @@ evalHeap (ptr, ref) = do
         -- lazy bit-array fusing
         pe' <- eval1 e >>= unheap
         when doDebug $ traceM ("evalHeap " ++ ppReadable (ptr, pe'))
+        let updHeapScoped tag pr cell = do
+                mFloor <- getBranchHeapFloor
+                case mFloor of
+                  Just fl | ptr < fl -> return ()
+                  _                  -> updHeap tag pr cell
         case pe' of
             P _ (IAps (ICon _ (ICUndet { })) _ _) -> internalError ("evalHeap: " ++ ppReadable (ptr, pe'))
             -- create IRefs for ICTuple fields to prevent repeat evaluation after selection
@@ -3746,7 +3775,7 @@ evalHeap (ptr, ref) = do
                                 ((heapCellToHExpr hc),
                                  (IAps f ts (map (mapIExprPosition cross) (zip as as'))))) -}
                 let new_cell = HWHNF { hc_pexpr = pe'', hc_name = expr_name }
-                updHeap "evalHeap-tuple" (ptr,ref) new_cell
+                updHeapScoped "evalHeap-tuple" (ptr,ref) new_cell
                 return pe''
             -- create IRefs for arguments of other potentially non-strict
             -- applications (e.g., ICCon) to prevent repeat evaluation later
@@ -3769,11 +3798,11 @@ evalHeap (ptr, ref) = do
                                 ((heapCellToHExpr hc),
                                  (IAps f ts (map (mapIExprPosition cross) (zip as as'))))) -}
                 let new_cell = HWHNF { hc_pexpr = pe'', hc_name = expr_name }
-                updHeap "evalHeap-IAps" (ptr,ref) new_cell
+                updHeapScoped "evalHeap-IAps" (ptr,ref) new_cell
                 return pe''
             _ -> do
                 let new_cell = HWHNF {hc_pexpr = pe', hc_name = expr_name }
-                updHeap "evalHeap" (ptr,ref) new_cell
+                updHeapScoped "evalHeap" (ptr,ref) new_cell
                 return pe'
 
 -- used when IAps expr@(ICon name coninfo) ...
@@ -4609,7 +4638,7 @@ conAp' _ prim@(ICPrim _ op) fe@(ICon prim_id _) [E e]
           case op of
             PrimIntegerNeg  -> mkICSizeResult pos (negate sz)
             PrimIntegerLog2 -> do
-                sd <- getSizeDomain
+                sd <- getBranchSizeDomain
                 case evalItv sd sz of
                   Itv (Just lo) _ | lo >= 1 ->
                       mkICSizeResult pos (sizeLog2 sz)
@@ -5379,29 +5408,54 @@ doIf f@(ICon _ (ICPrim _ PrimIf)) [T t, E cnd, E thn, E els] = do
       -- The condition did not evaluate, but there is still a chance to proceed.
       -- If the then and else branch are "equal" the condition can be ignored.
       -- Should not be done via ITransform because of implicit condition handling
-          if thn == els then
-            eval1 thn
-           else do -- evaluate to WHNF and try again
-             (ethn, P pthn thn') <- evalUH thn
-             if thn' == els then
-              return (P pthn thn')
-               else do
-                (eels, P pels els') <- evalUH els
-                -- additional equality tests have moved to improveIf
-                when doTraceIf $ traceM("improveIf try: " ++ ppReadable(t,thn',els'))
-                -- attempt to merge structure (constructor, array or tuple)
-                -- return a flag about whether or not we were successful
-                (e', b)  <- improveIf f t ecnd thn' els'
-                when doTraceIf $ traceM("improveIf result: " ++ ppReadable (b, e'))
-                case (b, pthn == pels) of
-                  -- back out the change if a useful merge did not occur (for better "heaping")
-                  (False, _) -> bldAp' "PrimIf" f [T t, E ecnd, E ethn, E eels]
-                  -- if we merged and the implicit conditions match we can have a simple PExpr
-                  (True, True) -> return (P pthn e')
-                  -- if we merged, but the implicit conditions don't match we need to use pIf
-                  (True, False) -> do
-                      p_if <- pIf ecnd pthn pels
-                      return (P p_if e')
+          let evalNonConstIf =
+                if thn == els then
+                  eval1 thn
+                 else do -- evaluate to WHNF and try again
+                   (thenFs, elseFs) <- extractBranchFactsM cnd'
+                   sdCur <- getBranchSizeDomain
+                   if not (null thenFs) && isDomainEmpty (addSizeFacts thenFs sdCur)
+                     then addPredG p $ eval1 els
+                   else if not (null elseFs) && isDomainEmpty (addSizeFacts elseFs sdCur)
+                     then addPredG p $ eval1 thn
+                   else do
+                     (ethn, P pthn thn') <- withBranchFacts thenFs (evalUH thn)
+                     if thn' == els then
+                      return (P pthn thn')
+                       else do
+                        (eels, P pels els') <- withBranchFacts elseFs (evalUH els)
+                        -- Fold min/max/abs over symbolic Integer expressions into ASize.
+                        mFolded <- foldSymIntIfM t cnd' thn' els'
+                        case mFolded of
+                          Just (fpos, foldedSz) -> do
+                              P pf fe' <- mkICSizeResult fpos foldedSz
+                              p_if <- pIf ecnd pthn pels
+                              return (P (pConj p (pConj pf p_if)) fe')
+                          Nothing -> do
+                            -- additional equality tests have moved to improveIf
+                            when doTraceIf $ traceM("improveIf try: " ++ ppReadable(t,thn',els'))
+                            -- attempt to merge structure (constructor, array or tuple)
+                            -- return a flag about whether or not we were successful
+                            (e', b)  <- improveIf f t ecnd thn' els'
+                            when doTraceIf $ traceM("improveIf result: " ++ ppReadable (b, e'))
+                            case (b, pthn == pels) of
+                              -- back out the change if a useful merge did not occur (for better "heaping")
+                              (False, _) -> bldAp' "PrimIf" f [T t, E ecnd, E ethn, E eels]
+                              -- if we merged and the implicit conditions match we can have a simple PExpr
+                              (True, True) -> return (P pthn e')
+                              -- if we merged, but the implicit conditions don't match we need to use pIf
+                              (True, False) -> do
+                                  p_if <- pIf ecnd pthn pels
+                                  return (P p_if e')
+          in  do
+                mCmp <- findSymIntCmpM 256 cnd'
+                case mCmp of
+                  Just (cpos, stuckCmp)
+                    | isStaticOnlyElabType t ->
+                        nfError "if" stuckCmp
+                    | otherwise ->
+                        withSymCmpIf cpos stuckCmp evalNonConstIf
+                  Nothing -> evalNonConstIf
 
 doIf f as = internalError("IExpand.doIf : " ++ ppReadable f ++ ppReadable as)
 
@@ -6564,18 +6618,27 @@ evalSymIntBinOp pos op fe e1' e2' s1 s2 =
       PrimIntegerAdd -> mkICSizeResult pos (s1 + s2)
       PrimIntegerSub -> mkICSizeResult pos (s1 - s2)
       PrimIntegerMul -> mkICSizeResult pos (s1 * s2)
-      -- Runtime Integer div/mod/quot/rem on symbolic widths is not lowered;
-      -- cancel exact constant multiples (e.g. Array.bsv packArray's
-      -- div(k * w, w) -> k) and reject remaining symbolic divisions with G0142.
-      PrimIntegerQuot -> evalExactDiv "quot" True
-      PrimIntegerDiv  -> evalExactDiv "div"  True
-      PrimIntegerRem  -> evalExactDiv "rem"  False
-      PrimIntegerMod  -> evalExactDiv "mod"  False
+      -- Integer division/remainder over symbolic sizes: enforce non-zero
+      -- divisor, cancel exact constant multiples statically (e.g. Array.bsv
+      -- packArray's div(k * w, w) -> k), and otherwise build SizeIDiv.
+      PrimIntegerQuot -> evalSymDiv IQuot
+      PrimIntegerDiv  -> evalSymDiv IDiv
+      PrimIntegerRem  -> evalSymDiv IRem
+      PrimIntegerMod  -> evalSymDiv IMod
       PrimIntegerExp
           | concreteSize s2 == Just 0 -> return $ pExpr $ iMkLitAt pos itInteger 1
           | concreteSize s2 == Just 1 -> mkICSizeResult pos s1
+          | Just k <- concreteSize s2, k >= 2, k <= 16 ->
+              mkICSizeResult pos (powSize s1 k)
+          | concreteSize s1 == Just 1 -> do
+              sd <- getBranchSizeDomain
+              case evalItv sd s2 of
+                Itv (Just lo) _ | lo >= 0 -> return $ pExpr $ iMkLitAt pos itInteger 1
+                _ -> do
+                    recordSizeReqG (SizeReq s2 (SizeConst 0) pos (SRTypeOp "exp"))
+                    return $ pExpr $ iMkLitAt pos itInteger 1
           | concreteSize s1 == Just 2 -> do
-              sd <- getSizeDomain
+              sd <- getBranchSizeDomain
               case evalItv sd s2 of
                 Itv (Just lo) _ | lo >= 0 -> mkICSizeResult pos (sizeExp2 s2)
                 _ -> do
@@ -6583,17 +6646,51 @@ evalSymIntBinOp pos op fe e1' e2' s1 s2 =
                     mkICSizeResult pos (sizeExp2 s2)
       _ -> nfError "integer/realPrim 2" $ mkAp fe [E e1', E e2']
   where
+    powSize base n
+        | n == 1    = base
+        | even n    = let half = powSize base (n `quot` 2) in half * half
+        | otherwise = base * powSize base (n - 1)
+
+    mkSymIntArg s =
+        case concreteSize s of
+          Just n  -> iMkLitAt pos itInteger n
+          Nothing -> ICon (mkSizeId pos) (ICSize itInteger s)
+
+    -- Canonicalize a linear symbolic comparison `s1 op s2` by moving negative
+    -- terms to the opposite side whenever both resulting sides are provably
+    -- non-negative (so e.g. `w - 4 < 0` and `w >= 4` lower to matching unsigned
+    -- comparisons and prove disjoint in SAT without signed/unsigned mismatch).
+    canonCmpSides sd a b =
+        let lf = toSizeLin (a - b)
+            c  = constPartLF lf
+            (posTs, negTs) = partition ((> 0) . snd) (termsLF lf)
+            mkT (atom, k) = if k == 1 then atom else normSizeExpr (SizeMul (SizeConst k) atom)
+            sumS []     = SizeConst 0
+            sumS (x:xs) = foldl' (\acc y -> normSizeExpr (SizeAdd acc y)) x xs
+            ps = map mkT posTs
+            ns = map (\(atom, k) -> mkT (atom, -k)) negTs
+            (lhs', rhs')
+              | c < 0     = (sumS ps, sumS (ns ++ [SizeConst (-c)]))
+              | c > 0     = (sumS (ps ++ [SizeConst c]), sumS ns)
+              | otherwise = (sumS ps, sumS ns)
+            isNonNeg x = case evalItv sd x of { Itv (Just lo) _ -> lo >= 0; _ -> False }
+        in  if isNonNeg lhs' && isNonNeg rhs' then (lhs', rhs') else (a, b)
+
     evalCmp cmpOp = do
-        sd <- getSizeDomain
+        sd <- getBranchSizeDomain
         case decideCmp sd cmpOp s1 s2 of
           Just b  -> return $ pExpr $ iMkBoolAt pos b
-          Nothing -> nfError "integer/realPrim 2" $ mkAp fe [E e1', E e2']
+          Nothing ->
+              let (lhs', rhs') = canonCmpSides sd s1 s2
+              in  return $ pExpr $ IAps fe [] [mkSymIntArg lhs', mkSymIntArg rhs']
 
-    evalExactDiv name isQuot =
-        withCheckedDivisor name $
+    evalSymDiv kind =
+        withCheckedDivisor (intDivKindName kind) $
           case exactMultiple s1 s2 of
-            Just k  -> return $ pExpr $ iMkLitAt pos itInteger (if isQuot then k else 0)
-            Nothing -> nfError "integer/realPrim 2" $ mkAp fe [E e1', E e2']
+            Just k ->
+                let res = case kind of { IDiv -> k; IQuot -> k; IMod -> 0; IRem -> 0 }
+                in  return $ pExpr $ iMkLitAt pos itInteger res
+            Nothing -> mkICSizeResult pos (sizeIDiv kind s1 s2)
 
     -- Check if s1 == k * s2 for an exact integer k (used after verifying s2 /= 0,
     -- e.g. packArray's div(4 * w, w) -> 4).
@@ -6623,20 +6720,207 @@ evalSymIntBinOp pos op fe e1' e2' s1 s2 =
           Just 0 -> errG (pos, EDivideByZero)
           Just _ -> cont
           Nothing -> do
-              sd <- getSizeDomain
-              case evalItv sd s2 of
-                Itv (Just lo) _ | lo >= 1 -> cont
-                Itv _ (Just hi) | hi <= -1 -> cont
-                Itv (Just lo) _ | lo >= 0 -> do
-                    recordSizeReqG (SizeReq s2 (SizeConst 1) pos (SRTypeOp name))
-                    cont
-                Itv _ (Just hi) | hi <= 0 -> do
-                    recordSizeReqG (SizeReq (negate s2) (SizeConst 1) pos (SRTypeOp name))
-                    cont
-                _ -> do
-                    let absSz = sizeMax s2 (negate s2)
-                    recordSizeReqG (SizeReq absSz (SizeConst 1) pos (SRTypeOp name))
-                    cont
+              sd <- getBranchSizeDomain
+              let absSz = sizeMax s2 (negate s2)
+              if decideCmp sd CmpLE (SizeConst 1) absSz == Just True
+                then cont
+                else case evalItv sd s2 of
+                  Itv (Just lo) _ | lo >= 1 -> cont
+                  Itv _ (Just hi) | hi <= -1 -> cont
+                  Itv (Just lo) _ | lo >= 0 -> do
+                      recordSizeReqG (SizeReq s2 (SizeConst 1) pos (SRTypeOp name))
+                      cont
+                  Itv _ (Just hi) | hi <= 0 -> do
+                      recordSizeReqG (SizeReq (negate s2) (SizeConst 1) pos (SRTypeOp name))
+                      cont
+                  _ -> do
+                      recordSizeReqG (SizeReq absSz (SizeConst 1) pos (SRTypeOp name))
+                      cont
+
+-- Recognize an elaboration-time-only type that cannot be represented as a
+-- runtime hardware mux (Modules, Rules, Clocks, Resets, Inouts, Lists, etc.).
+isStaticOnlyElabType :: IType -> Bool
+isStaticOnlyElabType t =
+    case itSplit (snd (itGetArrows t)) of
+      (ITCon i _ _ : _) ->
+          i == idModule || i == idPrimModule noPosition ||
+          i == idRules || i == idSchedPragma ||
+          i == idClock || i == idReset ||
+          i == idInout || i == idInout_ ||
+          i == idList || i == idPosition || i == idType
+      _ -> False
+
+-- Peek through heap references and ICValue wrappers without forcing evaluation
+-- or looping on HLoop cells, returning the updated visited pointer set.
+peekHExprVis :: S.Set HeapPointer -> HExpr -> G (HExpr, S.Set HeapPointer)
+peekHExprVis vis e@(IRefT _ ptr _ r)
+    | S.member ptr vis = return (e, vis)
+    | otherwise = do
+        cell <- getHeap r
+        let vis' = S.insert ptr vis
+        case cell of
+          HLoop _ -> return (e, vis')
+          _       -> peekHExprVis vis' (heapCellToHExpr cell)
+peekHExprVis vis (ICon _ (ICValue { iValDef = e })) = peekHExprVis vis e
+peekHExprVis vis e = return (e, vis)
+
+peekHExpr :: S.Set HeapPointer -> HExpr -> G HExpr
+peekHExpr vis e = fst <$> peekHExprVis vis e
+
+-- Find the first undecided symbolic Integer comparison inside a Bit 1 condition
+-- (peeking through heap references created by PrimBNot / PrimBAnd / etc.).
+-- Short-circuits in O(1) when the current module has no size parameters, and
+-- threads the visited set with a step budget so shared boolean DAGs never blow up.
+findSymIntCmpM :: Int -> HExpr -> G (Maybe (Position, HExpr))
+findSymIntCmpM maxSteps e0 = do
+  sd <- getSizeDomain
+  if null (sdParams sd)
+    then return Nothing
+    else (\(r, _, _) -> r) <$> go maxSteps S.empty e0
+  where
+    go !budget vis _ | budget <= 0 = return (Nothing, vis, 0)
+    go !budget vis expr = do
+      (e, vis') <- peekHExprVis vis expr
+      let budget' = budget - 1
+      case e of
+        IAps f@(ICon ci (ICPrim _ op)) _ [e1, e2]
+          | op `elem` [PrimIntegerEQ, PrimIntegerLE, PrimIntegerLT] -> do
+              e1' <- peekHExpr vis' e1
+              e2' <- peekHExpr vis' e2
+              if isJust (exprAsSymSize e1') && isJust (exprAsSymSize e2')
+                then return (Just (getIdPosition ci, IAps f [] [e1', e2']), vis', budget')
+                else return (Nothing, vis', budget')
+        IAps (ICon _ (ICPrim _ op)) _ es
+          | op `elem` [PrimBNot, PrimBAnd, PrimBOr, PrimIf, PrimOrd, PrimChr] ->
+              goList budget' vis' es
+        _ -> return (Nothing, vis', budget')
+    goList !budget vis []     = return (Nothing, vis, budget)
+    goList !budget vis (x:xs)
+      | budget <= 0 = return (Nothing, vis, 0)
+      | otherwise = do
+          (r, vis', budget') <- go budget vis x
+          case r of
+            Just _  -> return (r, vis', budget')
+            Nothing -> goList budget' vis' xs
+
+-- Extract a top-level (possibly negated) symbolic Integer comparison for
+-- folding `min`, `max`, and `abs` on Integer into ASize.
+extractSymIntCmpM :: HExpr -> G (Maybe (Position, Bool, PrimOp, ASize, ASize))
+extractSymIntCmpM e0 = do
+  sd <- getSizeDomain
+  if null (sdParams sd)
+    then return Nothing
+    else go S.empty e0
+  where
+    go vis expr = do
+      (e, vis') <- peekHExprVis vis expr
+      case e of
+        IAps (ICon _ (ICPrim _ PrimBNot)) _ [inner] -> do
+            mr <- go vis' inner
+            return (fmap (\(pos, neg, op, a, b) -> (pos, not neg, op, a, b)) mr)
+        IAps (ICon ci (ICPrim _ op)) _ [e1, e2]
+          | op `elem` [PrimIntegerLE, PrimIntegerLT] -> do
+              e1' <- peekHExpr vis' e1
+              e2' <- peekHExpr vis' e2
+              case (exprAsSymSize e1', exprAsSymSize e2') of
+                (Just a, Just b) -> return (Just (getIdPosition ci, False, op, a, b))
+                _                -> return Nothing
+        _ -> return Nothing
+
+-- Fold `if (a < b) then a else b`, `if (a <= b) then b else a`, and `abs`
+-- patterns on symbolic Integer values directly into SizeMin / SizeMax.
+foldSymIntIfM :: IType -> HExpr -> HExpr -> HExpr -> G (Maybe (Position, ASize))
+foldSymIntIfM t cnd thn els
+    | t == itInteger = do
+        mc <- extractSymIntCmpM cnd
+        thn' <- peekHExpr S.empty thn
+        els' <- peekHExpr S.empty els
+        return $ do
+          (pos, neg, _, a, b) <- mc
+          st <- exprAsSymSize thn'
+          se <- exprAsSymSize els'
+          -- Normalize condition to `lo < hi` or `lo <= hi` (both give the same
+          -- min/max/abs result at the boundary lo == hi).
+          let (lo, hi) = if neg then (b, a) else (a, b)
+              diff     = lo - hi
+              negDiff  = hi - lo
+          if st == lo && se == hi
+            then Just (pos, sizeMin lo hi)
+          else if st == hi && se == lo
+            then Just (pos, sizeMax lo hi)
+          else if st == negDiff && se == diff
+            then Just (pos, sizeMax diff negDiff)
+          else Nothing
+foldSymIntIfM _ _ _ _ = return Nothing
+
+-- Extract sound SizeFacts implied when a condition is True (thenFacts) and
+-- when it is False (elseFacts), supporting negation, conjunction, disjunction,
+-- and symbolic Integer comparisons (==, <=, <).
+extractBranchFactsM :: HExpr -> G ([SizeFact], [SizeFact])
+extractBranchFactsM e0 = do
+    sd <- getSizeDomain
+    if null (sdParams sd)
+      then return ([], [])
+      else go S.empty e0
+  where
+    go vis expr = do
+      (e, vis') <- peekHExprVis vis expr
+      case e of
+        IAps (ICon _ (ICPrim _ PrimBNot)) _ [inner] -> do
+            (tFs, eFs) <- go vis' inner
+            return (eFs, tFs)
+        IAps (ICon _ (ICPrim _ PrimBAnd)) _ [x, y] -> do
+            (tX, _) <- go vis' x
+            (tY, _) <- go vis' y
+            return (tX ++ tY, [])
+        IAps (ICon _ (ICPrim _ PrimBOr)) _ [x, y] -> do
+            (_, eX) <- go vis' x
+            (_, eY) <- go vis' y
+            return ([], eX ++ eY)
+        IAps (ICon _ (ICPrim _ op)) _ [e1, e2]
+          | op `elem` [PrimIntegerEQ, PrimIntegerLE, PrimIntegerLT] -> do
+              e1' <- peekHExpr vis' e1
+              e2' <- peekHExpr vis' e2
+              case (exprAsSymSize e1', exprAsSymSize e2') of
+                (Just a, Just b) ->
+                    case op of
+                      PrimIntegerEQ ->
+                          let nz = SFGe (sizeMax (a - b) (b - a)) (SizeConst 1)
+                          in  return ([SFEq a b], [nz])
+                      PrimIntegerLE ->
+                          return ([SFGe b a], [SFGe a (b + SizeConst 1)])
+                      PrimIntegerLT ->
+                          return ([SFGe b (a + SizeConst 1)], [SFGe a b])
+                      _ -> return ([], [])
+                _ -> return ([], [])
+        _ -> return ([], [])
+
+-- Track recursive re-entry into PrimIf at the same source Position guarded by
+-- an undecided symbolic Integer comparison (e.g. `for (i = 0; i < valueOf(w); ...)`),
+-- allowing finite constant-bounded loops and recursions (such as `f(10)` or
+-- `for (i = 0; i < 64; ...)`) while reporting G0142 quickly on unbounded loops.
+withSymCmpIf :: Position -> HExpr -> G PExpr -> G PExpr
+withSymCmpIf cpos stuckCmp act = do
+    m <- getSymCmpIfs
+    vm <- getSymCmpVisits
+    let visits = M.findWithDefault 0 cpos vm + 1
+    case M.lookup cpos m of
+      Just (cnt, firstCmp) | cnt >= 256 || visits >= 4096 ->
+          nfError "if" firstCmp
+      Just (cnt, firstCmp) -> do
+          setSymCmpIfs (M.insert cpos (cnt + 1, firstCmp) m)
+          setSymCmpVisits (M.insert cpos visits vm)
+          res <- act
+          setSymCmpIfs m
+          return res
+      Nothing -> do
+          setSymCmpIfs (M.insert cpos (1, stuckCmp) m)
+          setSymCmpVisits (M.insert cpos 1 vm)
+          res <- act
+          setSymCmpIfs m
+          vm' <- getSymCmpVisits
+          setSymCmpVisits (M.delete cpos vm')
+          return res
 
 -- Record LitKind fit requirements for converting an ASize `sz` into target
 -- width `dst` (either concrete or symbolic).
@@ -6646,11 +6930,11 @@ recordSymFitReqs sd pos lk dst sz =
       SizeConst k | k <= 1024 -> do
           let (lo, hi) = litKindRange lk k
               reason = SRNarrowing lk k
-          case evalItv sd sz of
-            Itv (Just sLo) (Just sHi) | sLo >= lo && sHi <= hi -> return ()
-            _ -> do
-                recordSizeReqG (SizeReq sz (SizeConst lo) pos reason)
-                recordSizeReqG (SizeReq (SizeConst hi) sz pos reason)
+              Itv mLo mHi = evalItv sd sz
+          unless (maybe False (>= lo) mLo) $
+              recordSizeReqG (SizeReq sz (SizeConst lo) pos reason)
+          unless (maybe False (<= hi) mHi) $
+              recordSizeReqG (SizeReq (SizeConst hi) sz pos reason)
       _ -> do
           let reason = case dst of
                          SizeConst k -> SRNarrowing lk k
@@ -6709,7 +6993,7 @@ handleIntToBits lk fname fe ty e = evalStaticOp e resBitTy handleInt
     handleInt (ICon i (ICModParam it)) | it == itInteger =
         return $ pExpr $ ICon i (ICModParam resBitTy)
     handleInt (ICon cid (ICSize { iSizeVal = sz })) = do
-        sd <- getSizeDomain
+        sd <- getBranchSizeDomain
         let cpos = let p = getIdPosition cid
                    in  if p /= noPosition then p else pos
         case iTypeToSizeExpr ty of

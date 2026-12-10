@@ -33,6 +33,8 @@ module SizeDomain (
     emptySizeDomain,
     mkSizeDomain,
     mkSizeDomainFromFacts,
+    addSizeFacts,
+    isDomainEmpty,
     evalItv,
     decideCmp,
     decideSizeEq,
@@ -42,6 +44,7 @@ module SizeDomain (
     mkReqDomain,
     toReqDomain,
     reqLowerBound,
+    reqMayBeZero,
     reqSizeEq,
     reqCanonicalSize,
     solveReqDomain,
@@ -197,6 +200,87 @@ itvCDiv (Itv (Just aLo) aHi) (Itv _ bHi)
     | aLo >= 0 && maybe True (> 0) bHi =
         Itv (Just 0) aHi
 itvCDiv _ _ = itvTop
+
+-- Sound interval for truncated division (quot(a, b), toward 0, valid when b /= 0).
+itvQuot :: Itv -> Itv -> Itv
+itvQuot a b
+    | itvEmpty a || itvEmpty b = itvEmptyVal
+itvQuot (Itv aLo aHi) (Itv (Just bLo) bHi)
+    | bLo >= 1 =
+        let lo = case aLo of
+                   Nothing -> Nothing
+                   Just al | al >= 0   -> case bHi of { Just bh -> Just (al `quot` bh); Nothing -> Just 0 }
+                           | otherwise -> Just (al `quot` bLo)
+            hi = case aHi of
+                   Nothing -> Nothing
+                   Just ah | ah >= 0   -> Just (ah `quot` bLo)
+                           | otherwise -> case bHi of { Just bh -> Just (ah `quot` bh); Nothing -> Just 0 }
+        in  Itv lo hi
+itvQuot a b@(Itv _ (Just bHi))
+    | bHi <= -1 = itvScale (-1) (itvQuot a (itvScale (-1) b))
+itvQuot (Itv (Just al) (Just ah)) _ =
+    let m = max (abs al) (abs ah)
+    in  Itv (Just (-m)) (Just m)
+itvQuot _ _ = itvTop
+
+-- Sound interval for floored division (div(a, b), toward -infinity, valid when b /= 0).
+itvDiv :: Itv -> Itv -> Itv
+itvDiv a b
+    | itvEmpty a || itvEmpty b = itvEmptyVal
+itvDiv (Itv aLo aHi) (Itv (Just bLo) bHi)
+    | bLo >= 1 =
+        let lo = case aLo of
+                   Nothing -> Nothing
+                   Just al | al >= 0   -> case bHi of { Just bh -> Just (al `div` bh); Nothing -> Just 0 }
+                           | otherwise -> Just (al `div` bLo)
+            hi = case aHi of
+                   Nothing -> Nothing
+                   Just ah | ah >= 0   -> Just (ah `div` bLo)
+                           | otherwise -> case bHi of { Just bh -> Just (ah `div` bh); Nothing -> Just (-1) }
+        in  Itv lo hi
+itvDiv a b@(Itv _ (Just bHi))
+    | bHi <= -1 = itvDiv (itvScale (-1) a) (itvScale (-1) b)
+itvDiv (Itv (Just al) (Just ah)) _ =
+    let m = max (abs al) (abs ah)
+    in  Itv (Just (-m)) (Just m)
+itvDiv _ _ = itvTop
+
+-- Sound interval for truncated remainder (rem(a, b), sign of a, |rem| < |b|).
+itvRem :: Itv -> Itv -> Itv
+itvRem a b
+    | itvEmpty a || itvEmpty b = itvEmptyVal
+itvRem (Itv aLo aHi) (Itv bLo bHi) =
+    let bMaxAbs = case (bLo, bHi) of
+                    (Just bl, Just bh) -> Just (max (abs bl) (abs bh) - 1)
+                    _                  -> Nothing
+    in  case bMaxAbs of
+          Just m | m < 0 -> itvTop
+          _ ->
+            let lo = if maybe False (>= 0) aLo
+                     then Just 0
+                     else maxLo aLo (negate <$> bMaxAbs)
+                hi = if maybe False (<= 0) aHi
+                     then Just 0
+                     else minHi aHi bMaxAbs
+            in  Itv lo hi
+
+-- Sound interval for floored modulus (mod(a, b), sign of b, |mod| < |b|).
+-- Always includes 0 whenever a non-zero divisor exists (exact multiples give 0).
+itvMod :: Itv -> Itv -> Itv
+itvMod a b
+    | itvEmpty a || itvEmpty b = itvEmptyVal
+itvMod (Itv aLo aHi) (Itv bLo bHi)
+    | bLo == Just 0 && bHi == Just 0 = itvTop
+    | maybe False (>= 0) bLo =
+        let hiB = (\bh -> max 0 (bh - 1)) <$> bHi
+            hiA = if maybe False (>= 0) aLo then aHi else Nothing
+        in  Itv (Just 0) (minHi hiB hiA)
+    | maybe False (<= 0) bHi =
+        let loB = (\bl -> min 0 (bl + 1)) <$> bLo
+            loA = if maybe False (<= 0) aHi then aLo else Nothing
+        in  Itv (maxLo loB loA) (Just 0)
+    | otherwise =
+        Itv ((\bl -> min 0 (bl + 1)) <$> bLo) ((\bh -> max 0 (bh - 1)) <$> bHi)
 
 -- Sound interval for ceiling log2(a) (valid only on a >= 1).
 itvLog2 :: Itv -> Itv
@@ -381,6 +465,15 @@ evalItv sd s =
   where
     step acc (atom, k) = itvAdd acc (itvScale k (evalAtomItv sd atom))
 
+-- Add temporary/scoped facts (e.g. from an enclosing branch condition) to a
+-- SizeDomain and propagate them into its bounds without mutating sd_reqs.
+addSizeFacts :: [SizeFact] -> SizeDomain -> SizeDomain
+addSizeFacts [] sd = sd
+addSizeFacts fs sd = propagateFacts (sd { sd_facts = fs ++ sd_facts sd })
+
+isDomainEmpty :: SizeDomain -> Bool
+isDomainEmpty sd = any itvEmpty (M.elems (sd_bounds sd))
+
 evalAtomItv :: SizeDomain -> ASize -> Itv
 evalAtomItv _  (SizeConst n) = itvConst n
 evalAtomItv sd (SizeVar v)
@@ -390,9 +483,48 @@ evalAtomItv sd (SizeMul a b) = itvMul  (evalItv sd a) (evalItv sd b)
 evalAtomItv sd (SizeDiv a b) = itvCDiv (evalItv sd a) (evalItv sd b)
 evalAtomItv sd (SizeLog2 a)  = itvLog2 (evalItv sd a)
 evalAtomItv sd (SizeExp2 a)  = itvExp2 (evalItv sd a)
-evalAtomItv sd (SizeMax a b) = itvMax  (evalItv sd a) (evalItv sd b)
-evalAtomItv sd (SizeMin a b) = itvMin  (evalItv sd a) (evalItv sd b)
+evalAtomItv sd (SizeMax a b) =
+    let base = itvMax (evalItv sd a) (evalItv sd b)
+    in  case correlatedSumItv sd a b of
+          Just (Itv (Just sLo) _) ->
+              itvIntersect base (Itv (Just ((sLo + 1) `div` 2)) Nothing)
+          _ -> base
+evalAtomItv sd (SizeMin a b) =
+    let base = itvMin (evalItv sd a) (evalItv sd b)
+    in  case correlatedSumItv sd a b of
+          Just (Itv _ (Just sHi)) ->
+              itvIntersect base (Itv Nothing (Just (sHi `div` 2)))
+          _ -> base
+evalAtomItv sd (SizeIDiv k a b) =
+    let ia = evalItv sd a
+        ib = evalItv sd b
+    in  case k of
+          IDiv  -> itvDiv  ia ib
+          IMod  -> itvMod  ia ib
+          IQuot -> itvQuot ia ib
+          IRem  -> itvRem  ia ib
 evalAtomItv sd s             = evalItv sd s
+
+-- Evaluate the interval of `a + b` ONLY when their shallow linear forms share
+-- an atom with opposite signs (such as `abs(x) = max(x, -x)` or `max(x, c - x)`),
+-- avoiding 2^d recursive re-evaluation on nested independent min/max trees.
+correlatedSumItv :: SizeDomain -> ASize -> ASize -> Maybe Itv
+correlatedSumItv sd a b =
+    let la = toSizeLinShallow a
+        lb = toSizeLinShallow b
+        ma = M.fromList (termsLF la)
+        mb = M.fromList (termsLF lb)
+        hasOpposite =
+            any (\(atom, k) -> case M.lookup atom mb of
+                                 Just k' -> (k > 0 && k' < 0) || (k < 0 && k' > 0)
+                                 Nothing -> False)
+                (M.toList ma)
+    in  if not hasOpposite
+        then Nothing
+        else let combined = M.filter (/= 0) (M.unionWith (+) ma mb)
+                 cSum = constPartLF la + constPartLF lb
+                 step acc (atom, k) = itvAdd acc (itvScale k (evalAtomItv sd atom))
+             in  Just (L.foldl' step (itvConst cSum) (M.toList combined))
 
 -- Propagate sd_facts into sd_bounds to a fixed point (bounded iterations),
 -- stopping immediately once any variable interval becomes empty.
@@ -607,6 +739,15 @@ structuralGeDeltas sd = go
     atomDeltas a@(SizeLog2 x) = [x - a | loAtLeast 1 x] ++ go x
     atomDeltas a@(SizeDiv x y) =
         [x - a | loAtLeast 0 x && loAtLeast 1 y] ++ go x ++ go y
+    atomDeltas a@(SizeIDiv k x y) =
+        (if loAtLeast 0 x && loAtLeast 1 y
+         then case k of
+                IDiv  -> [x - a]
+                IQuot -> [x - a]
+                IMod  -> [x - a, (y - SizeConst 1) - a]
+                IRem  -> [x - a, (y - SizeConst 1) - a]
+         else [])
+        ++ go x ++ go y
     atomDeltas (SizeExp2 x) = go x
     atomDeltas _            = []
 
@@ -825,6 +966,9 @@ aSizeOpReqs pos = go
         ++ go a
     go (SizeMax a b) = go a ++ go b
     go (SizeMin a b) = go a ++ go b
+    go (SizeIDiv k a b) =
+        SizeReq (sizeMax b (negate b)) (SizeConst 1) pos (SRTypeOp (intDivKindName k))
+        : go a ++ go b
 
 -- Collect 64-bit representability requirements for subexpressions evaluated
 -- in 64-bit unsigned Verilog width/parameter arithmetic (AVerilogUtil.sizeToVExpr),
@@ -847,36 +991,41 @@ aSizeVerilogWidthReqs pos = go
         in  fit64 num ++ go num ++ go b
     go (SizeLog2 a)    = go a
     go (SizeExp2 a)    = go a
-    go (SizeMax a b)   = go a ++ go b
-    go (SizeMin a b)   = go a ++ go b
+    go (SizeMax a b)     = go a ++ go b
+    go (SizeMin a b)     = go a ++ go b
+    go (SizeIDiv _ a b)  = go a ++ go b
 
 -- Collect intermediate-width SizeReqs for lowering an ASize value expression
 -- (`ICSize`) into bit width `targetSz`. Non-modular operations (SizeDiv,
--- SizeLog2, SizeMax, SizeMin) evaluate at opW = max 64 targetBits, and
--- SizeExp2 shift counts evaluate at 32 bits.
+-- SizeLog2, SizeMax, SizeMin, SizeIDiv) evaluate at opW = max 64 targetBits,
+-- and SizeExp2 shift counts evaluate at 32 bits.
 aSizeIntermReqs :: SizeDomain -> Position -> ASize -> ASize -> [SizeReq]
 aSizeIntermReqs sd pos = go
   where
     isNonNeg x = case evalItv sd x of { Itv (Just lo) _ -> lo >= 0; _ -> False }
+    isPos    x = case evalItv sd x of { Itv (Just lo) _ -> lo >= 1; _ -> False }
+    mayBeNegOne x = case evalItv sd x of
+                      Itv mLo mHi -> maybe True (<= -1) mLo && maybe True (>= -1) mHi
     opWidthOf dstSz = case dstSz of { SizeConst k | k > 64 -> k; _ -> 64 }
 
-    boundReq w needSigned x =
+    boundReqRange w loLim hiLim x =
         case evalItv sd x of
-          Itv (Just lo) (Just hi)
-            | needSigned     -> let lim = (1 `shiftL` fromInteger (w - 1)) - 1
-                                in  if lo >= -lim && hi <= lim then [] else mkReqs
-            | otherwise      -> let lim = (1 `shiftL` fromInteger w) - 1
-                                in  if lo >= 0 && hi <= lim then [] else mkReqs
-          _ -> mkReqs
-      where
-        mkReqs
-          | needSigned =
-              let lim = (1 `shiftL` fromInteger (w - 1)) - 1
-              in  [ SizeReq x (SizeConst (-lim)) pos (SRIntermWidth w)
-                  , SizeReq (SizeConst lim) x pos (SRIntermWidth w) ]
-          | otherwise =
-              let lim = (1 `shiftL` fromInteger w) - 1
-              in  [ SizeReq (SizeConst lim) x pos (SRIntermWidth w) ]
+          Itv (Just lo) (Just hi) | lo >= loLim && hi <= hiLim -> []
+          Itv mLo mHi ->
+              [ SizeReq x (SizeConst loLim) pos (SRIntermWidth w)
+              | loLim < 0 || not (maybe False (>= loLim) mLo)
+              , not (maybe False (>= loLim) mLo) ] ++
+              [ SizeReq (SizeConst hiLim) x pos (SRIntermWidth w)
+              | not (maybe False (<= hiLim) mHi) ]
+
+    boundReq w needSigned x
+        | needSigned =
+            let minS = -(1 `shiftL` fromInteger (w - 1))
+                maxS = (1 `shiftL` fromInteger (w - 1)) - 1
+            in  boundReqRange w minS maxS x
+        | otherwise =
+            let maxU = (1 `shiftL` fromInteger w) - 1
+            in  boundReqRange w 0 maxU x
 
     go _     (SizeConst _) = []
     go _     (SizeVar _)   = []
@@ -895,6 +1044,33 @@ aSizeIntermReqs sd pos = go
         boundReq 32 False a ++ go (SizeConst 32) a
     go dstSz (SizeMax a b) = goMinMax dstSz a b
     go dstSz (SizeMin a b) = goMinMax dstSz a b
+    go dstSz (SizeIDiv kind a b) =
+        let w = opWidthOf dstSz
+            signed = not (isNonNeg a && isPos b)
+            -- Guard signed INT_MIN / -1 overflow (quotient +2^(w-1) overflows signed w bits).
+            -- When b is statically -1, tighten a >= -(2^(w-1) - 1) directly; when b may be -1
+            -- but is not fixed to -1, emit the exact joint condition not(a == INT_MIN && b == -1)
+            -- so valid specializations like INT_MIN / 2 are preserved.
+            aReqs
+              | signed && (kind == IDiv || kind == IQuot) && mayBeNegOne b =
+                  let maxS = (1 `shiftL` fromInteger (w - 1)) - 1
+                      minS = -(maxS + 1)
+                  in  if decideCmp sd CmpEQ b (SizeConst (-1)) == Just True
+                        then boundReqRange w (-maxS) maxS a
+                        else let mayBeMinS = case evalItv sd a of
+                                               Itv (Just lo) _ -> lo <= minS
+                                               _               -> True
+                                 jointGuard =
+                                     [ SizeReq
+                                         (sizeMax (normSizeExpr (a - SizeConst minS))
+                                                  (sizeMax (normSizeExpr (b + SizeConst 1))
+                                                           (normSizeExpr (SizeConst (-1) - b))))
+                                         (SizeConst 1) pos (SRIntermWidth w)
+                                     | mayBeMinS ]
+                             in  boundReq w True a ++ jointGuard
+              | otherwise = boundReq w signed a
+        in  aReqs ++ boundReq w signed b ++
+            go (SizeConst w) a ++ go (SizeConst w) b
 
     goMinMax dstSz a b =
         let w = opWidthOf dstSz
@@ -988,18 +1164,18 @@ reqComplexity r =
       (SizeVar _, SizeAdd (SizeVar _) (SizeConst _)) -> 1
       (SizeAdd (SizeVar _) (SizeConst _), SizeVar _) -> 1
       (lhs, rhs) -> 2 + sizeCost lhs + sizeCost rhs
-
 sizeCost :: ASize -> Int
-sizeCost (SizeConst _) = 0
-sizeCost (SizeVar _)   = 1
-sizeCost (SizeAdd a b) = 1 + sizeCost a + sizeCost b
-sizeCost (SizeSub a b) = 1 + sizeCost a + sizeCost b
-sizeCost (SizeMul a b) = 5 + sizeCost a + sizeCost b
-sizeCost (SizeDiv a b) = 8 + sizeCost a + sizeCost b
-sizeCost (SizeLog2 a)  = 8 + sizeCost a
-sizeCost (SizeExp2 a)  = 8 + sizeCost a
-sizeCost (SizeMax a b) = 6 + sizeCost a + sizeCost b
-sizeCost (SizeMin a b) = 6 + sizeCost a + sizeCost b
+sizeCost (SizeConst _)    = 0
+sizeCost (SizeVar _)      = 1
+sizeCost (SizeAdd a b)    = 1 + sizeCost a + sizeCost b
+sizeCost (SizeSub a b)    = 1 + sizeCost a + sizeCost b
+sizeCost (SizeMul a b)    = 5 + sizeCost a + sizeCost b
+sizeCost (SizeDiv a b)    = 8 + sizeCost a + sizeCost b
+sizeCost (SizeLog2 a)     = 8 + sizeCost a
+sizeCost (SizeExp2 a)     = 8 + sizeCost a
+sizeCost (SizeMax a b)    = 6 + sizeCost a + sizeCost b
+sizeCost (SizeMin a b)    = 6 + sizeCost a + sizeCost b
+sizeCost (SizeIDiv _ a b) = 8 + sizeCost a + sizeCost b
 
 -- ==============================
 -- Satisfiability checking and minimal admissible parameter defaults
@@ -1253,6 +1429,12 @@ sizeLowerBound sd s =
 reqLowerBound :: ReqDomain -> ASize -> Integer
 reqLowerBound (ReqDomain sd) = sizeLowerBound sd
 
+reqMayBeZero :: ReqDomain -> ASize -> Bool
+reqMayBeZero (ReqDomain sd) s =
+    decideCmp sd CmpLE (SizeConst 1) (sizeMax s (negate s)) /= Just True &&
+    case evalItv sd s of
+      Itv mLo mHi -> maybe True (<= 0) mLo && maybe True (>= 0) mHi
+
 -- ==============================
 -- Instantiation-time requirement checking and propagation
 
@@ -1277,16 +1459,20 @@ formatReqViolationDetail :: ReqViolation -> String
 formatReqViolationDetail (ReqViolation req detail) =
     case detail of
       Right (vl, vr) ->
-          case (sr_lhs req, sr_rhs req) of
-            (SizeConst _, rhs) ->
-                "Evaluated " ++ ppString rhs ++ " = " ++ itos vr ++
-                ", which exceeds " ++ itos vl ++ "."
-            (lhs, SizeConst _) ->
-                "Evaluated " ++ ppString lhs ++ " = " ++ itos vl ++
-                ", which is less than " ++ itos vr ++ "."
-            (lhs, rhs) ->
-                "Evaluated " ++ ppString lhs ++ " = " ++ itos vl ++
-                ", which is less than " ++ ppString rhs ++ " = " ++ itos vr ++ "."
+          case isNonZeroReq req of
+            Just expr | vl == 0 ->
+                "Evaluated " ++ ppString expr ++ " = 0, which must be non-zero."
+            _ ->
+                case (sr_lhs req, sr_rhs req) of
+                  (SizeConst _, rhs) ->
+                      "Evaluated " ++ ppString rhs ++ " = " ++ itos vr ++
+                      ", which exceeds " ++ itos vl ++ "."
+                  (lhs, SizeConst _) ->
+                      "Evaluated " ++ ppString lhs ++ " = " ++ itos vl ++
+                      ", which is less than " ++ itos vr ++ "."
+                  (lhs, rhs) ->
+                      "Evaluated " ++ ppString lhs ++ " = " ++ itos vl ++
+                      ", which is less than " ++ ppString rhs ++ " = " ++ itos vr ++ "."
       Left err -> formatSizeEvalError err
 
 -- Check a child module's SizeReqs against concrete parameter values.

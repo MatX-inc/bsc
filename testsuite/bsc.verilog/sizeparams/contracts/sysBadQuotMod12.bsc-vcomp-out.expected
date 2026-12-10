@@ -1,0 +1,26 @@
+checking package dependencies
+compiling BadSymDivZeroBSV.bsv
+code generation for mkDivShift starts
+Verilog file created: mkDivShift.v
+code generation for mkModNarrow starts
+Verilog file created: mkModNarrow.v
+code generation for mkLogMod starts
+Verilog file created: mkLogMod.v
+code generation for mkDivBitSel8 starts
+Verilog file created: mkDivBitSel8.v
+code generation for mkMinDivNeg1 starts
+Verilog file created: mkMinDivNeg1.v
+code generation for mkDivShiftOne starts
+Verilog file created: mkDivShiftOne.v
+code generation for mkQuotMod12 starts
+Verilog file created: mkQuotMod12.v
+code generation for sysBadQuotMod12 starts
+Error: "BadSymDivZeroBSV.bsv", line 66, column 16: (G0140)
+  Instantiation of size-parameterized module `mkQuotMod12' violates numeric
+  requirement `mod(12, w) must be non-zero' (divisor of quot).
+  
+    Evaluated mod(12, w) = 0, which must be non-zero.
+    Requirement originated at "BadSymDivZeroBSV.bsv", line 62, column 38.
+  During elaboration of `bad' at "BadSymDivZeroBSV.bsv", line 66, column 16.
+  During elaboration of `sysBadQuotMod12' at "BadSymDivZeroBSV.bsv", line 65,
+  column 8.

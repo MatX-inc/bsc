@@ -1,0 +1,26 @@
+checking package dependencies
+compiling BadSymDivZeroBSV.bsv
+code generation for mkDivShift starts
+Verilog file created: mkDivShift.v
+code generation for mkLogMod starts
+Verilog file created: mkLogMod.v
+code generation for mkQuotMod12 starts
+Verilog file created: mkQuotMod12.v
+code generation for mkDivBitSel8 starts
+Verilog file created: mkDivBitSel8.v
+code generation for mkMinDivNeg1 starts
+Verilog file created: mkMinDivNeg1.v
+code generation for mkModNarrow starts
+Verilog file created: mkModNarrow.v
+code generation for mkDivShiftOne starts
+Verilog file created: mkDivShiftOne.v
+code generation for sysBadModNarrow starts
+Error: "BadSymDivZeroBSV.bsv", line 44, column 17: (G0140)
+  Instantiation of size-parameterized module `mkModNarrow' violates numeric
+  requirement `w % 100 <= 15' (size expression must fit in Bit#(4)).
+  
+    Evaluated w % 100 = 50, which exceeds 15.
+    Requirement originated at "BadSymDivZeroBSV.bsv", line 19, column 47.
+  During elaboration of `bad' at "BadSymDivZeroBSV.bsv", line 44, column 17.
+  During elaboration of `sysBadModNarrow' at "BadSymDivZeroBSV.bsv", line 43,
+  column 8.

@@ -242,3 +242,63 @@ if { $ctest == 1 } {
 
 test_c_veri_bsv_modules_options ParamRomBSV {mkParamRom} "-no-inline-reg"
 elaborate_verilog_defaults_pass mkParamRom
+
+# =========================================================================
+# 14. Polymorphic Integer div/mod/quot/rem, min/max/abs, and hardware
+#     Integer comparisons (BSV + Classic BH, Yices & STP, 0 G0010)
+# =========================================================================
+
+test_c_veri_bsv_modules SymNumericExprsBSV {mkSymDivMod mkSymMinMaxCmp}
+compare_compile_output SymNumericExprsBSV.bsv
+compare_verilog_modules {mkSymDivMod mkSymMinMaxCmp sysSymNumericExprsBSV}
+compare_bluesim_link_output sysSymNumericExprsBSV
+elaborate_verilog_defaults_pass mkSymDivMod
+elaborate_verilog_defaults_pass mkSymMinMaxCmp
+if { $vtest == 1 } {
+    find_n_warning SymNumericExprsBSV.bsv.bsc-vcomp-out G0010 0
+}
+
+# Verify STP also proves va < 8 vs va >= 8 disjoint with 0 urgency warnings.
+erase SymNumericExprsBSV.bo
+compile_verilog_pass SymNumericExprsBSV.bsv "" "-sat-stp"
+if { $vtest == 1 } {
+    find_n_warning SymNumericExprsBSV.bsv.bsc-vcomp-out G0010 0
+}
+compare_verilog_modules {mkSymMinMaxCmp}
+
+test_c_veri_bs_modules SymNumericExprsBH {mkSymNumBH}
+compare_compile_output SymNumericExprsBH.bs
+compare_verilog_modules {mkSymNumBH sysSymNumericExprsBH}
+compare_bluesim_link_output sysSymNumericExprsBH
+elaborate_verilog_defaults_pass mkSymNumBH
+
+# =========================================================================
+# 15. Symbolic numeric expressions round-2 regressions: mod==0, abs index,
+#     signed INT64_MIN, finite loops/recursion, guarded branches, deep alt
+#     min/max, $clog2(signed div) localparam, signed-diff SAT disjointness,
+#     small exponents, negative-const 64-bit param div, 5-level nested div
+# =========================================================================
+
+test_c_veri_bsv_modules SymNumReviewBSV {mkModZeroCheck mkAbsBitIdx mkSignedMinCmp mkFiniteLoopRec mkGuardedBranch mkDeepAltMinMax mkLogSignedDiv mkSatSignedDiff mkSymExpSmall mkNegConstParamDiv mkNestedDivParam}
+foreach m {mkModZeroCheck mkAbsBitIdx mkSignedMinCmp mkFiniteLoopRec mkGuardedBranch mkDeepAltMinMax mkLogSignedDiv mkSatSignedDiff mkSymExpSmall mkNegConstParamDiv mkNestedDivParam} {
+    elaborate_verilog_defaults_pass $m
+}
+if { $vtest == 1 } {
+    find_n_warning SymNumReviewBSV.bsv.bsc-vcomp-out G0010 0
+    find_n_warning SymNumReviewBSV.bsv.bsc-vcomp-out G0036 0
+    find_n_warning SymNumReviewBSV.bsv.bsc-vcomp-out G0117 0
+    # Verify $clog2(div(10 - w, 2)) uses localparam helpers, never 64-bit wire nets.
+    find_n_strings mkLogSignedDiv.v "localparam" 2
+    find_n_strings mkLogSignedDiv.v {wire \[63} 0
+}
+erase SymNumReviewBSV.bo
+compile_verilog_pass SymNumReviewBSV.bsv "" "-sat-stp"
+if { $vtest == 1 } {
+    find_n_warning SymNumReviewBSV.bsv.bsc-vcomp-out G0010 0
+    find_n_warning SymNumReviewBSV.bsv.bsc-vcomp-out G0036 0
+    find_n_warning SymNumReviewBSV.bsv.bsc-vcomp-out G0117 0
+}
+
+# Signed division joint INT_MIN / -1 overflow guard preserves INT_MIN / 2.
+test_c_veri_bsv_modules IntMinDivBSV {mkIntMinDiv}
+elaborate_verilog_defaults_pass mkIntMinDiv

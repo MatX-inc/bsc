@@ -65,7 +65,8 @@ data QState = QState {
     -- to avoid creating new ids for the exprs which already have ids
     -- (defs marked NoCSE are not added to this map).
     -- Keyed by localparam-ness so parameter helpers never reuse wire defs.
-    rlookup  :: M.Map (AExpr,AType,Bool) AId
+    rlookup  :: M.Map (AExpr,AType,Bool) AId,
+    qs_localParams :: S.Set AId
   }
 
 -- Monad type
@@ -81,8 +82,11 @@ addDef newdef@(ADef i t e p) = do
            let rlm1 = if (defPropsHasNoCSE p)
                       then rlm
                       else M.insert (e,t,defPropsIsLocalParam p) i rlm
+               lps1 = if defPropsIsLocalParam p
+                      then S.insert i (qs_localParams state)
+                      else qs_localParams state
            when debug $ traceM("VeriQ adding: " ++ ppReadable newdef)
-           put state{defs = (newdef:olddefs), rlookup = rlm1 }
+           put state{defs = (newdef:olddefs), rlookup = rlm1, qs_localParams = lps1 }
 
 
 -- Generates a new Id from the Expression to give to it
@@ -134,7 +138,8 @@ aVeriQuirks flags pkg =
                 qs_inParam = False,
                 uniqueId = 1,
                 defs = [],
-                rlookup = M.empty
+                rlookup = M.empty,
+                qs_localParams = S.empty
                    }
 
         action =
@@ -170,11 +175,13 @@ aQDef (ADef i t e p) = do
 -- whose parameters become expressions in the module body.
 aQInst :: Bool -> AVInst -> QQState AVInst
 aQInst inlinedReg avi = do
+  lps <- gets qs_localParams
   let isParamConst (ASInt {})   = True
       isParamConst (ASReal {})  = True
       isParamConst (ASStr {})   = True
       isParamConst (ASAny {})   = True
       isParamConst (ASParam {}) = True
+      isParamConst (ASDef _ i)  = S.member i lps
       isParamConst (AFunCall _ _ fn False es) | fn == clog2FunName = all isParamConst es
       isParamConst (APrim _ _ _ es) = all isParamConst es
       isParamConst _            = False
@@ -479,7 +486,16 @@ aQExp top (APrim aid t PrimConcat es) = do
 aQExp top (APrim aid t p es)       = mapM (aQExp False) es >>= return . APrim aid t p
 aQExp top (AMethCall t i m es)     = mapM (aQExp False) es >>= return . AMethCall t i m
 aQExp top (ANoInlineFunCall t i f es)      = mapM (aQExp False) es >>= return . ANoInlineFunCall t i f
-aQExp top (AFunCall t i f isC es)  = mapM (aQExp False) es >>= return . AFunCall t i f isC
+aQExp top (AFunCall t i f isC es)
+    | not isC && f == clog2FunName = do
+        prev <- gets qs_inParam
+        st <- get
+        put st { qs_inParam = True }
+        es' <- mapM (aQExp False) es
+        st' <- get
+        put st' { qs_inParam = prev }
+        return (AFunCall t i f isC es')
+    | otherwise = mapM (aQExp False) es >>= return . AFunCall t i f isC
 aQExp top (ATuple t es)            = do
     es' <- mapM (aQExp False) es
     return (ATuple t es')

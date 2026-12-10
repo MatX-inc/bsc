@@ -1406,6 +1406,8 @@ sizeToAExpr (SizeMin a b) =
     let ea = sizeToAExpr a
         eb = sizeToAExpr b
     in  APrim defaultAId aTSize PrimIf [APrim defaultAId aTBool PrimULT [ea, eb], ea, eb]
+sizeToAExpr s@(SizeIDiv _ _ _) =
+    internalError ("ASyntax.sizeToAExpr: unexpected value-level SizeIDiv: " ++ ppReadable s)
 
 aExprToSizeExpr :: AExpr -> Maybe ASize
 aExprToSizeExpr = aExprToSizeExprCore Nothing (const Nothing)

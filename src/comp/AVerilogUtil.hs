@@ -1243,6 +1243,8 @@ sizeToVExpr (SizeMin a b) =
     let va = sizeToVExpr a
         vb = sizeToVExpr b
     in VEIf (mkVEOp va VULE vb) va vb
+sizeToVExpr s@(SizeIDiv _ _ _) =
+    internalError ("AVerilogUtil.sizeToVExpr: unexpected value-level SizeIDiv: " ++ ppReadable s)
 
 -- The range [n-1:0] of a value of n bits. Unlike vSize, which gives no
 -- range for a single bit, this always gives a range, as needed for a

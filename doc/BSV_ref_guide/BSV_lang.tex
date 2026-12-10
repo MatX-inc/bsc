@@ -3329,9 +3329,12 @@ The following can be used in a size-parameterized synthesized module:
   for example \te{k} in \te{Add\#(1, k, w)} is \te{w - 1};
 \item expressions that use the value of a size parameter, such as
   \te{fromInteger(valueOf(w))}, in ring arithmetic (\te{+}, \te{-},
-  \te{*}), constants and register initial values.  To compare a size
-  parameter at run time in hardware, convert it to a bit vector first,
-  for example \te{Bit\#(32) wv = fromInteger(valueOf(w));};
+  \te{*}), integer division and remainder (\te{div}, \te{mod}, \te{quot},
+  \te{rem}, \te{/}, \te{\%}, recording a non-zero divisor requirement),
+  \te{min}/\te{max}/\te{abs}/\te{signum}/\te{compare}, hardware
+  \te{Integer} comparisons (\te{==}, \te{!=}, \te{<}, \te{<=}, \te{>},
+  \te{>=}), constants, conditional expressions and actions, rule guards,
+  and register initial values;
 \item rule and method conditions that compare values of symbolic width;
 \item instantiating other size-parameterized synthesized modules at sizes
   that are expressions over the size parameters.
@@ -3369,10 +3372,8 @@ size-parameterized modules:
   \te{k2} in \te{Add\#(k1, k2, w)};
 \item elaboration-time expressions and decisions that depend on the value
   of a size parameter unless determined by the module's provisos (error
-  G0142): any \te{Integer} comparison (\te{==}, \te{<}, \te{<=}, etc.) on
-  \te{valueOf(w)}, runtime \te{Integer} \te{div}/\te{mod}/\te{quot}/\te{rem}
-  over \te{valueOf(w)} (use \te{valueOf(TDiv\#(...))} or convert to
-  \te{Bit\#(k)} first), \te{String} formatting of \te{valueOf(w)}, a
+  G0142): \te{String} formatting of \te{valueOf(w)}, compile-time lists or
+  strings (such as \te{messageM}), conditional module instantiation, a
   static \te{for} loop whose bound depends on \te{valueOf(w)}, or a
   \te{Vector\#(w, Reg\#(t))} of state.  As with the \te{parameter}
   keyword (Section \ref{sec-module-decl}), such structural decisions are

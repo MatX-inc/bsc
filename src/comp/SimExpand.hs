@@ -30,7 +30,8 @@ import Prim (PrimOp(..))
 
 import PreStrings (sSigned, sUnsigned)
 import PreIds (idDefaultClock, idDefaultReset, idInteger)
-import Id (Id, mkId,
+import Id (Id, IdProp(IdP_keepEvenUnused), mkId, hasIdProp, isKeepId,
+           isFire,
            setSignedId, getIdString, getIdFString, unQualId, isRdyId,
            getIdBaseString, getIdQualString, setIdQualString, emptyId,
            mkIdTempReturn)
@@ -2883,9 +2884,58 @@ specializeABinModInfo spec_name ps vals abi =
                           M.map (\(predE, ruses) -> (specExpr predE, specRuleUses ruses))
                                 (asi_rule_uses_map asi0)
                     }
-    in  abi { abmi_apkg       = apkg'
+        useCondExprs (UseCond te fe eqm neqm) =
+            S.toList te ++ S.toList fe ++ M.keys eqm ++ M.keys neqm
+        uuExprs (UUAction act) = findAExprs (:[]) act
+        uuExprs (UUExpr e uc)  = e : useCondExprs uc
+        euExprs (mus, fus) =
+            concat [ e : useCondExprs uc
+                   | m <- M.elems mus, em <- M.elems m, (e, uc) <- M.toList em ] ++
+            concat [ e : useCondExprs uc
+                   | em <- M.elems fus, (e, uc) <- M.toList em ]
+        auExprs (mus, fus) =
+            concat [ findAExprs (:[]) acts | m <- M.elems mus, acts <- M.elems m ] ++
+            concat [ findAExprs (:[]) acts | acts <- M.elems fus ]
+        ruExprs (RuleUses pus rus wus) = euExprs pus ++ euExprs rus ++ auExprs wus
+        schedExprs =
+            concat [ uuExprs uu | uul <- M.elems (asi_method_uses_map asi'), (uu, _) <- uul ] ++
+            concat [ predE : ruExprs ruses | (predE, ruses) <- M.elems (asi_rule_uses_map asi') ]
+        apkg'' = pruneDeadSpecDefs schedExprs apkg'
+    in  abi { abmi_apkg       = apkg''
             , abmi_aschedinfo = asi'
             }
+
+-- Prune local defs made unreachable when specialization folds symbolic
+-- PrimIf branches (e.g., guarded `(w == 1) ? 0 : quot(8, w - 1)` at w = 1),
+-- while retaining every def referenced by rules, interfaces, instances,
+-- clocks/resets, proofs, and specialized schedule info.
+pruneDeadSpecDefs :: [AExpr] -> APackage -> APackage
+pruneDeadSpecDefs extraRootExprs apkg =
+    let defs = apkg_local_defs apkg
+        exprRefs (ASDef _ i) = [i]
+        exprRefs e           = concatMap exprRefs (aExprSubExprs e)
+        defRefMap = M.fromList [ (i, exprRefs e) | ADef i _ e _ <- defs ]
+        rootExprs =
+            extraRootExprs ++
+            [ e | (_, cs) <- apkg_clock_domains apkg, AClock o g <- cs, e <- [o, g] ] ++
+            [ w | (_, AReset w) <- apkg_reset_list apkg ] ++
+            concatMap avi_iargs (apkg_state_instances apkg) ++
+            findAExprs (:[]) (apkg_rules apkg) ++
+            findAExprs (:[]) (apkg_interface apkg) ++
+            concat [ case po of { ProveEq e1 e2 -> [e1, e2]; ProveNotEq e1 e2 -> [e1, e2] }
+                   | (po, _) <- apkg_proof_obligations apkg ]
+        keepRoots =
+            [ i | ADef i _ _ _ <- defs
+                , hasIdProp i IdP_keepEvenUnused || isKeepId i || isFire i || isMethId i ]
+        initRoots = concatMap exprRefs rootExprs ++ keepRoots
+        go vis [] = vis
+        go vis (x:xs)
+          | S.member x vis = go vis xs
+          | otherwise =
+              let nxt = M.findWithDefault [] x defRefMap
+              in  go (S.insert x vis) (nxt ++ xs)
+        liveSet = go S.empty initRoots
+    in  apkg { apkg_local_defs = [ d | d@(ADef i _ _ _) <- defs, S.member i liveSet ] }
 
 -- Specialize a template APackage at concrete values for its size parameters.
 -- Local definitions are specialized once via a knot-tied lazy map (O(defs)),

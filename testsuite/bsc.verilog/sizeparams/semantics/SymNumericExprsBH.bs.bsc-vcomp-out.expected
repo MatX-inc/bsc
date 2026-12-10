@@ -1,0 +1,7 @@
+checking package dependencies
+compiling SymNumericExprsBH.bs
+code generation for mkSymNumBH starts
+Verilog file created: mkSymNumBH.v
+code generation for sysSymNumericExprsBH starts
+Verilog file created: sysSymNumericExprsBH.v
+All packages are up to date.
