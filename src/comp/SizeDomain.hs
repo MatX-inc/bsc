@@ -1048,10 +1048,26 @@ aSizeIntermReqs sd pos = go
         let w = opWidthOf dstSz
             signed = not (isNonNeg a && isPos b)
             -- Guard signed INT_MIN / -1 overflow (quotient +2^(w-1) overflows signed w bits).
+            -- When b is statically -1, tighten a >= -(2^(w-1) - 1) directly; when b may be -1
+            -- but is not fixed to -1, emit the exact joint condition not(a == INT_MIN && b == -1)
+            -- so valid specializations like INT_MIN / 2 are preserved.
             aReqs
               | signed && (kind == IDiv || kind == IQuot) && mayBeNegOne b =
                   let maxS = (1 `shiftL` fromInteger (w - 1)) - 1
-                  in  boundReqRange w (-maxS) maxS a
+                      minS = -(maxS + 1)
+                  in  if decideCmp sd CmpEQ b (SizeConst (-1)) == Just True
+                        then boundReqRange w (-maxS) maxS a
+                        else let mayBeMinS = case evalItv sd a of
+                                               Itv (Just lo) _ -> lo <= minS
+                                               _               -> True
+                                 jointGuard =
+                                     [ SizeReq
+                                         (sizeMax (normSizeExpr (a - SizeConst minS))
+                                                  (sizeMax (normSizeExpr (b + SizeConst 1))
+                                                           (normSizeExpr (SizeConst (-1) - b))))
+                                         (SizeConst 1) pos (SRIntermWidth w)
+                                     | mayBeMinS ]
+                             in  boundReq w True a ++ jointGuard
               | otherwise = boundReq w signed a
         in  aReqs ++ boundReq w signed b ++
             go (SizeConst w) a ++ go (SizeConst w) b

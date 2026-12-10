@@ -298,3 +298,7 @@ if { $vtest == 1 } {
     find_n_warning SymNumReviewBSV.bsv.bsc-vcomp-out G0036 0
     find_n_warning SymNumReviewBSV.bsv.bsc-vcomp-out G0117 0
 }
+
+# Signed division joint INT_MIN / -1 overflow guard preserves INT_MIN / 2.
+test_c_veri_bsv_modules IntMinDivBSV {mkIntMinDiv}
+elaborate_verilog_defaults_pass mkIntMinDiv

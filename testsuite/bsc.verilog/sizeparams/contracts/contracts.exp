@@ -142,3 +142,4 @@ compile_verilog_fail_error_output BadSymDivZeroBSV.bsv G0140 1 sysBadDivBitSel8 
 compile_verilog_fail_error_output BadSymDivZeroBSV.bsv G0140 1 sysBadMinDivNeg1 "" sysBadMinDivNeg1.bsc-vcomp-out.expected
 compile_verilog_fail_error_output BadSymDivZeroBSV.bsv G0142 1 mkBadSymRules "" mkBadSymRules.bsc-vcomp-out.expected
 compile_verilog_fail_error_output BadSymDivZeroBSV.bsv G0142 1 mkBadSymClock "" mkBadSymClock.bsc-vcomp-out.expected
+compile_verilog_fail_error BadIntMinDivNeg1BSV.bsv G0140 2 sysBadIntMinDivNeg1
