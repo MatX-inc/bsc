@@ -2,12 +2,13 @@ checking package dependencies
 compiling BadNonLocalGenRuleBSV.bsv
 code generation for mkBadNonLocalGenRule starts
 Error: "Vector.bs", line 1232, column 9: (G0143)
-  Joining replicated rules over a symbolic-length Vector with non-lane-local
-  state actions is currently not supported with synthesized size parameters
-  `n', `w'.
+  Joining actions or rules over a symbolic-length Vector with unsupported or
+  non-lane-local effects is currently not supported with synthesized size
+  parameters `n', `w'.
   
-  Replicated rules over symbolic-length Vectors currently require each lane i
-  to write only its own lane S[i] of a symbolic register array, or remove the
-  synthesize attribute so the module is specialized per call site.
+  Symbolic-length joinActions/joinRules currently require lane-local writes to
+  symbolic register arrays (and no cross-lane reads or scheduling pragmas in
+  joinRules), or remove the synthesize attribute so the module is specialized
+  per call site.
   During elaboration of `mkBadNonLocalGenRule' at "BadNonLocalGenRuleBSV.bsv",
   line 10, column 8.

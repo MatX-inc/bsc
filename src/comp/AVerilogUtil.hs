@@ -891,7 +891,7 @@ vXor e1 e2 = mkVEOp e1 VXor e2
 vExprC :: VConvtOpts -> AExpr -> VExpr
 vExprC _ (ASInt _ (ATBit _) (IntLit _ _ i)) = VEConst i
 vExprC vco e
-  | Just sz <- aExprToSizeExprIn (vco_size_params vco) e = sizeToVExpr sz
+  | Just sz <- aExprToSizeExprIn (S.union (vco_size_params vco) (vco_gen_vars vco)) e = sizeToVExpr sz
 vExprC vco e = dropLeadingZeroes (vExpr vco e)
 
 vNot :: VExpr -> VExpr

@@ -252,8 +252,6 @@ instance Bin AGenBlock where
     writeBytes (AGenStateArray nm k v l w ini clk rst qo di le en ds) = do
         putI 2; toBin nm; toBin k; toBin v; toBin l; toBin w; toBin ini
         toBin clk; toBin rst; toBin qo; toBin di; toBin le; toBin en; toBin ds
-    writeBytes (AGenRule rid v l st g val) = do
-        putI 3; toBin rid; toBin v; toBin l; toBin st; toBin g; toBin val
     readBytes = do
         i <- getI
         case i of
@@ -267,9 +265,6 @@ instance Bin AGenBlock where
                   ini <- fromBin; clk <- fromBin; rst <- fromBin
                   qo <- fromBin; di <- fromBin; le <- fromBin; en <- fromBin; ds <- fromBin
                   return (AGenStateArray nm k v l w ini clk rst qo di le en ds)
-          3 -> do rid <- fromBin; v <- fromBin; l <- fromBin
-                  st <- fromBin; g <- fromBin; val <- fromBin
-                  return (AGenRule rid v l st g val)
           n -> internalError ("GenABin.Bin(AGenBlock).readBytes: " ++ show n)
 
 -- ----------

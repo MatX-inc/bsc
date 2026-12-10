@@ -107,6 +107,7 @@ checkParams (inst, svar) =
 iSubst :: M.Map Id (IExpr a) -> IExpr a -> IExpr a
 iSubst m e = sub e
   where sub (IAps f ts es) = IAps (sub f) ts (map sub es)
+        sub (ILam i t b)   = ILam i t (sub b)
         sub d@(ICon i _) =
             case M.lookup i m of
             Nothing -> d
@@ -136,6 +137,7 @@ isConstIExpr (ICon _ (ICCon {} )) =
     -- Constructors should be turned into bits by now
     -- XXX check this!
     False
+isConstIExpr (IAps (ILam _ _ b) [] [rhs]) = isConstIExpr rhs && isConstIExpr b
 isConstIExpr (IAps f _ es) =
     -- application of acceptable operators on constant args is constant
     (isConstIExprFunc f && all isConstIExpr es)

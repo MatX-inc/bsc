@@ -86,7 +86,7 @@ import IStateLoc
 import IType(iTypeToSizeExpr)
 import ASize(ASize(..), IntDivKind(..), intDivKindName, SizeFact(..), SizeReq(..), SizeReason(..), LitKind(..),
              litKindName, litKindRange, minBits, showSizeReqCond, ppSizeReason,
-             concreteSize, toSizeLin, freeSizeVars, normSizeExpr,
+             concreteSize, isConcreteSize, toSizeLin, freeSizeVars, normSizeExpr,
              sizeDivNumerator, sizeIDiv, sizeLog2, sizeExp2, sizeMax, sizeMin)
 import GenWrapUtils(dropGenSuffixId)
 import LinForm(termsLF, constPartLF)
@@ -107,6 +107,7 @@ import GenFunc(decideIndexCmp, simplifySymIntCmp, expandMulForVar, refineBounded
                mkSizeBit32, mkZextToWidth, mkMaskedBitUpdateStatic,
                mkMaskedBitUpdateDyn, mkShiftInAt0Bits, mkShiftInAtNBits,
                inlineGenVarRefs, abstractGenVar, mkGenStateArrayVModInfo,
+               genBodyHasOnlyValidEffects, readsOnlyOwnLane,
                mkOneHotMaskExpr, extractOneHotIdx)
 import SizeParamSupport(SizePolyReason(..), sizePolyUnsupported)
 
@@ -1912,10 +1913,16 @@ handlePrim isMFix curClkRstn ns p ea@(IAps (ICon _ (ICPrim { primOp = PrimModule
 
 handlePrim isMFix curClkRstn ns p e_rs@(IAps (ICon _ (ICPrim { primOp = PrimAddRules })) _ [rs]) = do
         when doDebug $ traceM "handlePrim: PrimAddRules"
-        if isMFix then saveRules curClkRstn ns p e_rs
-         else iExpandRules curClkRstn ns p rs
-        -- just need to return ()
-        return (P p (icUndet itPrimUnit UNotUsed))
+        mGenCtx <- getGenModCtx
+        case mGenCtx of
+          Just _ -> do
+            sd <- getSizeDomain
+            errG (sizePolyUnsupported (getPosition ns) SPRSymVecState (sdParams sd))
+          Nothing -> do
+            if isMFix then saveRules curClkRstn ns p e_rs
+             else iExpandRules curClkRstn ns p rs
+            -- just need to return ()
+            return (P p (icUndet itPrimUnit UNotUsed))
 
 handlePrim isMFix (curClock, curReset) ns p ea@(ICon i (ICPrim { primOp = PrimCurrentClock })) = do
        when doDebug $ traceM "handlePrim: PrimCurrentClock"
@@ -1936,6 +1943,10 @@ handlePrim isMFix (curClock, curReset) ns p ea@(ICon i (ICPrim { primOp = PrimCu
 -- module fix: reorders, but does not handle mutually recursive bindings
 handlePrim isMFix curClkRstn ns p ea@(IAps (ICon _ (ICPrim { primOp = PrimModuleFix })) [t] [e]) = do
         when doDebug $ traceM "handlePrim: enter PrimModuleFix"
+        mGenCtx <- getGenModCtx
+        when (isJust mGenCtx) $ do
+            sd <- getSizeDomain
+            errG (sizePolyUnsupported (getPosition ns) SPRSymVecState (sdParams sd))
         showModProgress ns ("Attempting recursive module instantiation")
         let name = stateLocToId ns
         (ptr, ref) <- addHeapCell "prim-mod-fix" (HLoop (Just name))
@@ -2000,21 +2011,27 @@ handlePrim isMFix curClkRstn ns p
               return (P pAll (ICon primId (ICLazyArray arrTy outArr Nothing)))
           ICon arr_i (ICSymArray _ len _ genFn _) -> do
               sd <- getBranchSizeDomain
-              if len == SizeConst 0 || decideCmp sd CmpEQ len (SizeConst 0) == Just True
+              if len == SizeConst 0 || decideCmp sd CmpLE len (SizeConst 0) == Just True
                 then do
                   let arrTy = ITAp itPrimArray b_t
                       emptyArr = Array.listArray (0, -1) []
                   return (P p0 (ICon arr_i (ICLazyArray arrTy emptyArr Nothing)))
                 else do
+                  mOuter <- getGenModCtx
+                  when (isJust mOuter) $
+                      errG (sizePolyUnsupported pos SPRSymVecState (sdParams sd))
                   recordSizeReqG (SizeReq len (SizeConst 1) pos (SRTypeOp "replicateM"))
-                  let lamIv = mkId pos (mkFString "_sym_state_i")
-                  (P p1 laneIfc, gvId) <-
+                  lamIv <- allocFreshDynId pos "_sym_state_i_"
+                  (P p1 laneIfc, gvId, p1Free) <-
                       withGenLoopVar pos (SizeConst 0) (normSizeExpr (len - SizeConst 1)) $ \gvId ->
                         withGenModCtx (Just (gvId, lamIv, len)) $ do
                           let gvTok = ICon gvId (ICSize itInteger (SizeVar gvId))
                               modExpr = iAp f_e (iAp genFn gvTok)
-                          res <- iExpandModule isMFix curClkRstn ns p0 modExpr
-                          return (res, gvId)
+                          res@(P p1' _) <- iExpandModule isMFix curClkRstn ns p0 modExpr
+                          pFree <- predFreeOfSizeVar gvId p1'
+                          return (res, gvId, pFree)
+                  when (not p1Free) $
+                      errG (sizePolyUnsupported pos SPRSymVecState (sdParams sd))
                   laneIfc' <- abstractGenVar gvId lamIv laneIfc
                   fn_ref <- toHeap "sym-mapm-fn" (itInteger `itFun` b_t)
                                    (ILam lamIv itInteger laneIfc') Nothing
@@ -3246,15 +3263,45 @@ walkNF e =
                     upd (pConj p0 p) (ieOr e1' e2') (wsJoin ws1 ws2)
 
                 -- Parameterized generate-for pack/reduce: keep the genvar token
-                -- intact and walk the body (and optional init) with gvId registered
-                -- as a loop genvar so clock/reset wire sets propagate cleanly.
+                -- and let-bound shared subexpressions intact while walking the
+                -- body (and optional init) with gvId registered as a loop genvar.
                 IAps f@(ICon _ (ICPrim _ PrimGenPack)) ts [gvTok@(ICon gvId (ICSize _ (SizeVar _))), body] -> do
-                    (P pb body', ws) <- withExistingGenLoopVar gvId (walkNF body)
+                    let walkGenBody ge = do
+                            ge' <- peekHExpr S.empty ge
+                            case ge' of
+                              IAps (ILam lid ty inner) [] [rhs] -> do
+                                  (P pr rhs', wsR) <- walkNF rhs
+                                  (P pi' inner', wsI) <- walkGenBody inner
+                                  return (P (pConj pr pi') (IAps (ILam lid ty inner') [] [rhs']), wsJoin wsR wsI)
+                              _ -> walkNF ge
+                    (P pb body', ws) <- withExistingGenLoopVar gvId (walkGenBody body)
                     upd (pConj p0 pb) (IAps f ts [gvTok, body']) ws
 
-                IAps f@(ICon _ (ICPrim _ PrimGenReduce)) ts (opE : gvTok@(ICon gvId (ICSize _ (SizeVar _))) : rest) -> do
-                    (pRest, rest', ws) <- withExistingGenLoopVar gvId (walkList walkNF rest)
-                    upd (pConj p0 pRest) (IAps f ts (opE : gvTok : rest')) ws
+                IAps f@(ICon ci (ICPrim _ PrimGenReduce)) ts@(len_t : _) (opE : gvTok@(ICon gvId (ICSize _ (SizeVar _))) : body : rest) -> do
+                    let walkGenBody ge = do
+                            ge' <- peekHExpr S.empty ge
+                            case ge' of
+                              IAps (ILam lid ty inner) [] [rhs] -> do
+                                  (P pr rhs', wsR) <- walkNF rhs
+                                  (P pi' inner', wsI) <- walkGenBody inner
+                                  return (P (pConj pr pi') (IAps (ILam lid ty inner') [] [rhs']), wsJoin wsR wsI)
+                              _ -> walkNF ge
+                    (P pb0 body', wsB) <- withExistingGenLoopVar gvId (walkGenBody body)
+                    pb <- if null rest || pb0 == pTrue
+                            then return pb0
+                            else case iTypeToSizeExpr len_t of
+                                   Just lenSz -> do
+                                       sd <- getBranchSizeDomain
+                                       if decideCmp sd CmpLE (SizeConst 1) lenSz == Just True
+                                         then return pb0
+                                         else let pos = getIdPosition ci
+                                                  lePrim = ICon (mkId pos (mkFString "primIntegerLE"))
+                                                                (ICPrim (itInteger `itFun` itInteger `itFun` itBit1) PrimIntegerLE)
+                                                  ge1 = IAps lePrim [] [iMkLitAt pos itInteger 1, mkIntOrSize pos lenSz]
+                                              in  pIf ge1 pb0 pTrue
+                                   Nothing -> return pb0
+                    (pRest, rest', wsR) <- withExistingGenLoopVar gvId (walkList walkNF rest)
+                    upd (pConj p0 (pConj pb pRest)) (IAps f ts (opE : gvTok : body' : rest')) (wsJoin wsB wsR)
 
                 -- Dynamic bit-extract whose hi/lo depend on a bounded dynamic index
                 -- variable (from ICSymArray dynamic select) while slice width
@@ -3346,6 +3393,16 @@ walkNF e =
                                 (P p' e'', ws) <- evalNF rewritten
                                 upd (pConj p0 p') e'' ws
                             Nothing -> do
+                                let activeGenVars = S.intersection genVars (M.keysSet dynMap)
+                                when (not (S.null activeGenVars)) $
+                                  case (exprAsSymSize hi_p, exprAsSymSize lo_p, iTypeToSizeExpr t1) of
+                                    (Just hiSz, Just loSz, Just srcSz)
+                                      | not (S.disjoint (S.union (freeSizeVars hiSz) (freeSizeVars loSz)) activeGenVars) -> do
+                                          let pos = getIdPosition isel
+                                          recordSizeReqG (SizeReq loSz (SizeConst 0) pos SRExtractBounds)
+                                          recordSizeReqG (SizeReq hiSz loSz pos SRExtractBounds)
+                                          recordSizeReqG (SizeReq (normSizeExpr (srcSz - SizeConst 1)) hiSz pos SRExtractBounds)
+                                    _ -> return ()
                                 (p, es', ws) <- walkList walkNF [src_e, hi_e, lo_e]
                                 upd (pConj p0 p) (IAps f ts es') ws
 
@@ -4014,6 +4071,14 @@ evalHeap (ptr, ref) = do
                 let new_cell = HWHNF { hc_pexpr = pe'', hc_name = expr_name }
                 updHeapScoped "evalHeap-tuple" (ptr,ref) new_cell
                 return pe''
+            -- Keep PrimGenPack/PrimGenReduce bodies inline so genvar-scoped
+            -- subexpressions and hoisted local let-bindings never leak into
+            -- top-level heap cells / IDefs.
+            P _ (IAps (ICon _ (ICPrim _ op)) _ _)
+              | op == PrimGenPack || op == PrimGenReduce -> do
+                let new_cell = HWHNF { hc_pexpr = pe', hc_name = expr_name }
+                updHeapScoped "evalHeap-gen" (ptr,ref) new_cell
+                return pe'
             -- create IRefs for arguments of other potentially non-strict
             -- applications (e.g., ICCon) to prevent repeat evaluation later
             P p (IAps f ts as) -> do
@@ -5227,8 +5292,8 @@ conAp' _ (ICPrim _ PrimArrayJoinActions) f as = do
   when doDebug $ traceM ("conAp': PrimArrayJoinActions")
   doArrayJoinActions f as
 
-conAp' _ (ICPrim _ PrimGenPack) f as = bldApUH' "PrimGenPack" f as
-conAp' _ (ICPrim _ PrimGenReduce) f as = bldApUH' "PrimGenReduce" f as
+conAp' _ (ICPrim _ PrimGenPack) f as = return (pExpr (mkAp f as))
+conAp' _ (ICPrim _ PrimGenReduce) f as = return (pExpr (mkAp f as))
 
 conAp' sel_i sel_c@(ICPrim _ PrimArrayDynSelect) _
            as@(T elem_ty: T sz_t@(ITNum idx_sz): E arr_e: E idx_e: as') = do
@@ -6264,7 +6329,22 @@ doArrayAnyOrAll isAll f@(ICon ci _) (E arr_e : as) =
               Nothing -> do
                   setSizeDomain oldSD
                   setSymGenCache oldCache
-                  errG (sizePolyUnsupported pos SPRSymVecPack (sdParams oldSD))
+                  case sizeExprToIType len of
+                    Just len_t -> do
+                        mGen <- buildGenPack pos sdCur it1 (SizeConst 1) len_t len bitGenRef
+                        case mGen of
+                          Just (pPack, packedBits) ->
+                              let zLen = iMkLitAt pos (aitBit len_t) 0
+                                  resBit = if isAll
+                                           then iePrimEQ len_t packedBits (IAps icPrimInv [len_t] [zLen])
+                                           else ieNot (iePrimEQ len_t packedBits zLen)
+                              in  addPredG pPack $ evalAp "PrimArrayAnyOrAll-genfor" (toBool resBit) as
+                          Nothing -> do
+                              setSizeDomain oldSD
+                              setSymGenCache oldCache
+                              errG (sizePolyUnsupported pos SPRSymVecPack (sdParams oldSD))
+                    Nothing ->
+                        errG (sizePolyUnsupported pos SPRSymVecPack (sdParams oldSD))
     handleArr arr_e' =
         nfError (if isAll then "primArrayAll" else "primArrayAny") $ mkAp f [E arr_e']
 doArrayAnyOrAll _ f as = internalError ("IExpand.doArrayAnyOrAll: " ++ ppReadable (f, as))
@@ -6374,19 +6454,7 @@ reduceSymBool depth pos sd len mBitGenRef testI isAll pElem elemW0 = do
                                  then iePrimEQ len_t packedBits (IAps icPrimInv [len_t] [zLen])
                                  else ieNot (iePrimEQ len_t packedBits zLen)
                     in  return (Just (pPack, resBit, reqs))
-                Nothing ->
-                    case mBitGenRef of
-                      Nothing -> return Nothing
-                      Just bitGenRef -> do
-                          mGen <- buildGenPack pos sd it1 (SizeConst 1) len_t len bitGenRef
-                          case mGen of
-                            Just (pPack, packedBits) ->
-                                let zLen = iMkLitAt pos (aitBit len_t) 0
-                                    resBit = if isAll
-                                             then iePrimEQ len_t packedBits (IAps icPrimInv [len_t] [zLen])
-                                             else ieNot (iePrimEQ len_t packedBits zLen)
-                                in  return (Just (pPack, resBit, []))
-                            Nothing -> return Nothing
+                Nothing -> return Nothing
           Nothing -> return Nothing
 
 doArrayLength :: HExpr -> [Arg] -> G PExpr
@@ -7577,6 +7645,7 @@ instance HeapToDef HDef where
 
 instance HeapToDef HExpr where
     collPtrs (IAps f ts es) m = collPtrs (f:es) m
+    collPtrs (ILam _ _ e) m   = collPtrs e m
 --    collPtrs (ICon _ (ICStateVar { iVar = iv })) m = collPtrs iv m
     collPtrs (ICon _ (ICLazyArray _ arr _)) m =
         let elem_ty = (undefined :: IType)
@@ -7597,7 +7666,8 @@ instance HeapToDef HExpr where
                 e -> internalError ("collPtrs: " ++ ppReadable e)
     collPtrs e m = internalError ("collPtrs: " ++ ppReadable e)
 
-    hToDef m (IAps f ts es) = IAps f ts (hToDef m es)
+    hToDef m (IAps f ts es) = IAps (hToDef m f) ts (hToDef m es)
+    hToDef m (ILam i t e)   = ILam i t (hToDef m e)
     hToDef m (ICon i ic@(ICStateVar { })) = ICon i (ic { iVar = hToDef m (iVar ic) })
     hToDef m (ICon i (ICLazyArray arr_ty arr u)) =
         case u of
@@ -8327,12 +8397,13 @@ evalSymGenApp pos elem_t genFn idxSz =
               scoped  <- getScopedDynVars
               bfs     <- getBranchFacts
               sd      <- getSizeDomain
+              genVars <- getGenLoopVars
               let relVars = S.union (freeSizeVars idxSz') scoped
                   bndsKey = [ (v, lo, hi)
                             | v <- S.toList relVars
                             , Just (_, lo, hi) <- [M.lookup v dynMap]
                             ]
-                  key     = (genPtr, idxSz', bndsKey, bfs ++ sdFacts sd)
+                  key     = (genPtr, idxSz', bndsKey, bfs ++ sdFacts sd, S.toList genVars)
               cache <- getSymGenCache
               case M.lookup key cache of
                 Just cachedRef -> return cachedRef
@@ -8658,8 +8729,9 @@ lowerDynSizeToIExpr pos dst_t sz0 = do
               SizeVar v ->
                   case M.lookup v dynMap of
                     Just (Just (idxRef, idxW), _, _) -> return (resizeHw idxRef idxW t)
-                    Just (Nothing, _, _) ->
-                        internalError ("IExpand.lowerDynSizeToIExpr: unbound gen idx var " ++ ppReadable v)
+                    Just (Nothing, _, _) -> do
+                        sd <- getSizeDomain
+                        errG (sizePolyUnsupported pos SPRSymVecPack (sdParams sd))
                     Nothing ->
                         return (ICon (mkSizeId pos) (ICSize (aitBit t) (SizeVar v)))
               SizeAdd a b -> do
@@ -8920,21 +8992,30 @@ icPrimExtractAt pos = ICon (mkId pos (mkFString "primExtractInternal")) (ICPrim 
 buildGenPack :: Position -> SizeDomain -> IType -> ASize -> IType -> ASize -> HExpr
              -> G (Maybe (HPred, HExpr))
 buildGenPack pos sd sa_t saSz vsz_t len genFn
-  | len == SizeConst 0 || decideCmp sd CmpEQ len (SizeConst 0) == Just True =
+  | len == SizeConst 0 || decideCmp sd CmpLE len (SizeConst 0) == Just True ||
+    saSz == SizeConst 0 || decideCmp sd CmpLE saSz (SizeConst 0) == Just True =
       return (Just (pTrue, iMkLitAt pos (aitBit vsz_t) 0))
-  | otherwise =
-      case sizeExprToIType len of
-        Nothing -> return Nothing
-        Just lenT -> do
-            recordSizeReqG (SizeReq len (SizeConst 1) pos (SRTypeOp "pack"))
-            withGenLoopVar pos (SizeConst 0) (normSizeExpr (len - SizeConst 1)) $ \gvId -> do
-                let gvTok = ICon gvId (ICSize itInteger (SizeVar gvId))
-                (P pBody bodyNF, _ws) <- evalNF (iAp genFn gvTok)
-                bodyClean <- inlineGenVarRefs gvId bodyNF
-                pFree <- predFreeOfSizeVar gvId pBody
-                if not pFree
-                  then return Nothing
-                  else return (Just (pBody, IAps icPrimGenPack [lenT, sa_t, vsz_t] [gvTok, bodyClean]))
+  | otherwise = do
+      genVars <- getGenLoopVars
+      dynMap  <- getDynInts
+      if not (S.null genVars) || any (\(mHw, _, _) -> isNothing mHw) (M.elems dynMap)
+        then return Nothing
+        else case sizeExprToIType len of
+          Nothing -> return Nothing
+          Just lenT -> do
+              recordSizeReqG (SizeReq len (SizeConst 1) pos (SRTypeOp "pack"))
+              when (not (isConcreteSize saSz)) $
+                  recordSizeReqG (SizeReq saSz (SizeConst 1) pos (SRNonZeroWidth "element width"))
+              withGenLoopVar pos (SizeConst 0) (normSizeExpr (len - SizeConst 1)) $ \gvId -> do
+                  let gvTok = ICon gvId (ICSize itInteger (SizeVar gvId))
+                  (P pBody bodyNF, _ws) <- evalNF (iAp genFn gvTok)
+                  pFree <- predFreeOfSizeVar gvId pBody
+                  okEff <- genBodyHasOnlyValidEffects gvId bodyNF
+                  if not (pFree && okEff)
+                    then return Nothing
+                    else do
+                      bodyClean <- inlineGenVarRefs gvId bodyNF
+                      return (Just (pBody, IAps icPrimGenPack [lenT, sa_t, vsz_t] [gvTok, bodyClean]))
 
 -- Unwrap a supported fold element type (`Bit w`, `Bool`, `UInt w`, `Int w`)
 -- into `(bitWidthType, toBitFn, fromBitFn)`.
@@ -8960,9 +9041,9 @@ probeReduceOp pos w_t toBitFn fromBitFn f_e = do
         pA  = ICon idA (ICModParam (aitBit w_t))
         pB  = ICon idB (ICModParam (aitBit w_t))
         probeExpr = toBitFn (iAp (iAp f_e (fromBitFn pA)) (fromBitFn pB))
-    oldSD <- getSizeDomain
+    oldSD    <- getSizeDomain
+    oldCache <- getSymGenCache
     (P pRes resNF, _) <- evalNF probeExpr
-    setSizeDomain oldSD
     res <- peekHExpr S.empty resNF
     let isProbe x = do
             x' <- peekHExpr S.empty x
@@ -8974,7 +9055,7 @@ probeReduceOp pos w_t toBitFn fromBitFn f_e = do
             my <- isProbe y
             return ((mx == Just idA && my == Just idB) ||
                     (mx == Just idB && my == Just idA))
-    if pRes /= pTrue
+    mOp <- if pRes /= pTrue
       then return Nothing
       else case res of
         IAps (ICon _ (ICPrim _ PrimAdd)) _ [x, y] ->
@@ -8999,6 +9080,12 @@ probeReduceOp pos w_t toBitFn fromBitFn f_e = do
                   return (if ok1 && ok2 then Just AGenRedXor else Nothing)
               _ -> return Nothing
         _ -> return Nothing
+    case mOp of
+      Nothing -> do
+          setSizeDomain oldSD
+          setSymGenCache oldCache
+          return Nothing
+      Just _ -> return mOp
 
 -- Lower symbolic-length `fold`/`foldl`/`foldr`/`foldl1`/`foldr1` over
 -- associative hardware ops (`+`, `|`, `&`, `^`, `||`, `&&`) into `PrimGenReduce`.
@@ -9035,48 +9122,84 @@ doArrayFold hasInit isRight f@(ICon ci _) args0 = do
 
     handleFold pos a_t b_t f_e mInit as (ICon _ (ICSymArray _ len _ genFn _)) = do
         sd <- getBranchSizeDomain
-        if len == SizeConst 0 || decideCmp sd CmpEQ len (SizeConst 0) == Just True
+        if len == SizeConst 0 || decideCmp sd CmpLE len (SizeConst 0) == Just True
           then case mInit of
                  Just init_e -> evalAp "PrimArrayFold-empty" init_e as
                  Nothing     -> errG (pos, EGeneric ("Cannot fold an empty symbolic vector"))
           else if a_t /= b_t
           then errG (sizePolyUnsupported pos SPRSymVecFold (sdParams sd))
-          else case (unpackFoldType a_t, sizeExprToIType len) of
-                 (Just (w_t, toBitFn, fromBitFn), Just lenT)
-                   | w_t == ITNum 0 ->
-                       evalAp "PrimArrayFold-zero-width" (fromBitFn (iMkLitAt pos itBit0 0)) as
-                   | otherwise -> do
-                       mOp <- probeReduceOp pos w_t toBitFn fromBitFn f_e
-                       case mOp of
-                         Nothing -> errG (sizePolyUnsupported pos SPRSymVecFold (sdParams sd))
-                         Just redOp -> do
-                             unless (isJust mInit) $
-                               recordSizeReqG (SizeReq len (SizeConst 1) pos (SRTypeOp "fold"))
-                             let opLit = iMkLitAt pos itInteger (genReduceOpToInt redOp)
-                             mBody <- withGenLoopVar pos (SizeConst 0) (normSizeExpr (len - SizeConst 1)) $ \gvId -> do
-                                 let gvTok = ICon gvId (ICSize itInteger (SizeVar gvId))
-                                 (P pBody bodyNF, _) <- evalNF (toBitFn (iAp genFn gvTok))
-                                 bodyClean <- inlineGenVarRefs gvId bodyNF
-                                 pFree <- predFreeOfSizeVar gvId pBody
-                                 if not pFree
-                                   then return Nothing
-                                   else return (Just (pBody, gvTok, bodyClean))
-                             case mBody of
-                               Nothing -> errG (sizePolyUnsupported pos SPRSymVecFold (sdParams sd))
-                               Just (pBody, gvTok, bodyClean) ->
-                                   case mInit of
-                                     Just init_e -> do
-                                         (P pInit initNF, _) <- evalNF (toBitFn init_e)
-                                         let redE = IAps icPrimGenReduceInit [lenT, w_t]
-                                                         [opLit, gvTok, bodyClean, initNF]
-                                         addPredG (pConj pBody pInit) $
-                                           evalAp "PrimArrayFold-genfor" (fromBitFn redE) as
-                                     Nothing -> do
-                                         let redE = IAps icPrimGenReduce [lenT, w_t]
-                                                         [opLit, gvTok, bodyClean]
-                                         addPredG pBody $
-                                           evalAp "PrimArrayFold1-genfor" (fromBitFn redE) as
-                 _ -> errG (sizePolyUnsupported pos SPRSymVecFold (sdParams sd))
+          else do
+            genVars <- getGenLoopVars
+            dynMap  <- getDynInts
+            let hasOuterGenOrProbe =
+                    not (S.null genVars) || any (\(mHw, _, _) -> isNothing mHw) (M.elems dynMap)
+            case (unpackFoldType a_t, sizeExprToIType len) of
+              (Just (w_t, toBitFn, fromBitFn), Just lenT)
+                | w_t == ITNum 0 -> do
+                    unless (isJust mInit) $
+                        recordSizeReqG (SizeReq len (SizeConst 1) pos (SRTypeOp "fold"))
+                    case mInit of
+                      Just init_e -> do
+                          (P pInit _, _) <- evalNF init_e
+                          addPredG pInit $
+                            evalAp "PrimArrayFold-zero-width" (fromBitFn (iMkLitAt pos itBit0 0)) as
+                      Nothing ->
+                          evalAp "PrimArrayFold-zero-width" (fromBitFn (iMkLitAt pos itBit0 0)) as
+                | hasOuterGenOrProbe ->
+                    errG (sizePolyUnsupported pos SPRSymVecFold (sdParams sd))
+                | otherwise -> do
+                    oldSD    <- getSizeDomain
+                    oldCache <- getSymGenCache
+                    mOp <- probeReduceOp pos w_t toBitFn fromBitFn f_e
+                    case mOp of
+                      Nothing -> do
+                          setSizeDomain oldSD
+                          setSymGenCache oldCache
+                          errG (sizePolyUnsupported pos SPRSymVecFold (sdParams sd))
+                      Just redOp -> do
+                          unless (isJust mInit) $
+                            recordSizeReqG (SizeReq len (SizeConst 1) pos (SRTypeOp "fold"))
+                          case iTypeToSizeExpr w_t of
+                            Just wSz | not (isConcreteSize wSz) ->
+                                recordSizeReqG (SizeReq wSz (SizeConst 1) pos (SRNonZeroWidth "element width"))
+                            _ -> return ()
+                          let opLit = iMkLitAt pos itInteger (genReduceOpToInt redOp)
+                          mBody <- withGenLoopVar pos (SizeConst 0) (normSizeExpr (len - SizeConst 1)) $ \gvId -> do
+                              let gvTok = ICon gvId (ICSize itInteger (SizeVar gvId))
+                              (P pBody bodyNF, _) <- evalNF (toBitFn (iAp genFn gvTok))
+                              pFree <- predFreeOfSizeVar gvId pBody
+                              okEff <- genBodyHasOnlyValidEffects gvId bodyNF
+                              if not (pFree && okEff)
+                                then return Nothing
+                                else do
+                                  bodyClean <- inlineGenVarRefs gvId bodyNF
+                                  return (Just (pBody, gvTok, bodyClean))
+                          case mBody of
+                            Nothing -> do
+                                setSizeDomain oldSD
+                                setSymGenCache oldCache
+                                errG (sizePolyUnsupported pos SPRSymVecFold (sdParams sd))
+                            Just (pBody, gvTok, bodyClean) ->
+                                case mInit of
+                                  Just init_e -> do
+                                      (P pInit initNF, _) <- evalNF (toBitFn init_e)
+                                      pBodyG <-
+                                          if pBody == pTrue || decideCmp sd CmpLE (SizeConst 1) len == Just True
+                                            then return pBody
+                                            else let lePrim = ICon (mkId pos (mkFString "primIntegerLE"))
+                                                                   (ICPrim (itInteger `itFun` itInteger `itFun` itBit1) PrimIntegerLE)
+                                                     ge1 = IAps lePrim [] [iMkLitAt pos itInteger 1, mkIntOrSize pos len]
+                                                 in  pIf ge1 pBody pTrue
+                                      let redE = IAps icPrimGenReduceInit [lenT, w_t]
+                                                      [opLit, gvTok, bodyClean, initNF]
+                                      addPredG (pConj pBodyG pInit) $
+                                        evalAp "PrimArrayFold-genfor" (fromBitFn redE) as
+                                  Nothing -> do
+                                      let redE = IAps icPrimGenReduce [lenT, w_t]
+                                                      [opLit, gvTok, bodyClean]
+                                      addPredG pBody $
+                                        evalAp "PrimArrayFold1-genfor" (fromBitFn redE) as
+              _ -> errG (sizePolyUnsupported pos SPRSymVecFold (sdParams sd))
 
     handleFold _ _ _ _ _ _ arr_e' =
         nfError "primArrayFold" arr_e'
@@ -9112,6 +9235,9 @@ handleGenVerilogState isImport mod_type _x vmi estr ns inst_id vargs es' port_in
                   Just totT -> do
                       let origInfo = vmi { vName = VName estr }
                       (es_final0, size_args0) <- checkAndLowerSizeParams inst_id estr origInfo vargs es'
+                      okEffs <- and <$> mapM (genBodyHasOnlyValidEffects gvId) es_final0
+                      when (not okEffs) $
+                          errG (sizePolyUnsupported pos SPRSymVecState (sdParams sd))
                       es_final <- mapM (inlineGenVarRefs gvId) es_final0
                       let aggName = genRegKindAggModName regKind
                           aggVmi  = mkGenStateArrayVModInfo aggName origInfo
@@ -9313,29 +9439,41 @@ buildAggRegWriteActions pos sd gvId len lenT rulePred writes = do
             if not (lrw_len w == len || decideCmp sd CmpEQ (lrw_len w) len == Just True)
             then return Nothing
             else do
-                valClean <- inlineGenVarRefs gvId (lrw_val w)
                 let effEn = ieAnd rulePred (lrw_guard w)
-                effClean <- inlineGenVarRefs gvId effEn
-                effFree <- exprFreeOfSizeVar gvId effClean
-                let packedLaneEn
-                      | isTrue effClean = allOnes
-                      | effFree = ieIf (aitBit lenT) effClean allOnes allZero
-                      | otherwise = IAps icPrimGenPack [lenT, it1, lenT] [gvTok, effClean]
-                mFusedDin <- packElemExpr (6 :: Int) pos sd (lrw_elemW w) (lrw_elemSz w) Nothing
-                                          gvId (SizeConst 0) (normSizeExpr (len - SizeConst 1))
-                                          len (lrw_totT w) pTrue valClean
-                packedDin <- case mFusedDin of
-                  Just (pF, fusedE, reqs) | pF == pTrue -> do
-                      mapM_ recordSizeReqG reqs
-                      return fusedE
-                  _ -> return (IAps icPrimGenPack [lenT, lrw_elemW w, lrw_totT w] [gvTok, valClean])
-                let svExpr = ICon (lrw_svId w) (ICStateVar (isv_type (lrw_sv w)) (lrw_sv w))
-                    call = IAps (lrw_writeSel w) [] [svExpr, packedDin, packedLaneEn]
-                    guardedCall
-                      | isTrue effClean = call
-                      | effFree = ieIf itAction effClean call icNoActions
-                      | otherwise = ieIf itAction (ieNot (iePrimEQ lenT packedLaneEn allZero)) call icNoActions
-                return (Just guardedCall)
+                okEffEn <- genBodyHasOnlyValidEffects gvId effEn
+                if not okEffEn
+                  then return Nothing
+                  else do
+                    effClean <- inlineGenVarRefs gvId effEn
+                    effFree <- exprFreeOfSizeVar gvId effClean
+                    let packedLaneEn
+                          | isTrue effClean = allOnes
+                          | effFree = ieIf (aitBit lenT) effClean allOnes allZero
+                          | otherwise = IAps icPrimGenPack [lenT, it1, lenT] [gvTok, effClean]
+                    mFusedDin <- packElemExpr (6 :: Int) pos sd (lrw_elemW w) (lrw_elemSz w) Nothing
+                                              gvId (SizeConst 0) (normSizeExpr (len - SizeConst 1))
+                                              len (lrw_totT w) pTrue (lrw_val w)
+                    mPackedDin <- case mFusedDin of
+                      Just (pF, fusedE, reqs) | pF == pTrue -> do
+                          mapM_ recordSizeReqG reqs
+                          return (Just fusedE)
+                      _ -> do
+                          okEffVal <- genBodyHasOnlyValidEffects gvId (lrw_val w)
+                          if not okEffVal
+                            then return Nothing
+                            else do
+                              valClean <- inlineGenVarRefs gvId (lrw_val w)
+                              return (Just (IAps icPrimGenPack [lenT, lrw_elemW w, lrw_totT w] [gvTok, valClean]))
+                    case mPackedDin of
+                      Nothing -> return Nothing
+                      Just packedDin -> do
+                          let svExpr = ICon (lrw_svId w) (ICStateVar (isv_type (lrw_sv w)) (lrw_sv w))
+                              call = IAps (lrw_writeSel w) [] [svExpr, packedDin, packedLaneEn]
+                              guardedCall
+                                | isTrue effClean = call
+                                | effFree = ieIf itAction effClean call icNoActions
+                                | otherwise = ieIf itAction (ieNot (iePrimEQ lenT packedLaneEn allZero)) call icNoActions
+                          return (Just guardedCall)
     mCalls <- mapM mkOne writes
     case sequence mCalls of
       Nothing    -> return Nothing
@@ -9354,31 +9492,40 @@ doArrayJoinActions f@(ICon ci _) (E arr_e : as) =
         evalAp "PrimArrayJoinActions-concrete" resE as
     handleJoin (ICon _ (ICSymArray _ len _ genFn _)) = do
         sd <- getBranchSizeDomain
-        if len == SizeConst 0 || decideCmp sd CmpEQ len (SizeConst 0) == Just True
+        if len == SizeConst 0 || decideCmp sd CmpLE len (SizeConst 0) == Just True
           then evalAp "PrimArrayJoinActions-empty" icNoActions as
-          else case sizeExprToIType len of
-                 Nothing -> errG (sizePolyUnsupported pos SPRSymVecState (sdParams sd))
-                 Just lenT -> do
-                     recordSizeReqG (SizeReq len (SizeConst 1) pos (SRTypeOp "joinActions"))
-                     mAct <- withGenLoopVar pos (SizeConst 0) (normSizeExpr (len - SizeConst 1)) $ \gvId -> do
-                         let gvTok = ICon gvId (ICSize itInteger (SizeVar gvId))
-                         (P pAct actNF, _) <- evalNF (iAp genFn gvTok)
-                         pFree <- predFreeOfSizeVar gvId pAct
-                         if not pFree
-                           then return Nothing
-                           else do
-                             let initBounds = M.singleton gvId (SizeConst 0, normSizeExpr (len - SizeConst 1))
-                             mWrites <- extractLaneRegWrites pos sd gvId initBounds (iTrueAt pos) actNF
-                             case mWrites of
-                               Nothing -> return Nothing
-                               Just wMap -> do
-                                   mAgg <- buildAggRegWriteActions pos sd gvId len lenT (iTrueAt pos) (M.elems wMap)
-                                   return (fmap (\a -> (pAct, a)) mAgg)
-                     case mAct of
-                       Just (pAct, aggAct) ->
-                           addPredG pAct $ evalAp "PrimArrayJoinActions-genfor" aggAct as
-                       Nothing ->
-                           errG (sizePolyUnsupported pos SPRSymVecState (sdParams sd))
+          else do
+            genVars <- getGenLoopVars
+            dynMap  <- getDynInts
+            let hasOuterGenOrProbe =
+                    not (S.null genVars) || any (\(mHw, _, _) -> isNothing mHw) (M.elems dynMap)
+            case sizeExprToIType len of
+              Just lenT | not hasOuterGenOrProbe -> do
+                  oldSD    <- getSizeDomain
+                  oldCache <- getSymGenCache
+                  recordSizeReqG (SizeReq len (SizeConst 1) pos (SRTypeOp "joinActions"))
+                  mAct <- withGenLoopVar pos (SizeConst 0) (normSizeExpr (len - SizeConst 1)) $ \gvId -> do
+                      let gvTok = ICon gvId (ICSize itInteger (SizeVar gvId))
+                      (P pAct actNF, _) <- evalNF (iAp genFn gvTok)
+                      pFree <- predFreeOfSizeVar gvId pAct
+                      if not pFree
+                        then return Nothing
+                        else do
+                          let initBounds = M.singleton gvId (SizeConst 0, normSizeExpr (len - SizeConst 1))
+                          mWrites <- extractLaneRegWrites pos sd gvId initBounds (iTrueAt pos) actNF
+                          case mWrites of
+                            Nothing -> return Nothing
+                            Just wMap -> do
+                                mAgg <- buildAggRegWriteActions pos sd gvId len lenT (iTrueAt pos) (M.elems wMap)
+                                return (fmap (\a -> (pAct, a)) mAgg)
+                  case mAct of
+                    Just (pAct, aggAct) ->
+                        addPredG pAct $ evalAp "PrimArrayJoinActions-genfor" aggAct as
+                    Nothing -> do
+                        setSizeDomain oldSD
+                        setSymGenCache oldCache
+                        errG (sizePolyUnsupported pos SPRSymVecGenRule (sdParams sd))
+              _ -> errG (sizePolyUnsupported pos SPRSymVecGenRule (sdParams sd))
     handleJoin arr_e' = nfError "primArrayJoinActions" $ mkAp f [E arr_e']
 doArrayJoinActions f as = internalError ("IExpand.doArrayJoinActions: " ++ ppReadable (f, as))
 
@@ -9404,103 +9551,126 @@ convGenArrayRules curClkRstn@(curClk, _) ns p0 pos arr_e = do
           foldM joinOne iREmpty rss
       ICon _ (ICSymArray _ len _ genFn _) -> do
           sd <- getBranchSizeDomain
-          if len == SizeConst 0 || decideCmp sd CmpEQ len (SizeConst 0) == Just True
+          if len == SizeConst 0 || decideCmp sd CmpLE len (SizeConst 0) == Just True
             then return iREmpty
-            else case sizeExprToIType len of
-                   Nothing -> errG (sizePolyUnsupported pos SPRSymVecGenRule (sdParams sd))
-                   Just lenT -> do
-                       recordSizeReqG (SizeReq len (SizeConst 1) pos (SRTypeOp "joinRules"))
-                       mRules <- withGenLoopVar pos (SizeConst 0) (normSizeExpr (len - SizeConst 1)) $ \gvId -> do
-                           let gvTok = ICon gvId (ICSize itInteger (SizeVar gvId))
-                               collectLaneRules rAccE = do
-                                   (_, P pR rExpr) <- evalUH rAccE
-                                   case rExpr of
-                                     ICon _ (ICPrim { primOp = PrimNoRules }) ->
-                                         return (Just (pR, []))
-                                     IAps (ICon _ (ICPrim { primOp = PrimAddSchedPragmas })) _ [_, inner] -> do
-                                         mIn <- collectLaneRules inner
-                                         return (fmap (\(pi, rs) -> (pConj pR pi, rs)) mIn)
-                                     IAps (ICon _ (ICPrim { primOp = PrimJoinRules })) _ [r1, r2] -> do
-                                         m1 <- collectLaneRules r1
-                                         m2 <- collectLaneRules r2
-                                         return (case (m1, m2) of
-                                                   (Just (p1, rs1), Just (p2, rs2)) ->
-                                                       Just (pConjs [pR, p1, p2], rs1 ++ rs2)
-                                                   _ -> Nothing)
-                                     IAps (ICon _ (ICPrim { primOp = PrimRule })) _ [str, rpsE, c, a] -> do
-                                         rpsE' <- peekHExpr S.empty rpsE
-                                         case rpsE' of
-                                           ICon _ (ICRuleAssert { iAsserts = rps }) ->
-                                               return (Just (pR, [(str, rps, c, a)]))
-                                           _ -> return Nothing
-                                     _ -> return Nothing
-                               processOne pR (str, rps, c, a) = do
-                                   (str', rpos) <- evalString str
-                                   (P pc cNF, _) <- evalNF c
-                                   (P pa aNF, _) <- evalNF a
-                                   let pAll = pConjs [pR, pc, pa]
-                                   pFree <- predFreeOfSizeVar gvId pAll
-                                   if not pFree
-                                     then return Nothing
-                                     else do
-                                       cClean <- inlineGenVarRefs gvId cNF
-                                       let initBounds = M.singleton gvId (SizeConst 0, normSizeExpr (len - SizeConst 1))
-                                       mWrites <- extractLaneRegWrites pos sd gvId initBounds (iTrueAt pos) aNF
-                                       case mWrites of
-                                         Nothing -> return Nothing
-                                         Just wMap -> do
-                                             mAgg <- buildAggRegWriteActions pos sd gvId len lenT cClean (M.elems wMap)
-                                             case mAgg of
-                                               Nothing -> return Nothing
-                                               Just aggBody -> do
-                                                   cFree <- exprFreeOfSizeVar gvId cClean
-                                                   let aggGuard
-                                                         | cFree = cClean
-                                                         | otherwise =
-                                                             let packedG = IAps icPrimGenPack [lenT, it1, lenT] [gvTok, cClean]
-                                                             in  ieNot (iePrimEQ lenT packedG (iMkLitAt pos (aitBit lenT) 0))
-                                                   return (Just (str', rpos, rps, pAll, aggGuard, aggBody))
-                           mCollected <- collectLaneRules (iAp genFn gvTok)
-                           case mCollected of
-                             Nothing -> return Nothing
-                             Just (pR, rawRules) -> do
-                                 resList <- mapM (processOne pR) rawRules
-                                 return (sequence resList)
-                       case mRules of
-                         Nothing -> errG (sizePolyUnsupported pos SPRSymVecGenRule (sdParams sd))
-                         Just [] -> return iREmpty
-                         Just builtRules -> do
-                             let finalizeOne (str', rpos, rps, pAll, aggGuard, aggBody) = do
-                                     let rId0 = stateLocAndNameToRuleId ns str' rpos
-                                         hide = hasRuleHide rps
-                                         rId  = if hide then setHideId rId0 else rId0
-                                         locId = setKeepId (mkId rpos (mkFString str'))
-                                     ns' <- newIStateLocForRule locId hide ns
-                                     showRuleProgress ns hide str' "Elaborating rule"
-                                     pushRuleSchedNameScope locId hide
-                                     (c', a', ws) <- evalRule (ns, hide, str') rps rId (pConj p' pAll) aggGuard aggBody
-                                     let ruleExpr = iePrimWhen itAction c' a'
-                                     chkClockDomain "rule" rId ws ruleExpr
-                                     chkResetDomain "rule" rId ws ruleExpr
-                                     (final_a, final_ws, final_rps) <-
-                                         case fixupActionWireSet curClk ws of
-                                           Just ws' -> return (a', ws', rps)
-                                           Nothing -> do
-                                               eWarning (getPosition rId, WRuleNoDefaultClock str')
-                                               return (icNoActions, ws, nub (RPnoWarn : rps))
-                                     let wp = wsToProps final_ws
-                                     showRuleProgress ns hide str' "Finished rule"
-                                     popRuleSchedNameScope
-                                     return (IRules [] [IRule rId final_rps str' wp c' final_a Nothing ns'])
-                             rss <- mapM finalizeOne builtRules
-                             flags <- getFlags
-                             let joinOne acc r = do
-                                     suf <- getNewRuleSuffix
-                                     let (suf', res, errs) = iRUnion flags suf acc r
-                                     updNewRuleSuffix suf'
-                                     deferErrors errs
-                                     return res
-                             foldM joinOne iREmpty rss
+            else do
+              genVars <- getGenLoopVars
+              dynMap  <- getDynInts
+              let hasOuterGenOrProbe =
+                      not (S.null genVars) || any (\(mHw, _, _) -> isNothing mHw) (M.elems dynMap)
+              case sizeExprToIType len of
+                Just lenT | not hasOuterGenOrProbe -> do
+                    oldSD    <- getSizeDomain
+                    oldCache <- getSymGenCache
+                    recordSizeReqG (SizeReq len (SizeConst 1) pos (SRTypeOp "joinRules"))
+                    mRules <- withGenLoopVar pos (SizeConst 0) (normSizeExpr (len - SizeConst 1)) $ \gvId -> do
+                        let gvTok = ICon gvId (ICSize itInteger (SizeVar gvId))
+                            collectLaneRules rAccE = do
+                                (_, P pR rExpr) <- evalUH rAccE
+                                case rExpr of
+                                  ICon _ (ICPrim { primOp = PrimNoRules }) ->
+                                      return (Just (pR, []))
+                                  IAps (ICon _ (ICPrim { primOp = PrimAddSchedPragmas })) _ [pragE, inner] -> do
+                                      pragE' <- peekHExpr S.empty pragE
+                                      case pragE' of
+                                        ICon _ (ICSchedPragmas { iPragmas = [] }) -> do
+                                            mIn <- collectLaneRules inner
+                                            return (fmap (\(pi', rs) -> (pConj pR pi', rs)) mIn)
+                                        _ -> return Nothing
+                                  IAps (ICon _ (ICPrim { primOp = PrimJoinRules })) _ [r1, r2] -> do
+                                      m1 <- collectLaneRules r1
+                                      m2 <- collectLaneRules r2
+                                      return (case (m1, m2) of
+                                                (Just (p1, rs1), Just (p2, rs2)) ->
+                                                    Just (pConjs [pR, p1, p2], rs1 ++ rs2)
+                                                _ -> Nothing)
+                                  IAps (ICon _ (ICPrim { primOp = PrimRule })) _ [str, rpsE, c, a] -> do
+                                      rpsE' <- peekHExpr S.empty rpsE
+                                      case rpsE' of
+                                        ICon _ (ICRuleAssert { iAsserts = rps }) ->
+                                            return (Just (pR, [(str, rps, c, a)]))
+                                        _ -> return Nothing
+                                  _ -> return Nothing
+                            processOne pR (str, rps, c, a) = do
+                                (str', rpos) <- evalString str
+                                (P pc cNF, _) <- evalNF c
+                                (P pa aNF, _) <- evalNF a
+                                let pAll = pConjs [pR, pc, pa]
+                                pFree <- predFreeOfSizeVar gvId pAll
+                                okCondEff <- genBodyHasOnlyValidEffects gvId cNF
+                                if not (pFree && okCondEff)
+                                  then return Nothing
+                                  else do
+                                    let initBounds = M.singleton gvId (SizeConst 0, normSizeExpr (len - SizeConst 1))
+                                    mWrites <- extractLaneRegWrites pos sd gvId initBounds (iTrueAt pos) aNF
+                                    case mWrites of
+                                      Nothing -> return Nothing
+                                      Just wMap -> do
+                                          let writtenSvs = M.keysSet wMap
+                                              checkOwn e = readsOnlyOwnLane sd gvId initBounds writtenSvs e
+                                          ownCond <- checkOwn cNF
+                                          ownWrites <- and <$> mapM (\w -> (&&) <$> checkOwn (lrw_guard w) <*> checkOwn (lrw_val w))
+                                                                    (M.elems wMap)
+                                          if not (ownCond && ownWrites)
+                                            then return Nothing
+                                            else do
+                                              cClean <- inlineGenVarRefs gvId cNF
+                                              mAgg <- buildAggRegWriteActions pos sd gvId len lenT cClean (M.elems wMap)
+                                              case mAgg of
+                                                Nothing -> return Nothing
+                                                Just aggBody -> do
+                                                    cFree <- exprFreeOfSizeVar gvId cClean
+                                                    let aggGuard
+                                                          | cFree = cClean
+                                                          | otherwise =
+                                                              let packedG = IAps icPrimGenPack [lenT, it1, lenT] [gvTok, cClean]
+                                                              in  ieNot (iePrimEQ lenT packedG (iMkLitAt pos (aitBit lenT) 0))
+                                                    return (Just (str', rpos, rps, pAll, aggGuard, aggBody))
+                        mCollected <- collectLaneRules (iAp genFn gvTok)
+                        case mCollected of
+                          Nothing -> return Nothing
+                          Just (pR, rawRules) -> do
+                              resList <- mapM (processOne pR) rawRules
+                              return (sequence resList)
+                    case mRules of
+                      Nothing -> do
+                          setSizeDomain oldSD
+                          setSymGenCache oldCache
+                          errG (sizePolyUnsupported pos SPRSymVecGenRule (sdParams sd))
+                      Just [] -> return iREmpty
+                      Just builtRules -> do
+                          let finalizeOne (str', rpos, rps, pAll, aggGuard, aggBody) = do
+                                  let rId0 = stateLocAndNameToRuleId ns str' rpos
+                                      hide = hasRuleHide rps
+                                      rId  = if hide then setHideId rId0 else rId0
+                                      locId = setKeepId (mkId rpos (mkFString str'))
+                                  ns' <- newIStateLocForRule locId hide ns
+                                  showRuleProgress ns hide str' "Elaborating rule"
+                                  pushRuleSchedNameScope locId hide
+                                  (c', a', ws) <- evalRule (ns, hide, str') rps rId (pConj p' pAll) aggGuard aggBody
+                                  let ruleExpr = iePrimWhen itAction c' a'
+                                  chkClockDomain "rule" rId ws ruleExpr
+                                  chkResetDomain "rule" rId ws ruleExpr
+                                  (final_a, final_ws, final_rps) <-
+                                      case fixupActionWireSet curClk ws of
+                                        Just ws' -> return (a', ws', rps)
+                                        Nothing -> do
+                                            eWarning (getPosition rId, WRuleNoDefaultClock str')
+                                            return (icNoActions, ws, nub (RPnoWarn : rps))
+                                  let wp = wsToProps final_ws
+                                  showRuleProgress ns hide str' "Finished rule"
+                                  popRuleSchedNameScope
+                                  return (IRules [] [IRule rId final_rps str' wp c' final_a Nothing ns'])
+                          rss <- mapM finalizeOne builtRules
+                          flags <- getFlags
+                          let joinOne acc r = do
+                                  suf <- getNewRuleSuffix
+                                  let (suf', res, errs) = iRUnion flags suf acc r
+                                  updNewRuleSuffix suf'
+                                  deferErrors errs
+                                  return res
+                          foldM joinOne iREmpty rss
+                _ -> errG (sizePolyUnsupported pos SPRSymVecGenRule (sdParams sd))
       _ -> nfError "primArrayJoinRules" arr_e'
 
 -- Peek through heap references and ICValue wrappers without forcing evaluation

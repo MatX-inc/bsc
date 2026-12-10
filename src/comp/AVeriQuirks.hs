@@ -51,6 +51,7 @@ data QState = QState {
     qs_sizeParams    :: S.Set AId,
     qs_reqDomain     :: Maybe ReqDomain,
     qs_unsizedParams :: S.Set AId,
+    qs_genVars       :: S.Set AId,
     -- True while legalizing a non-inlined submodule parameter expression:
     -- helper defs created via addExpr/mkDefS are tagged DefP_LocalParam so
     -- Verilog emits them as `localparam` before submodule instantiations.
@@ -135,6 +136,7 @@ aVeriQuirks flags pkg =
                                else Just (mkReqDomain sizeParamIds (aspkg_size_reqs pkg)),
                 qs_unsizedParams = S.fromList [ i | p@(i, ATAbstract _ _) <- aspkg_parameters pkg
                                                   , not (isSizeParamEntry p) ],
+                qs_genVars = S.empty,
                 qs_inParam = False,
                 uniqueId = 1,
                 defs = [],
@@ -164,12 +166,14 @@ aQGenBlock gb = do
         runScoped inParam act = do
             st0 <- get
             put st0 { qs_sizeParams = S.insert gv (qs_sizeParams st0)
-                    , qs_inParam    = inParam }
+                    , qs_genVars    = S.insert gv (qs_genVars st0)
+                    , qs_inParam    = inParam
+                    , defs          = [] }
             res <- act
             st1 <- get
-            let nNew = length (defs st1) - length (defs st0)
-                localDs = reverse (take nNew (defs st1))
+            let localDs = reverse (defs st1)
             put st1 { qs_sizeParams = qs_sizeParams st0
+                    , qs_genVars    = qs_genVars st0
                     , qs_inParam    = qs_inParam st0
                     , defs          = defs st0
                     , rlookup       = rlookup st0 }
@@ -189,9 +193,6 @@ aQGenBlock gb = do
           mRst' <- mapM (aQExp False) mRst
           (mIni', newDs) <- runScoped True (runLocalDefs lds >> mapM (aQExp False) mIni)
           return (gb { ags_init = mIni', ags_clk = c', ags_rst = mRst', ags_local_defs = newDs })
-      AGenRule { agrl_guard = g, agrl_val = v } -> do
-          ((g', v'), _) <- runScoped False ((,) <$> aQExp False g <*> aQExp False v)
-          return (gb { agrl_guard = g', agrl_val = v' })
 
 
 aQDef :: ADef -> QQState ()
@@ -505,12 +506,25 @@ aQExp top x@(APrim aid t p es) | p == PrimMux || p == PrimPriMux = do
 -- have a 32-bit self-determined width in Verilog even when their ASyntax
 -- type is narrower or wider than 32 bits. Extract such elements into
 -- sized intermediate wires so the concatenation has the exact width.
+aQExp top (APrim aid t PrimZeroExt [e]) = do
+    gvs <- gets qs_genVars
+    e' <- aQExp False e
+    e'' <- if not (S.null gvs) && hasUnsizedParamOrClog2 gvs e'
+             then do
+               let te = aType e'
+               i <- addExpr te e'
+               return (ASDef te i)
+             else return e'
+    return (APrim aid t PrimZeroExt [e''])
+
 aQExp top (APrim aid t PrimConcat es) = do
     ups <- gets qs_unsizedParams
+    gvs <- gets qs_genVars
     spset <- gets qs_sizeParams
     let mkConcatElem e = do
             e' <- aQExp False e
             let needBind =
+                    hasUnsizedParamOrClog2 gvs e' ||
                     (aSize e' /= SizeConst 32 && hasUnsizedParamOrClog2 ups e') ||
                     (aSize e' /= SizeConst 64 && hasSizeParamExpr spset e')
             if needBind
@@ -524,6 +538,7 @@ aQExp top (APrim aid t PrimConcat es) = do
 
 aQExp top (APrim aid t PrimRepeat [cnt, ee]) = do
     ups <- gets qs_unsizedParams
+    gvs <- gets qs_genVars
     spset <- gets qs_sizeParams
     ee' <- aQExp False ee
     let needBind =
@@ -533,6 +548,7 @@ aQExp top (APrim aid t PrimRepeat [cnt, ee]) = do
               ASInt {} -> False
               ASAny {} -> False
               _ -> True
+            || hasUnsizedParamOrClog2 gvs ee'
             || (aSize ee' /= SizeConst 32 && hasUnsizedParamOrClog2 ups ee')
             || (aSize ee' /= SizeConst 64 && hasSizeParamExpr spset ee')
     ee'' <- if needBind
@@ -659,7 +675,13 @@ mkDefS e@(AMethValue _ o m)   = return e  -- XXX shouldn't exist
 mkDefS e@(ATupleSel _ _ _)  = return e  -- XXX shouldn't exist
 mkDefS e@(ASDef {})           = return e
 mkDefS e@(ASPort {})          = return e
-mkDefS e@(ASParam {})         = return e
+mkDefS e@(ASParam t i) = do
+    gvs <- gets qs_genVars
+    if S.member i gvs
+      then do
+        nid <- addExpr t e
+        return (ASDef t nid)
+      else return e
 mkDefS e@(_)                  = do
     e' <- aQExp True e
     let t = aType e

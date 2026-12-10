@@ -468,8 +468,25 @@ aVerilog' errh flags pps aspack ffmap defaultSizeMap =
 
         -- translate parameterized generate-for blocks into Verilog-2001
         -- declarations (wires/arrays/genvars) and generate items
+        usedVNames = S.fromList (
+            map getIdBaseString sizeParamIds ++
+            [ getIdBaseString i | (i, _) <- aspkg_parameters aspack ] ++
+            [ getIdBaseString i | (i, _) <- aspkg_outputs aspack ] ++
+            [ getIdBaseString i | (i, _) <- aspkg_inputs aspack ] ++
+            [ getIdBaseString i | (i, _) <- aspkg_inouts aspack ] ++
+            [ getIdBaseString (avi_vname avi) | avi <- aspkg_state_instances aspack ] ++
+            [ getIdBaseString i | (i, _) <- aspkg_state_outputs aspack ] ++
+            [ getIdBaseString i | ADef i _ _ _ <- aspkg_values aspack ] ++
+            concatMap (\gb ->
+                map (getIdBaseString . fst) (genBlockOutTypes gb) ++
+                case gb of
+                  AGenPack { agp_local_defs = lds } -> [ getIdBaseString i | ADef i _ _ _ <- lds ]
+                  AGenReduce { agr_local_defs = lds } -> [ getIdBaseString i | ADef i _ _ _ <- lds ]
+                  AGenStateArray { ags_name = nm, ags_local_defs = lds } ->
+                      getIdBaseString nm : [ getIdBaseString i | ADef i _ _ _ <- lds ])
+                (aspkg_gen_blocks aspack))
         (gen_decls, gen_block_items) =
-            vGenBlocks vco ffmap (aspkg_gen_blocks aspack)
+            vGenBlocks vco usedVNames ffmap (aspkg_gen_blocks aspack)
         gen_decls_group =
             vGroupWithComment False gen_decls
                               ["generate block declarations"]
@@ -643,96 +660,149 @@ aVerilog' errh flags pps aspack ffmap defaultSizeMap =
 -- ==============================
 -- Verilog-2001 generate-for emission for AGenBlock (PR 6)
 
-vGenBlocks :: VConvtOpts -> ForeignFuncMap -> [AGenBlock] -> ([VMItem], [VMItem])
-vGenBlocks vco ffmap gbs =
-    let (declss, itemss) = unzip (zipWith (vGenBlock vco ffmap) [(0 :: Int)..] gbs)
+vGenBlocks :: VConvtOpts -> S.Set String -> ForeignFuncMap -> [AGenBlock] -> ([VMItem], [VMItem])
+vGenBlocks vco usedNames0 ffmap gbs =
+    let step used (idx, gb) =
+            let (used', (ds, is)) = vGenBlock vco used ffmap idx gb
+            in  (used', (ds, is))
+        (_, pairs) = mapAccumL step usedNames0 (zip [(0 :: Int)..] gbs)
+        (declss, itemss) = unzip pairs
     in  (concat declss, concat itemss)
 
-vGenBlock :: VConvtOpts -> ForeignFuncMap -> Int -> AGenBlock -> ([VMItem], [VMItem])
-vGenBlock vco ffmap idx gb =
+allocUniqueVName :: S.Set String -> String -> (S.Set String, String)
+allocUniqueVName used base = go (0 :: Int)
+  where
+    go n =
+        let cand = if n == 0 then base else base ++ "_" ++ show n
+        in  if S.member cand used
+              then go (n + 1)
+              else (S.insert cand used, cand)
+
+renameGenVarBlock :: AId -> AId -> AGenBlock -> AGenBlock
+renameGenVarBlock oldGv newGv gb =
+    let szEnv = M.singleton oldGv (SizeVar newGv)
+        rnTy  = substATypeSizes szEnv
+        rnExpr (ASParam t i)
+          | i == oldGv = ASParam (rnTy t) newGv
+          | otherwise  = ASParam (rnTy t) i
+        rnExpr (APrim i t o es)             = APrim i (rnTy t) o (map rnExpr es)
+        rnExpr (AMethCall t i m es)         = AMethCall (rnTy t) i m (map rnExpr es)
+        rnExpr (ATuple t es)                = ATuple (rnTy t) (map rnExpr es)
+        rnExpr (ATupleSel t e n)            = ATupleSel (rnTy t) (rnExpr e) n
+        rnExpr (ANoInlineFunCall t i f es)  = ANoInlineFunCall (rnTy t) i f (map rnExpr es)
+        rnExpr (AFunCall t i f isC es)      = AFunCall (rnTy t) i f isC (map rnExpr es)
+        rnExpr (ASAny t mv)                 = ASAny (rnTy t) (fmap rnExpr mv)
+        rnExpr e                            = e { ae_type = rnTy (ae_type e) }
+        rnDef (ADef i t e ps) = ADef i (rnTy t) (rnExpr e) ps
+    in  case gb of
+          AGenPack { agp_body = b, agp_local_defs = lds } ->
+              gb { agp_var = newGv, agp_body = rnExpr b, agp_local_defs = map rnDef lds }
+          AGenReduce { agr_init = mIni, agr_body = b, agr_local_defs = lds } ->
+              gb { agr_var = newGv, agr_init = fmap rnExpr mIni, agr_body = rnExpr b
+                 , agr_local_defs = map rnDef lds }
+          AGenStateArray { ags_init = mIni, ags_clk = c, ags_rst = mRst, ags_local_defs = lds } ->
+              gb { ags_var = newGv, ags_init = fmap rnExpr mIni, ags_clk = rnExpr c
+                 , ags_rst = fmap rnExpr mRst, ags_local_defs = map rnDef lds }
+
+vGenBlock :: VConvtOpts -> S.Set String -> ForeignFuncMap -> Int -> AGenBlock
+          -> (S.Set String, ([VMItem], [VMItem]))
+vGenBlock vco used0 ffmap idx gb0 =
     let dummyOpId = mkVId ""
         mkOp l op r = VEOp dummyOpId l op r
-        mkGvInfo gv =
-            let gvLoopId = mkVId ("gv_" ++ show idx ++ "_" ++ getIdBaseString gv)
-                gvDecl   = VMGenvar gvLoopId
-                gvLP     = VMDecl (VVLocalParam (Just (VEConst 63, VEConst 0))
-                                                (vId gv) (VEVar gvLoopId))
-                vco'     = vco { vco_gen_vars = S.insert gv (vco_gen_vars vco) }
-            in  (gvLoopId, gvDecl, gvLP, vco')
-        vLocalDef vco' d@(ADef i t _ _) =
+        oldGv = genBlockGenVar gb0
+        (used1, gvName) = allocUniqueVName used0 ("gv_" ++ show idx ++ "_" ++ getIdBaseString oldGv)
+        gv'      = setIdBaseString oldGv gvName
+        gvLoopId = vId gv'
+        gvDecl   = VMGenvar gvLoopId
+        gb       = renameGenVarBlock oldGv gv' gb0
+        vLocalDef vco' d@(ADef _ t _ _) =
             let vdef = vDefMpd vco' d ffmap
             in  case t of
                   ATString Nothing -> vdef
                   _ | aSize d == 0 -> []
                   _                -> vdef
-        emitGenAssign vco' gv lvalTag lhs rhs = go (0 :: Int) rhs
+        -- Emit a generate expression tree, lowering compile-time size/genvar
+        -- PrimIf guards into VMGenerateIf and scoping branch-only local defs
+        -- inside the arm where their guard holds.
+        emitGenExprTree vco' lds constSet lvalTag lhsFn rootExpr = go (0 :: Int) lds rootExpr
           where
-            constSet = S.insert gv (vco_size_params vco)
-            go n (APrim _ _ PrimIf [c, thn, els])
+            defVarsMap = M.fromList [ (i, S.fromList (aVars e)) | ADef i _ e _ <- lds ]
+            closeDeps seeds =
+                let bfs vis [] = vis
+                    bfs vis (x:xs)
+                      | S.member x vis = bfs vis xs
+                      | otherwise =
+                          let nxt = S.toList (M.findWithDefault S.empty x defVarsMap)
+                          in  bfs (S.insert x vis) (nxt ++ xs)
+                in  bfs S.empty (S.toList seeds)
+            go n remLds (APrim _ _ PrimIf [c, thn, els])
               | isConstOrSizeParamExpr constSet c =
-                  [VMGenerateIf {
-                      vgi_cond       = vExpr vco' c,
-                      vgi_then_label = mkVId (lvalTag ++ "_t_" ++ show n),
-                      vgi_then_body  = go (2 * n + 1) thn,
-                      vgi_else_label = Just (mkVId (lvalTag ++ "_e_" ++ show n)),
-                      vgi_else_body  = go (2 * n + 2) els
-                  }]
-            go _ e = [VMAssign lhs (vExpr vco' e)]
-        mkSliceBase gv ew =
+                  let cDeps    = closeDeps (S.fromList (aVars c))
+                      tDeps    = closeDeps (S.fromList (aVars thn))
+                      eDeps    = closeDeps (S.fromList (aVars els))
+                      shared   = S.union cDeps (S.intersection tDeps eDeps)
+                      sharedDs = [ d | d@(ADef i _ _ _) <- remLds, S.member i shared ]
+                      thnDs    = [ d | d@(ADef i _ _ _) <- remLds
+                                     , S.member i tDeps, not (S.member i shared) ]
+                      elsDs    = [ d | d@(ADef i _ _ _) <- remLds
+                                     , S.member i eDeps, not (S.member i shared) ]
+                  in  concatMap (vLocalDef vco') sharedDs ++
+                      [VMGenerateIf {
+                          vgi_cond       = vExpr vco' c,
+                          vgi_then_label = mkVId (lvalTag ++ "_t_" ++ show n),
+                          vgi_then_body  = go (2 * n + 1) thnDs thn,
+                          vgi_else_label = Just (mkVId (lvalTag ++ "_e_" ++ show n)),
+                          vgi_else_body  = go (2 * n + 2) elsDs els
+                      }]
+            go _ remLds e =
+                concatMap (vLocalDef vco') remLds ++ [lhsFn (vExpr vco' e)]
+        mkBlockVco lds =
+            let lpIds = S.fromList [ i | ADef i _ _ ps <- lds, defPropsIsLocalParam ps ]
+                vco'  = vco { vco_gen_vars   = S.insert gv' (vco_gen_vars vco)
+                            , vco_const_defs = S.union lpIds (vco_const_defs vco) }
+                cSet  = S.unions [S.singleton gv', vco_size_params vco, vco_const_defs vco, lpIds]
+            in  (vco', cSet)
+        mkSliceBase ew =
             if ew == SizeConst 1
-            then VEVar (vId gv)
-            else mkOp (VEVar (vId gv)) VMul (sizeToVExpr ew)
+            then VEVar gvLoopId
+            else mkOp (VEVar gvLoopId) VMul (sizeToVExpr ew)
         redOpToVOp AGenRedAdd = VAdd
         redOpToVOp AGenRedOr  = VOr
         redOpToVOp AGenRedAnd = VAnd
         redOpToVOp AGenRedXor = VXor
     in  case gb of
-          AGenPack { agp_out = outId, agp_var = gv, agp_len = len,
+          AGenPack { agp_out = outId, agp_len = len,
                      agp_elem_w = ew, agp_body = body, agp_local_defs = lds } ->
-              let (gvLoopId, gvDecl, gvLP, vco') = mkGvInfo gv
+              let (vco', constSet) = mkBlockVco lds
+                  (used2, tag) = allocUniqueVName used1 ("gen_" ++ show idx ++ "_" ++ getIdBaseString outId)
                   totSz = normSizeExpr (len * ew)
                   outDecl = VMDecl (VVDecl VDWire (Just (sizeToVRange totSz)) [VVar (vId outId)])
                   lhs = if ew == SizeConst 1
-                        then VLSub (VLId (vId outId)) (VEVar (vId gv))
+                        then VLSub (VLId (vId outId)) (VEVar gvLoopId)
                         else VLIndexedPartSelect (VLId (vId outId))
-                                                 (mkSliceBase gv ew)
+                                                 (mkSliceBase ew)
                                                  (sizeToVExpr ew)
-                  tag = "gen_" ++ show idx ++ "_" ++ getIdBaseString outId
-                  localItems = concatMap (vLocalDef vco') lds
-                  assignItems = emitGenAssign vco' gv tag lhs body
+                  bodyItems = emitGenExprTree vco' lds constSet tag (VMAssign lhs) body
                   gfor = VMGenerateFor {
                       vgf_var   = gvLoopId,
                       vgf_lo    = VEConst 0,
                       vgf_hi    = sizeToVExpr len,
                       vgf_label = mkVId tag,
-                      vgf_body  = gvLP : localItems ++ assignItems
+                      vgf_body  = bodyItems
                   }
-              in  ([outDecl, gvDecl], [gfor])
+              in  (used2, ([outDecl, gvDecl], [gfor]))
 
-          AGenReduce { agr_out = outId, agr_var = gv, agr_len = len,
+          AGenReduce { agr_out = outId, agr_len = len,
                        agr_elem_w = ew, agr_op = rop, agr_init = mIni,
                        agr_body = body, agr_local_defs = lds } ->
-              let (gvLoopId, gvDecl, gvLP, vco') = mkGvInfo gv
-                  accId = mkVId (getIdBaseString outId ++ "_acc")
+              let (vco', constSet) = mkBlockVco lds
+                  (used2, accName) = allocUniqueVName used1 (getIdBaseString outId ++ "_acc")
+                  (used3, tag)     = allocUniqueVName used2 ("gen_" ++ show idx ++ "_" ++ getIdBaseString outId)
+                  accId = mkVId accName
                   wRange = vSize (ATBit ew)
                   outDecl = VMDecl (VVDecl VDWire wRange [VVar (vId outId)])
-                  tag = "gen_" ++ show idx ++ "_" ++ getIdBaseString outId
-                  localItems = concatMap (vLocalDef vco') lds
                   vop = redOpToVOp rop
-                  gvE = VEVar (vId gv)
-                  emitStep lhsFn rhs = go (0 :: Int) rhs
-                    where
-                      constSet = S.insert gv (vco_size_params vco)
-                      go n (APrim _ _ PrimIf [c, thn, els])
-                        | isConstOrSizeParamExpr constSet c =
-                            [VMGenerateIf {
-                                vgi_cond       = vExpr vco' c,
-                                vgi_then_label = mkVId (tag ++ "_t_" ++ show n),
-                                vgi_then_body  = go (2 * n + 1) thn,
-                                vgi_else_label = Just (mkVId (tag ++ "_e_" ++ show n)),
-                                vgi_else_body  = go (2 * n + 2) els
-                            }]
-                      go _ e = [lhsFn (vExpr vco' e)]
+                  gvE = VEVar gvLoopId
               in  case mIni of
                     Just iniE ->
                         let arrDecl = VMDecl (VVDecl VDWire wRange [VArray (VEConst 0, sizeToVExpr len) accId])
@@ -740,15 +810,16 @@ vGenBlock vco ffmap idx gb =
                             stepAssign rhsV =
                                 VMAssign (VLSub (VLId accId) (mkOp gvE VAdd (VEConst 1)))
                                          (mkOp (VEIndex accId gvE) vop rhsV)
+                            bodyItems = emitGenExprTree vco' lds constSet tag stepAssign body
                             gfor = VMGenerateFor {
                                 vgf_var   = gvLoopId,
                                 vgf_lo    = VEConst 0,
                                 vgf_hi    = sizeToVExpr len,
                                 vgf_label = mkVId tag,
-                                vgf_body  = gvLP : localItems ++ emitStep stepAssign body
+                                vgf_body  = bodyItems
                             }
                             outAssign = VMAssign (VLId (vId outId)) (VEIndex accId (sizeToVExpr len))
-                        in  ([outDecl, arrDecl, gvDecl], [initAssign, gfor, outAssign])
+                        in  (used3, ([outDecl, arrDecl, gvDecl], [initAssign, gfor, outAssign]))
                     Nothing ->
                         let hiSz = normSizeExpr (len - SizeConst 1)
                             arrDecl = VMDecl (VVDecl VDWire wRange [VArray (VEConst 0, sizeToVExpr hiSz) accId])
@@ -759,41 +830,41 @@ vGenBlock vco ffmap idx gb =
                             gif = VMGenerateIf {
                                 vgi_cond       = mkOp gvE VEQ (VEConst 0),
                                 vgi_then_label = mkVId (tag ++ "_init"),
-                                vgi_then_body  = emitStep baseAssign body,
+                                vgi_then_body  = emitGenExprTree vco' lds constSet (tag ++ "_i") baseAssign body,
                                 vgi_else_label = Just (mkVId (tag ++ "_step")),
-                                vgi_else_body  = emitStep stepAssign body
+                                vgi_else_body  = emitGenExprTree vco' lds constSet (tag ++ "_s") stepAssign body
                             }
                             gfor = VMGenerateFor {
                                 vgf_var   = gvLoopId,
                                 vgf_lo    = VEConst 0,
                                 vgf_hi    = sizeToVExpr len,
                                 vgf_label = mkVId tag,
-                                vgf_body  = gvLP : localItems ++ [gif]
+                                vgf_body  = [gif]
                             }
                             outAssign = VMAssign (VLId (vId outId)) (VEIndex accId (sizeToVExpr hiSz))
-                        in  ([outDecl, arrDecl, gvDecl], [gfor, outAssign])
+                        in  (used3, ([outDecl, arrDecl, gvDecl], [gfor, outAssign]))
 
-          AGenStateArray { ags_name = nm, ags_kind = kind, ags_var = gv,
+          AGenStateArray { ags_name = nm, ags_kind = kind,
                            ags_len = len, ags_elem_w = ew, ags_init = mIni,
                            ags_clk = clk, ags_rst = mRst, ags_q_out = qo,
                            ags_d_in = di, ags_lane_en = le, ags_en = en,
                            ags_local_defs = lds } ->
-              let (gvLoopId, gvDecl, gvLP, vco') = mkGvInfo gv
+              let (vco', _) = mkBlockVco lds
+                  (used2, tag) = allocUniqueVName used1 ("gen_" ++ show idx ++ "_" ++ getIdBaseString nm)
                   totSz = normSizeExpr (len * ew)
                   qOutDecl = VMDecl (VVDecl VDWire (Just (sizeToVRange totSz)) [VVar (vId qo)])
-                  tag = "gen_" ++ show idx ++ "_" ++ getIdBaseString nm
                   localItems = concatMap (vLocalDef vco') lds
                   mkLaneSlice wireId =
                       if ew == SizeConst 1
-                      then VESelect1 (VEVar (vId wireId)) (VEVar (vId gv))
+                      then VESelect1 (VEVar (vId wireId)) (VEVar gvLoopId)
                       else VEIndexedPartSelect (VEVar (vId wireId))
-                                               (mkSliceBase gv ew)
+                                               (mkSliceBase ew)
                                                (sizeToVExpr ew)
                   dInSlice  = mkLaneSlice di
                   qOutSlice = mkLaneSlice qo
                   laneEnBit = if len == SizeConst 1
                               then VEVar (vId le)
-                              else VESelect1 (VEVar (vId le)) (VEVar (vId gv))
+                              else VESelect1 (VEVar (vId le)) (VEVar gvLoopId)
                   enExpr = mkOp (VEVar (vId en)) VLAnd laneEnBit
                   params =
                       (mkVId "width", Just (sizeToVExpr ew)) :
@@ -821,11 +892,9 @@ vGenBlock vco ffmap idx gb =
                       vgf_lo    = VEConst 0,
                       vgf_hi    = sizeToVExpr len,
                       vgf_label = mkVId tag,
-                      vgf_body  = gvLP : localItems ++ [regInst]
+                      vgf_body  = localItems ++ [regInst]
                   }
-              in  ([qOutDecl, gvDecl], [gfor])
-
-          AGenRule {} -> ([], [])
+              in  (used2, ([qOutDecl, gvDecl], [gfor]))
 
 
 -- ==============================

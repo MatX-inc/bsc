@@ -16,6 +16,7 @@ iSubst = iSubstWhen (const True)
 iSubstWhen :: (IExpr a -> Bool) -> M.Map Id (IExpr a) -> M.Map Id (IExpr a) -> IExpr a -> IExpr a
 iSubstWhen tst subMap defMap e = sub e
   where sub (IAps f ts es) = IAps (sub f) ts (map sub es)
+        sub (ILam i t b)   = ILam i t (sub b)
         sub d@(ICon i val@(ICValue {})) =
             case M.lookup i subMap of
             Nothing ->

@@ -92,8 +92,6 @@ chkAGenBlock mrd gb =
               maybe True chkE mIni && chkE b && all (chkADef mrd) lds
           AGenStateArray { ags_init = mIni, ags_local_defs = lds } ->
               maybe True chkE mIni && all (chkADef mrd) lds
-          AGenRule { agrl_guard = g, agrl_val = v } ->
-              chkE g && chkE v
 
 -- make sure a wire is never defined twice in an ASPackage
 chkDupWires :: ASPackage -> Bool
@@ -522,14 +520,15 @@ aSignalCheck (ASPackage _ fmod ps _ _ is ios insts souts ds iods fs _ _ _ gbs) =
                       (lds, b : [ e | ADef _ _ e _ <- lds ])
                   AGenReduce { agr_init = ini, agr_body = b, agr_local_defs = lds } ->
                       (lds, maybe [] (:[]) ini ++ b : [ e | ADef _ _ e _ <- lds ])
-                  AGenStateArray { ags_init = ini, ags_clk = c, ags_rst = mr,
+                  AGenStateArray { ags_len = l, ags_elem_w = w,
+                                   ags_init = ini, ags_clk = c, ags_rst = mr,
                                    ags_d_in = di, ags_lane_en = le, ags_en = en,
                                    ags_local_defs = lds } ->
                       (lds, maybe [] (:[]) ini ++ c : maybe [] (:[]) mr ++
-                            [ASDef aTBool di, ASDef aTBool le, ASDef aTBool en] ++
+                            [ASDef (ATBit (normSizeExpr (l * w))) di,
+                             ASDef (ATBit l) le,
+                             ASDef aTBool en] ++
                             [ e | ADef _ _ e _ <- lds ])
-                  AGenRule { agrl_guard = g, agrl_val = v } ->
-                      ([], [g, v])
                 dSet' = S.union defSet (S.fromList [ i | ADef i _ _ _ <- lDefs ])
             in  checkUses dSet' portSet pSet' gExprs
 

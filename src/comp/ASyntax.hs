@@ -327,14 +327,6 @@ data AGenBlock
         ags_en         :: AId,
         ags_local_defs :: [ADef]
       }
-    | AGenRule {
-        agrl_rule_id   :: ARuleId,
-        agrl_var       :: AId,
-        agrl_len       :: ASize,
-        agrl_state     :: AId,
-        agrl_guard     :: AExpr,
-        agrl_val       :: AExpr
-      }
     deriving (Eq, Ord, Show)
 
 instance NFData AGenBlock where
@@ -342,7 +334,6 @@ instance NFData AGenBlock where
     rnf (AGenReduce o v l w op ini b ds) = rnf8 o v l w op ini b ds
     rnf (AGenStateArray nm k v l w ini clk rst qo di le en ds) =
         rnf8 nm k v l w ini clk rst `seq` rnf5 qo di le en ds
-    rnf (AGenRule rid v l st g val) = rnf6 rid v l st g val
 
 genBlockOutTypes :: AGenBlock -> [(AId, AType)]
 genBlockOutTypes (AGenPack { agp_out = o, agp_len = l, agp_elem_w = w }) =
@@ -351,7 +342,6 @@ genBlockOutTypes (AGenReduce { agr_out = o, agr_elem_w = w }) =
     [(o, ATBit (normSizeExpr w))]
 genBlockOutTypes (AGenStateArray { ags_q_out = qo, ags_len = l, ags_elem_w = w }) =
     [(qo, ATBit (normSizeExpr (l * w)))]
-genBlockOutTypes (AGenRule {}) = []
 
 genBlockOutIds :: AGenBlock -> [AId]
 genBlockOutIds = map fst . genBlockOutTypes
@@ -360,7 +350,6 @@ genBlockGenVar :: AGenBlock -> AId
 genBlockGenVar (AGenPack { agp_var = v })       = v
 genBlockGenVar (AGenReduce { agr_var = v })     = v
 genBlockGenVar (AGenStateArray { ags_var = v }) = v
-genBlockGenVar (AGenRule { agrl_var = v })      = v
 
 instance PPrint AGenBlock where
     pPrint d _ (AGenPack o v l w b ds) =
@@ -382,10 +371,6 @@ instance PPrint AGenBlock where
         pPrint d 0 le <> comma <+> pPrint d 0 en <> text ")" <+>
         text "clk=" <> pPrint d 0 clk <+> text "rst=" <> pPrint d 0 rst $+$
         vcat (map (pPrint d 0) ds)
-    pPrint d _ (AGenRule rid v l st g val) =
-        text "genrule" <+> pPrint d 0 rid <+> text "for" <+> pPrint d 0 v <+>
-        text "<" <+> pPrint d 0 l <+> text "state=" <> pPrint d 0 st <+>
-        text "when" <+> pPrint d 0 g <+> text "<=" <+> pPrint d 0 val
 
 getAPackageFieldInfos :: APackage -> [VFieldInfo]
 getAPackageFieldInfos = map aif_fieldinfo . apkg_interface

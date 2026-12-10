@@ -171,8 +171,20 @@ foreach m {mkBadSignedDivTmpl mkBadMod1Tmpl mkBadEqBranchTmpl mkBadPackDropDivTm
 
 compile_verilog_fail_error_output BadSymVecUninitBSV.bsv G0028
 compile_verilog_fail_error BadPackArrayShortBSV.bsv G0140 1 sysBadPackShort4
-compile_verilog_fail_error BadSymVecReasonReviewBSV.bsv G0143 1 mkBadWrapTagUpd
-compile_verilog_fail_error BadSymVecReasonReviewBSV.bsv G0143 1 mkBadUnprovenSplit
+
+# Whole-stack review contract regressions for generate-for lowering:
+# cross-lane joinRules (ORAAT), projected genvar extract bounds, nested
+# replicateM / pack, rules inside replicateM, non-empty joinRules pragmas,
+# genvar-dependent submodule calls, symbolic w=0 AGenPack, joinActions $display.
+compile_verilog_fail_error BadSymVecGenForReviewBSV.bsv G0143 1 mkBadCrossLaneRule
+compile_verilog_fail_error BadSymVecGenForReviewBSV.bsv G0140 1 sysBadGenExtractOob
+compile_verilog_fail_error BadSymVecGenForReviewBSV.bsv G0143 1 mkBadNestedReplicateM
+compile_verilog_fail_error BadSymVecGenForReviewBSV.bsv G0143 1 mkBadNestedPack
+compile_verilog_fail_error BadSymVecGenForReviewBSV.bsv G0143 1 mkBadReplicateRule
+compile_verilog_fail_error BadSymVecGenForReviewBSV.bsv G0143 1 mkBadGenRulePragma
+compile_verilog_fail_error BadSymVecGenForReviewBSV.bsv G0143 1 mkBadGenRegFileSub
+compile_verilog_fail_error BadSymVecGenForReviewBSV.bsv G0140 1 sysBadSymZeroWidthPack
+compile_verilog_fail_error BadSymVecGenForReviewBSV.bsv G0143 1 mkBadJoinActionsDisplay
 
 # Mixed-version .bo / .ba header rejection (S0005) after PrimOp wire-format bump.
 if { $vtest == 1 } {

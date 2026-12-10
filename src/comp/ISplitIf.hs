@@ -487,6 +487,7 @@ canLiftCond (ICon _ (ICMethArg {})) = False
 canLiftCond (ICon _ (ICValue { iValDef = e })) = canLiftCond e
 -- recurse
 canLiftCond (IAps f _ as) = canLiftCond f && all canLiftCond as
+canLiftCond (ILam _ _ b) = canLiftCond b
 -- any other terminal is OK
 canLiftCond (ICon {}) = True
 -- all other expressions are unexpected after IExpand

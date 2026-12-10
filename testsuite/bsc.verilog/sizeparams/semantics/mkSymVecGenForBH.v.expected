@@ -304,39 +304,39 @@ module mkSymVecGenForBH(CLK,
 
   // generate block declarations
   wire [n * w - 1 : 0] regs$Q_OUT;
-  genvar gv_0_gi_0;
+  genvar gv_0_gi_1;
   wire [n * w - 1 : 0] ramp$Q_OUT;
-  genvar gv_1_gi_1;
+  genvar gv_1_gi_3;
   wire [n * w - 1 : 0] shreg$Q_OUT;
-  genvar gv_2_gi_2;
+  genvar gv_2_gi_5;
   wire [n * w - 1 : 0] cnts$Q_OUT;
-  genvar gv_3_gi_3;
+  genvar gv_3_gi_7;
   wire [n - 1 : 0] gen_pack__d1;
-  genvar gv_4_gi_4;
+  genvar gv_4_gi_8;
   wire [n * w - 1 : 0] gen_pack__d4;
-  genvar gv_5_gi_4;
+  genvar gv_5_gi_8;
   wire [n - 1 : 0] gen_pack__d5;
-  genvar gv_6_gi_4;
+  genvar gv_6_gi_8;
   wire [n * w - 1 : 0] gen_pack__d7;
-  genvar gv_7_gi_6;
+  genvar gv_7_gi_10;
   wire [n * w - 1 : 0] gen_pack__d8;
-  genvar gv_8_gi_8;
+  genvar gv_8_gi_12;
   wire [n - 1 : 0] gen_pack__d10;
-  genvar gv_9_gi_11;
+  genvar gv_9_gi_15;
   wire [n - 1 : 0] gen_pack__d11;
-  genvar gv_10_gi_13;
+  genvar gv_10_gi_17;
   wire [w - 1 : 0] gen_red__d12;
   wire [w - 1 : 0] gen_red__d12_acc[0 : n - 1];
-  genvar gv_11_gi_14;
+  genvar gv_11_gi_18;
   wire [w - 1 : 0] gen_red__d13;
   wire [w - 1 : 0] gen_red__d13_acc[0 : n - 1];
-  genvar gv_12_gi_15;
+  genvar gv_12_gi_19;
   wire [w - 1 : 0] gen_red__d14;
   wire [w - 1 : 0] gen_red__d14_acc[0 : n];
-  genvar gv_13_gi_16;
+  genvar gv_13_gi_20;
   wire gen_red__d15;
   wire gen_red__d15_acc[0 : n - 1];
-  genvar gv_14_gi_17;
+  genvar gv_14_gi_21;
 
   // value method simdAdd
   assign simdAdd = gen_pack__d7 ;
@@ -441,126 +441,120 @@ module mkSymVecGenForBH(CLK,
   // generate blocks
 
   generate
-    for (gv_0_gi_0 = 0; gv_0_gi_0 < n; gv_0_gi_0 = gv_0_gi_0 + 1) begin : gen_0_regs
-      localparam [63 : 0] gi_0 = gv_0_gi_0;
+    for (gv_0_gi_1 = 0; gv_0_gi_1 < n; gv_0_gi_1 = gv_0_gi_1 + 1) begin : gen_0_regs
       RegN #(.width(w), .init({w{1'b0}})) regs_u(.CLK(CLK),
 						 .RST(RST_N),
-						 .D_IN(regs$D_IN[gi_0 *
+						 .D_IN(regs$D_IN[gv_0_gi_1 *
 								 w +: w]),
 						 .EN(regs$EN &&
-						     regs$LANE_EN[gi_0]),
-						 .Q_OUT(regs$Q_OUT[gi_0 *
+						     regs$LANE_EN[gv_0_gi_1]),
+						 .Q_OUT(regs$Q_OUT[gv_0_gi_1 *
 								   w +: w]));
     end
   endgenerate
 
   generate
-    for (gv_1_gi_1 = 0; gv_1_gi_1 < n; gv_1_gi_1 = gv_1_gi_1 + 1) begin : gen_1_ramp
-      localparam [63 : 0] gi_1 = gv_1_gi_1;
-      localparam [w + 63 : 0] gi_1___d6 = { {w{1'b0}}, gi_1 };
-      RegN #(.width(w), .init(gi_1___d6[w - 1:0])) ramp_u(.CLK(CLK),
+    for (gv_1_gi_3 = 0; gv_1_gi_3 < n; gv_1_gi_3 = gv_1_gi_3 + 1) begin : gen_1_ramp
+      localparam [63 : 0] gi_3__q6 = gv_1_gi_3;
+      localparam [w + 63 : 0] gi_3___d6 = { {w{1'b0}}, gi_3__q6 };
+      RegN #(.width(w), .init(gi_3___d6[w - 1:0])) ramp_u(.CLK(CLK),
 							  .RST(RST_N),
-							  .D_IN(ramp$D_IN[gi_1 *
+							  .D_IN(ramp$D_IN[gv_1_gi_3 *
 									  w +: w]),
 							  .EN(ramp$EN &&
-							      ramp$LANE_EN[gi_1]),
-							  .Q_OUT(ramp$Q_OUT[gi_1 *
+							      ramp$LANE_EN[gv_1_gi_3]),
+							  .Q_OUT(ramp$Q_OUT[gv_1_gi_3 *
 									    w +: w]));
     end
   endgenerate
 
   generate
-    for (gv_2_gi_2 = 0; gv_2_gi_2 < n; gv_2_gi_2 = gv_2_gi_2 + 1) begin : gen_2_shreg
-      localparam [63 : 0] gi_2 = gv_2_gi_2;
+    for (gv_2_gi_5 = 0; gv_2_gi_5 < n; gv_2_gi_5 = gv_2_gi_5 + 1) begin : gen_2_shreg
       RegN #(.width(w), .init({w{1'b0}})) shreg_u(.CLK(CLK),
 						  .RST(RST_N),
-						  .D_IN(shreg$D_IN[gi_2 *
+						  .D_IN(shreg$D_IN[gv_2_gi_5 *
 								   w +: w]),
 						  .EN(shreg$EN &&
-						      shreg$LANE_EN[gi_2]),
-						  .Q_OUT(shreg$Q_OUT[gi_2 *
+						      shreg$LANE_EN[gv_2_gi_5]),
+						  .Q_OUT(shreg$Q_OUT[gv_2_gi_5 *
 								     w +: w]));
     end
   endgenerate
 
   generate
-    for (gv_3_gi_3 = 0; gv_3_gi_3 < n; gv_3_gi_3 = gv_3_gi_3 + 1) begin : gen_3_cnts
-      localparam [63 : 0] gi_3 = gv_3_gi_3;
+    for (gv_3_gi_7 = 0; gv_3_gi_7 < n; gv_3_gi_7 = gv_3_gi_7 + 1) begin : gen_3_cnts
       RegN #(.width(w), .init({w{1'b0}})) cnts_u(.CLK(CLK),
 						 .RST(RST_N),
-						 .D_IN(cnts$D_IN[gi_3 *
+						 .D_IN(cnts$D_IN[gv_3_gi_7 *
 								 w +: w]),
 						 .EN(cnts$EN &&
-						     cnts$LANE_EN[gi_3]),
-						 .Q_OUT(cnts$Q_OUT[gi_3 *
+						     cnts$LANE_EN[gv_3_gi_7]),
+						 .Q_OUT(cnts$Q_OUT[gv_3_gi_7 *
 								   w +: w]));
     end
   endgenerate
 
   generate
-    for (gv_4_gi_4 = 0; gv_4_gi_4 < n; gv_4_gi_4 = gv_4_gi_4 + 1) begin : gen_4_gen_pack__d1
-      localparam [63 : 0] gi_4 = gv_4_gi_4;
-      assign gen_pack__d1[gi_4] = cnts$Q_OUT[gi_4 * w +: w] != {w{1'b0}} ;
+    for (gv_4_gi_8 = 0; gv_4_gi_8 < n; gv_4_gi_8 = gv_4_gi_8 + 1) begin : gen_4_gen_pack__d1
+      assign gen_pack__d1[gv_4_gi_8] =
+		 cnts$Q_OUT[gv_4_gi_8 * w +: w] != {w{1'b0}} ;
     end
   endgenerate
 
   generate
-    for (gv_5_gi_4 = 0; gv_5_gi_4 < n; gv_5_gi_4 = gv_5_gi_4 + 1) begin : gen_5_gen_pack__d4
-      localparam [63 : 0] gi_4 = gv_5_gi_4;
-      assign gen_pack__d4[gi_4 * w +: w] =
-		 cnts$Q_OUT[gi_4 * w +: w] - { {(w - 1){1'b0}}, 1'b1 } ;
+    for (gv_5_gi_8 = 0; gv_5_gi_8 < n; gv_5_gi_8 = gv_5_gi_8 + 1) begin : gen_5_gen_pack__d4
+      assign gen_pack__d4[gv_5_gi_8 * w +: w] =
+		 cnts$Q_OUT[gv_5_gi_8 * w +: w] - { {(w - 1){1'b0}}, 1'b1 } ;
     end
   endgenerate
 
   generate
-    for (gv_6_gi_4 = 0; gv_6_gi_4 < n; gv_6_gi_4 = gv_6_gi_4 + 1) begin : gen_6_gen_pack__d5
-      localparam [63 : 0] gi_4 = gv_6_gi_4;
-      assign gen_pack__d5[gi_4] = cnts$Q_OUT[gi_4 * w +: w] != {w{1'b0}} ;
+    for (gv_6_gi_8 = 0; gv_6_gi_8 < n; gv_6_gi_8 = gv_6_gi_8 + 1) begin : gen_6_gen_pack__d5
+      assign gen_pack__d5[gv_6_gi_8] =
+		 cnts$Q_OUT[gv_6_gi_8 * w +: w] != {w{1'b0}} ;
     end
   endgenerate
 
   generate
-    for (gv_7_gi_6 = 0; gv_7_gi_6 < n; gv_7_gi_6 = gv_7_gi_6 + 1) begin : gen_7_gen_pack__d7
-      localparam [63 : 0] gi_6 = gv_7_gi_6;
-      assign gen_pack__d7[gi_6 * w +: w] =
-		 simdAdd_1[gi_6 * w +: w] + simdAdd_2[gi_6 * w +: w] ;
+    for (gv_7_gi_10 = 0; gv_7_gi_10 < n; gv_7_gi_10 = gv_7_gi_10 + 1) begin : gen_7_gen_pack__d7
+      assign gen_pack__d7[gv_7_gi_10 * w +: w] =
+		 simdAdd_1[gv_7_gi_10 * w +: w] +
+		 simdAdd_2[gv_7_gi_10 * w +: w] ;
     end
   endgenerate
 
   generate
-    for (gv_8_gi_8 = 0; gv_8_gi_8 < n; gv_8_gi_8 = gv_8_gi_8 + 1) begin : gen_8_gen_pack__d8
-      localparam [63 : 0] gi_8 = gv_8_gi_8;
-      assign gen_pack__d8[gi_8 * w +: w] =
-		 revInc_1[w * (n - (gi_8 + 64'd1)) +: w] +
+    for (gv_8_gi_12 = 0; gv_8_gi_12 < n; gv_8_gi_12 = gv_8_gi_12 + 1) begin : gen_8_gen_pack__d8
+      assign gen_pack__d8[gv_8_gi_12 * w +: w] =
+		 revInc_1[w * (n - (gv_8_gi_12 + 1)) +: w] +
 		 { {(w - 1){1'b0}}, 1'b1 } ;
     end
   endgenerate
 
   generate
-    for (gv_9_gi_11 = 0; gv_9_gi_11 < n; gv_9_gi_11 = gv_9_gi_11 + 1) begin : gen_9_gen_pack__d10
-      localparam [63 : 0] gi_11 = gv_9_gi_11;
-      assign gen_pack__d10[gi_11] = allPos_1[gi_11 * w +: w] != {w{1'b0}} ;
+    for (gv_9_gi_15 = 0; gv_9_gi_15 < n; gv_9_gi_15 = gv_9_gi_15 + 1) begin : gen_9_gen_pack__d10
+      assign gen_pack__d10[gv_9_gi_15] =
+		 allPos_1[gv_9_gi_15 * w +: w] != {w{1'b0}} ;
     end
   endgenerate
 
   generate
-    for (gv_10_gi_13 = 0; gv_10_gi_13 < n; gv_10_gi_13 = gv_10_gi_13 + 1) begin : gen_10_gen_pack__d11
-      localparam [63 : 0] gi_13 = gv_10_gi_13;
-      assign gen_pack__d11[gi_13] =
-		 eqInc_1[gi_13 * w +: w] + { {(w - 1){1'b0}}, 1'b1 } ==
-		 eqInc_2[gi_13 * w +: w] ;
+    for (gv_10_gi_17 = 0; gv_10_gi_17 < n; gv_10_gi_17 = gv_10_gi_17 + 1) begin : gen_10_gen_pack__d11
+      assign gen_pack__d11[gv_10_gi_17] =
+		 eqInc_1[gv_10_gi_17 * w +: w] + { {(w - 1){1'b0}}, 1'b1 } ==
+		 eqInc_2[gv_10_gi_17 * w +: w] ;
     end
   endgenerate
 
   generate
-    for (gv_11_gi_14 = 0; gv_11_gi_14 < n; gv_11_gi_14 = gv_11_gi_14 + 1) begin : gen_11_gen_red__d12
-      localparam [63 : 0] gi_14 = gv_11_gi_14;
-      if (gi_14 == 0) begin : gen_11_gen_red__d12_init
-	assign gen_red__d12_acc[0] = redSum_1[gi_14 * w +: w] ;
+    for (gv_11_gi_18 = 0; gv_11_gi_18 < n; gv_11_gi_18 = gv_11_gi_18 + 1) begin : gen_11_gen_red__d12
+      if (gv_11_gi_18 == 0) begin : gen_11_gen_red__d12_init
+	assign gen_red__d12_acc[0] = redSum_1[gv_11_gi_18 * w +: w] ;
       end
       else begin : gen_11_gen_red__d12_step
-	assign gen_red__d12_acc[gi_14] =
-		   gen_red__d12_acc[gi_14 - 1] + redSum_1[gi_14 * w +: w] ;
+	assign gen_red__d12_acc[gv_11_gi_18] =
+		   gen_red__d12_acc[gv_11_gi_18 - 1] +
+		   redSum_1[gv_11_gi_18 * w +: w] ;
       end
     end
   endgenerate
@@ -568,14 +562,14 @@ module mkSymVecGenForBH(CLK,
   assign gen_red__d12 = gen_red__d12_acc[n - 1] ;
 
   generate
-    for (gv_12_gi_15 = 0; gv_12_gi_15 < n; gv_12_gi_15 = gv_12_gi_15 + 1) begin : gen_12_gen_red__d13
-      localparam [63 : 0] gi_15 = gv_12_gi_15;
-      if (gi_15 == 0) begin : gen_12_gen_red__d13_init
-	assign gen_red__d13_acc[0] = redXor_1[gi_15 * w +: w] ;
+    for (gv_12_gi_19 = 0; gv_12_gi_19 < n; gv_12_gi_19 = gv_12_gi_19 + 1) begin : gen_12_gen_red__d13
+      if (gv_12_gi_19 == 0) begin : gen_12_gen_red__d13_init
+	assign gen_red__d13_acc[0] = redXor_1[gv_12_gi_19 * w +: w] ;
       end
       else begin : gen_12_gen_red__d13_step
-	assign gen_red__d13_acc[gi_15] =
-		   gen_red__d13_acc[gi_15 - 1] ^ redXor_1[gi_15 * w +: w] ;
+	assign gen_red__d13_acc[gv_12_gi_19] =
+		   gen_red__d13_acc[gv_12_gi_19 - 1] ^
+		   redXor_1[gv_12_gi_19 * w +: w] ;
       end
     end
   endgenerate
@@ -584,24 +578,24 @@ module mkSymVecGenForBH(CLK,
   assign gen_red__d14_acc[0] = redFoldl_1 ;
 
   generate
-    for (gv_13_gi_16 = 0; gv_13_gi_16 < n; gv_13_gi_16 = gv_13_gi_16 + 1) begin : gen_13_gen_red__d14
-      localparam [63 : 0] gi_16 = gv_13_gi_16;
-      assign gen_red__d14_acc[gi_16 + 1] =
-		 gen_red__d14_acc[gi_16] + redFoldl_2[gi_16 * w +: w] ;
+    for (gv_13_gi_20 = 0; gv_13_gi_20 < n; gv_13_gi_20 = gv_13_gi_20 + 1) begin : gen_13_gen_red__d14
+      assign gen_red__d14_acc[gv_13_gi_20 + 1] =
+		 gen_red__d14_acc[gv_13_gi_20] +
+		 redFoldl_2[gv_13_gi_20 * w +: w] ;
     end
   endgenerate
 
   assign gen_red__d14 = gen_red__d14_acc[n] ;
 
   generate
-    for (gv_14_gi_17 = 0; gv_14_gi_17 < n; gv_14_gi_17 = gv_14_gi_17 + 1) begin : gen_14_gen_red__d15
-      localparam [63 : 0] gi_17 = gv_14_gi_17;
-      if (gi_17 == 0) begin : gen_14_gen_red__d15_init
-	assign gen_red__d15_acc[0] = redBoolOr_1[gi_17] ;
+    for (gv_14_gi_21 = 0; gv_14_gi_21 < n; gv_14_gi_21 = gv_14_gi_21 + 1) begin : gen_14_gen_red__d15
+      if (gv_14_gi_21 == 0) begin : gen_14_gen_red__d15_init
+	assign gen_red__d15_acc[0] = redBoolOr_1[gv_14_gi_21] ;
       end
       else begin : gen_14_gen_red__d15_step
-	assign gen_red__d15_acc[gi_17] =
-		   gen_red__d15_acc[gi_17 - 1] | redBoolOr_1[gi_17] ;
+	assign gen_red__d15_acc[gv_14_gi_21] =
+		   gen_red__d15_acc[gv_14_gi_21 - 1] |
+		   redBoolOr_1[gv_14_gi_21] ;
       end
     end
   endgenerate

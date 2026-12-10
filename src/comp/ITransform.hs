@@ -220,6 +220,7 @@ iTrExpr ctx idxs (ICon i (ICUndet t k (Just e))) = do
 iTrExpr ctx idxs e = return e
 
 expandHRef :: IExpr a -> T (IExpr a) a
+expandHRef (ILam i t e) = ILam i t <$> expandHRef e
 expandHRef (IAps f ts es) = do
         f' <- expandHRef f
         es' <- mapM expandHRef es

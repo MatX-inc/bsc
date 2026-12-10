@@ -70,8 +70,6 @@ aRenameIO flags pkg =
                , ags_lane_en = tr vmap le
                , ags_en = tr vmap en
                , ags_local_defs = map (trD vmap) lds }
-        trGB gb@(AGenRule { agrl_guard = g, agrl_val = v }) =
-            gb { agrl_guard = trE vmap g, agrl_val = trE vmap v }
 
         new_pkg =
             ASPackage mi

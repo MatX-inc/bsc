@@ -78,8 +78,8 @@ sizePolyReasonText reason =
               , "Symbolic-length folds currently support associative additive/bitwise reductions ((+), (|), (&), (^), (||), (&&)), or remove " ++
                 attrWord ++ " so the module is specialized per call site." )
           SPRSymVecGenRule ->
-              ( "Joining replicated rules over a symbolic-length Vector with non-lane-local state actions"
-              , "Replicated rules over symbolic-length Vectors currently require each lane i to write only its own lane S[i] of a symbolic register array, or remove " ++
+              ( "Joining actions or rules over a symbolic-length Vector with unsupported or non-lane-local effects"
+              , "Symbolic-length joinActions/joinRules currently require lane-local writes to symbolic register arrays (and no cross-lane reads or scheduling pragmas in joinRules), or remove " ++
                 attrWord ++ " so the module is specialized per call site." )
           SPRForeignVerilogFn ->
               ( "Classic `foreign' Verilog function with a port list applied at a symbolic bit width"

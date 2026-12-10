@@ -483,3 +483,31 @@ if { $vtest == 1 } {
     find_regexp mkSymVecGenForBH.v {  generate}
     find_regexp mkSymVecGenForBH.v {    for \(}
 }
+
+# Whole-stack review regressions for generate-for lowering:
+# module-level ADef in SimExpand (no <<loop>>), regs_0 lane collision,
+# user gi_0/gi_1 non-shadowing, depth-12 diamond DAG sharing, n=0 FIFO fold
+# readiness, w=0 fold, guarded generate-if slices, wrapping tag & unproven split.
+test_c_veri_bsv_modules SymVecGenForReviewBSV {mkGenForCoreReview mkGenForCollision mkGenForBoundary}
+foreach m {mkGenForCoreReview mkGenForCollision mkGenForBoundary} {
+    elaborate_verilog_defaults_pass $m
+}
+if { $vtest == 1 } {
+    find_n_warning SymVecGenForReviewBSV.bsv.bsc-vcomp-out G0010 0
+    find_n_warning SymVecGenForReviewBSV.bsv.bsc-vcomp-out G0036 0
+    find_n_warning SymVecGenForReviewBSV.bsv.bsc-vcomp-out G0117 0
+    find_regexp mkGenForCoreReview.v {  generate}
+    find_regexp mkGenForCoreReview.v {    for \(}
+}
+
+test_c_veri_bs_modules SymVecGenForReviewBH {mkGenForReviewBH mkGenForBndBH}
+foreach m {mkGenForReviewBH mkGenForBndBH} {
+    elaborate_verilog_defaults_pass $m
+}
+if { $vtest == 1 } {
+    find_n_warning SymVecGenForReviewBH.bs.bsc-vcomp-out G0010 0
+    find_n_warning SymVecGenForReviewBH.bs.bsc-vcomp-out G0036 0
+    find_n_warning SymVecGenForReviewBH.bs.bsc-vcomp-out G0117 0
+    find_regexp mkGenForReviewBH.v {  generate}
+    find_regexp mkGenForReviewBH.v {    for \(}
+}

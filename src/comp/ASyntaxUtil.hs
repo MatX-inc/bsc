@@ -243,8 +243,6 @@ instance AVars AGenBlock where
     aVars (AGenStateArray { ags_var = v, ags_init = ini, ags_clk = c, ags_rst = mr,
                             ags_d_in = di, ags_lane_en = le, ags_en = en, ags_local_defs = ds }) =
         di : le : en : filter (/= v) (maybe [] aVars ini ++ aVars c ++ maybe [] aVars mr ++ aVars ds)
-    aVars (AGenRule { agrl_var = v, agrl_guard = g, agrl_val = val }) =
-        filter (/= v) (aVars g ++ aVars val)
 
 
 -- ---------------
@@ -494,6 +492,9 @@ instance ATypes AVInst where
         concat [ concatMap (concatMap f) ins ++ maybe [] f men ++ concatMap f outs
                | (ins, men, outs) <- avi_meth_types avi ]
 
+-- Note: AGenBlock length/element-width fields are raw ASizes rather than AType
+-- wrappers; mapATypes transforms types within local defs, while findATypes also
+-- exposes the effective block output and element ATBit types for analysis passes.
 instance ATypes AGenBlock where
     mapATypes f gb@(AGenPack { agp_local_defs = ds }) =
         gb { agp_local_defs = mapATypes f ds }
@@ -501,14 +502,12 @@ instance ATypes AGenBlock where
         gb { agr_local_defs = mapATypes f ds }
     mapATypes f gb@(AGenStateArray { ags_local_defs = ds }) =
         gb { ags_local_defs = mapATypes f ds }
-    mapATypes _ gb@(AGenRule {}) = gb
     findATypes f (AGenPack { agp_len = l, agp_elem_w = w, agp_local_defs = ds }) =
         f (ATBit (normSizeExpr (l * w))) ++ f (ATBit w) ++ findATypes f ds
     findATypes f (AGenReduce { agr_elem_w = w, agr_local_defs = ds }) =
         f (ATBit w) ++ findATypes f ds
     findATypes f (AGenStateArray { ags_len = l, ags_elem_w = w, ags_local_defs = ds }) =
         f (ATBit (normSizeExpr (l * w))) ++ f (ATBit w) ++ findATypes f ds
-    findATypes _ (AGenRule {}) = []
 
 instance ATypes APackage where
     mapATypes f pack =
@@ -725,8 +724,6 @@ instance AExprs AGenBlock where
            , ags_clk = mapAExprs f c
            , ags_rst = fmap (mapAExprs f) mr
            , ags_local_defs = mapAExprs f ds }
-    mapAExprs f gb@(AGenRule { agrl_guard = g, agrl_val = val }) =
-        gb { agrl_guard = mapAExprs f g, agrl_val = mapAExprs f val }
     mapMAExprs f gb@(AGenPack { agp_body = b, agp_local_defs = ds }) = do
         b' <- mapMAExprs f b
         ds' <- mapMAExprs f ds
@@ -742,18 +739,12 @@ instance AExprs AGenBlock where
         mr' <- mapM (mapMAExprs f) mr
         ds' <- mapMAExprs f ds
         return (gb { ags_init = ini', ags_clk = c', ags_rst = mr', ags_local_defs = ds' })
-    mapMAExprs f gb@(AGenRule { agrl_guard = g, agrl_val = val }) = do
-        g' <- mapMAExprs f g
-        val' <- mapMAExprs f val
-        return (gb { agrl_guard = g', agrl_val = val' })
     findAExprs f (AGenPack { agp_body = b, agp_local_defs = ds }) =
         findAExprs f b ++ findAExprs f ds
     findAExprs f (AGenReduce { agr_init = ini, agr_body = b, agr_local_defs = ds }) =
         maybe [] (findAExprs f) ini ++ findAExprs f b ++ findAExprs f ds
     findAExprs f (AGenStateArray { ags_init = ini, ags_clk = c, ags_rst = mr, ags_local_defs = ds }) =
         maybe [] (findAExprs f) ini ++ findAExprs f c ++ maybe [] (findAExprs f) mr ++ findAExprs f ds
-    findAExprs f (AGenRule { agrl_guard = g, agrl_val = val }) =
-        findAExprs f g ++ findAExprs f val
 
 instance AExprs ASPackage where
     mapAExprs f pkg@(ASPackage { aspkg_state_instances = vs,
@@ -1244,13 +1235,12 @@ genStateArrayVInst (AGenStateArray { ags_name = nm, ags_kind = kind,
                      , avi_iarray      = [] })
 genStateArrayVInst _ = Nothing
 
--- Construct one concrete RegN/RegUN/RegA AVInst when unrolling an
--- AGenStateArray lane `k` in SimExpand.
-mkConcreteRegVInst :: AId -> AGenRegKind -> Integer -> Integer
+-- Construct one concrete RegN/RegUN/RegA AVInst with the given disambiguated
+-- instance name when unrolling an AGenStateArray lane in SimExpand.
+mkConcreteRegVInst :: AId -> AGenRegKind -> Integer
                    -> Maybe AExpr -> AExpr -> Maybe AExpr -> AVInst
-mkConcreteRegVInst baseNm kind k w mInit clk mRst =
-    let pos     = getIdPosition baseNm
-        instNm  = mkId pos (mkFString (getIdBaseString baseNm ++ "_" ++ show k))
+mkConcreteRegVInst instNm kind w mInit clk mRst =
+    let pos     = getIdPosition instNm
         readId  = mkId pos (mkFString "read")
         writeId = mkId pos (mkFString "write")
         idCLK   = mkId noPosition (mkFString "_clk__1")

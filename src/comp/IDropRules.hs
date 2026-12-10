@@ -177,6 +177,7 @@ warnUndetPreds errh flags imod@(IModule { imod_rules = (IRules _ rs),
         -- this returns a list of positions for any undet values found
         findUndets :: IExpr a -> [Position]
         findUndets (IAps f _ as) = findUndets f ++ concatMap findUndets as
+        findUndets (ILam _ _ b) = findUndets b
         findUndets (ICon i (ICUndet {})) = [getPosition i]
         findUndets (ICon i (ICValue {})) =
             fromJustOrErr ("findUndets: " ++ ppReadable i) $ M.lookup i hmap
