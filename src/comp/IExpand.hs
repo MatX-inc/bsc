@@ -18,6 +18,7 @@ module IExpand(iExpand) where
 import Prelude hiding ((<>))
 #endif
 
+import Data.Bits(shiftL)
 import Data.List
 import Data.Maybe
 import Data.Foldable(foldrM)
@@ -86,14 +87,15 @@ import IType(iTypeToSizeExpr)
 import ASize(ASize(..), IntDivKind(..), intDivKindName, SizeReq(..), SizeReason(..), SizeFact(..), LitKind(..),
              litKindName, litKindRange, minBits, showSizeReqCond, ppSizeReason,
              concreteSize, toSizeLin, freeSizeVars, normSizeExpr,
-             sizeIDiv, sizeLog2, sizeExp2, sizeMax, sizeMin)
+             sizeDivNumerator, sizeIDiv, sizeLog2, sizeExp2, sizeMax, sizeMin)
 import GenWrapUtils(dropGenSuffixId)
 import LinForm(termsLF, constPartLF)
 import SizeDomain(SizeDomain, sdParams, sdParamSet, sdFacts, CmpOp(..), Itv(..),
                   SatResult(..), ReqViolation(..), maxSymSizeBound,
                   emptySizeDomain, mkSizeDomain, addSizeFacts, isDomainEmpty,
                   iTypeOpReqs, aSizeIntermReqs,
-                  evalItv, decideCmp, recordReq, solveSizeDomain,
+                  evalItv, decideCmp, decideCmpBounded, decideSizeEq, projectBoundedSize,
+                  recordReq, solveSizeDomain,
                   checkSizeReqsConcreteByName, propagateSizeReqsByName,
                   formatReqViolationDetail)
 import SizeParamSupport(SizePolyReason(..), sizePolyUnsupported)
@@ -610,6 +612,8 @@ removeInlinedPositions flags imod0 =
     rmConInfo (ICLazyArray t arr mu) =
         -- the array cells are heap references, thus leaves
         ICLazyArray t arr (fmap (\ (e1, e2) -> (rmExpr e1, rmExpr e2)) mu)
+    rmConInfo (ICSymArray t len et g mu) =
+        ICSymArray t len et (rmExpr g) (fmap (\ (e1, e2) -> (rmExpr e1, rmExpr e2)) mu)
     rmConInfo (ICPred t p) = ICPred t (rmPred p)
     rmConInfo ic@(ICPrim {}) = ic
     rmConInfo ic@(ICForeign {}) = ic
@@ -3078,15 +3082,19 @@ walkNF e =
             let pn = P p n in
             case e of
             o@(IRefT _ ptr _ ref) -> do
-              old_cell <- getHeap ref
-              let old_name = hc_name old_cell
-                  new_cell = HNF { hc_pexpr = P p n, -- (mapIExprPosition cross (o,n)),
-                                   hc_wire_set = ws,
-                                   hc_name = old_name }
-              updHeap "walkNF" (ptr, ref) new_cell
-              return (if isCon n then
-                          (P p n, ws) -- (mapIExprPosition cross (o,n)), ws)
-                      else (P p o, ws)) -- (mapIExprPositionConservative cross (n,o)), ws))
+              mFloor <- getBranchHeapFloor
+              case mFloor of
+                Just fl | ptr < fl -> return (pn, ws)
+                _ -> do
+                  old_cell <- getHeap ref
+                  let old_name = hc_name old_cell
+                      new_cell = HNF { hc_pexpr = P p n, -- (mapIExprPosition cross (o,n)),
+                                       hc_wire_set = ws,
+                                       hc_name = old_name }
+                  updHeap "walkNF" (ptr, ref) new_cell
+                  return (if isCon n then
+                              (P p n, ws) -- (mapIExprPosition cross (o,n)), ws)
+                          else (P p o, ws)) -- (mapIExprPositionConservative cross (n,o)), ws))
             _ -> return (pn, ws)
 
         recurse p0 u =
@@ -3099,9 +3107,11 @@ walkNF e =
                 -- The special cases for PrimIf, PrimCase, PrimArrayDynSelect,
                 -- PrimBAnd, PrimBOr are for more accurate implicit conditions.
                 IAps f@(ICon _ (ICPrim _ PrimIf)) [ty] [c, t, e] -> do
+                    (thenFs, elseFs) <- extractBranchFactsM c
+                    (mThnMap, mElsMap) <- refineBoundedForCond c
                     (P pc c', ws_c) <- walkNF c
-                    (P pt t', ws_t) <- walkNF t
-                    (P pe e', ws_e) <- walkNF e
+                    (P pt t', ws_t) <- withBranchFacts thenFs $ withDynIntsAndGuards mThnMap (walkNF t)
+                    (P pe e', ws_e) <- withBranchFacts elseFs $ withDynIntsAndGuards mElsMap (walkNF e)
                     p_if <- pIf c' pt pe
                     let p = pc `pConj` p_if
                     upd (pConj p0 p) (ieIfx ty c' t' e') (wsJoinMany [ws_c, ws_t, ws_e])
@@ -3135,12 +3145,22 @@ walkNF e =
                     case arr_e of
                       (ICon i (ICLazyArray arr_t arr u)) -> do
                         let cells = Array.elems arr
-                        let mapFn (ArrayCell ptr ref) = do
-                                (P p _, ws) <- walkNF (IRefT elem_t ptr S.empty ref)
-                                return (p, ws)
-                        (ps, wss) <- mapAndUnzipM mapFn cells
-                        let e' = IAps f ts [arr_e, idx_e']
-                        let p = pConjs [pidx, pSel idx_e' idx_sz ps]
+                        let mapFn cell@(ArrayCell ptr ref) = do
+                                (P p e_c, ws) <- walkNF (IRefT elem_t ptr S.empty ref)
+                                hc <- getHeap ref
+                                cell' <- case hc of
+                                           HNF {} -> return cell
+                                           _ -> do
+                                             IRefT _ p' _ r' <- toHeapWHNFCon "walkNF-cell" elem_t e_c Nothing
+                                             updHeap "walkNF-cell" (p', r') (HNF (P p e_c) ws Nothing)
+                                             return (ArrayCell p' r')
+                                return (cell', (p, ws))
+                        (cells', pws) <- mapAndUnzipM mapFn cells
+                        let (ps, wss) = unzip pws
+                            arr' = Array.listArray (Array.bounds arr) cells'
+                            arr_e' = ICon i (ICLazyArray arr_t arr' u)
+                            e' = IAps f ts [arr_e', idx_e']
+                            p = pConjs [pidx, pSel idx_e' idx_sz ps]
                         upd (pConj p0 p) e' (wsJoinMany (ws_idx:wss))
                       _ -> internalError ("walkNF: dynsel: arr = " ++
                                           ppReadable arr_e)
@@ -3159,20 +3179,120 @@ walkNF e =
                     let p = pe1 `pConj` p_if
                     upd (pConj p0 p) (ieOr e1' e2') (wsJoin ws1 ws2)
 
+                -- Dynamic bit-extract whose hi/lo depend on a bounded dynamic index
+                -- variable (from ICSymArray dynamic select) while slice width
+                -- (hi - lo + 1) is index-independent: lower to PrimSRL + static slice
+                -- so both Verilog and Bluesim support arbitrary symbolic widths.
+                -- Preserves unsigned Bit#(idx_t) encoding when indices originate
+                -- from a narrowed/signed Integer conversion (e.g. Bit#(3) k = fromInteger(i-1)).
+                IAps f@(ICon isel (ICPrim _ PrimExtract)) ts@[t1, idx_t, t2] [src_e, hi_e, lo_e] -> do
+                    dynMap <- getDynInts
+                    hi_p <- peekHExpr S.empty hi_e
+                    lo_p <- peekHExpr S.empty lo_e
+                    mDynExtract <-
+                        if M.null dynMap
+                          then return Nothing
+                          else do
+                            mHi <- bitIdxAsUnsignedSz idx_t hi_p
+                            mLo <- bitIdxAsUnsignedSz idx_t lo_p
+                            case (mHi, mLo) of
+                              (Just (hiSz, _), Just (loSz, rawLoSz)) ->
+                                let dynKeys = M.keysSet dynMap
+                                    r = normSizeExpr (hiSz - loSz + SizeConst 1)
+                                in  if not (S.disjoint (S.union (freeSizeVars hiSz) (freeSizeVars loSz)) dynKeys) &&
+                                       S.disjoint (freeSizeVars r) dynKeys
+                                      then return (Just (hiSz, loSz, rawLoSz, r))
+                                      else return Nothing
+                              _ -> return Nothing
+                    case mDynExtract of
+                      Just (hiSz, loSz, rawLoSz, r) -> do
+                          let pos = getIdPosition isel
+                          case iTypeToSizeExpr t1 of
+                            Just srcSz -> do
+                                recordSizeReqG (SizeReq loSz (SizeConst 0) pos SRExtractBounds)
+                                recordSizeReqG (SizeReq hiSz loSz pos SRExtractBounds)
+                                recordSizeReqG (SizeReq (srcSz - 1) hiSz pos SRExtractBounds)
+                            Nothing -> return ()
+                          lo32 <- case idx_t of
+                                    ITNum k | k == 0 -> return (iMkLitAt pos (aitBit (ITNum 32)) 0)
+                                            | k < 32 -> do
+                                                loK <- lowerDynSizeToIExpr pos (ITNum k) rawLoSz
+                                                return (IAps icPrimZeroExt [ITNum (32 - k), ITNum k, ITNum 32] [loK])
+                                            | k == 32 ->
+                                                lowerDynSizeToIExpr pos (ITNum 32) rawLoSz
+                                    _ -> lowerDynSizeToIExpr pos (ITNum 32) loSz
+                          let shifted = IAps icPrimSRL [t1] [src_e, lo32]
+                              rMinus1 = mkSizeBit32 pos (normSizeExpr (r - 1))
+                              zero32  = iMkLitAt pos (aitBit (ITNum 32)) 0
+                              rewritten = IAps f [t1, ITNum 32, t2] [shifted, rMinus1, zero32]
+                          (P p' e'', ws) <- evalNF rewritten
+                          upd (pConj p0 p') e'' ws
+                      Nothing -> do
+                          -- Branch-guarded static bit-extract (e.g. `rotate(unpack(raw))[0]`
+                          -- selecting `raw[15:8]` inside `n1 /= 1` while `n1 == 1` is valid):
+                          -- when active branch facts prove `0 <= lo <= hi <= srcSz - 1` but
+                          -- the module proviso domain does not, rewrite to `(src >> lo)[r-1:0]`
+                          -- so neither AConv nor Verilog demands `srcSz >= hi + 1` unconditionally.
+                          sd  <- getSizeDomain
+                          bsd <- getBranchSizeDomain
+                          let mBranchExtract = do
+                                  if null (sdParams sd) then Nothing else Just ()
+                                  hiSz  <- exprAsSymSize hi_p
+                                  loSz  <- exprAsSymSize lo_p
+                                  srcSz <- iTypeToSizeExpr t1
+                                  let r = normSizeExpr (hiSz - loSz + SizeConst 1)
+                                      dynKeys = M.keysSet dynMap
+                                  if S.disjoint (S.union (freeSizeVars hiSz) (freeSizeVars loSz)) dynKeys &&
+                                     decideCmp bsd CmpLE (SizeConst 0) loSz == Just True &&
+                                     decideCmp bsd CmpLE loSz hiSz == Just True &&
+                                     decideCmp bsd CmpLE hiSz (normSizeExpr (srcSz - SizeConst 1)) == Just True &&
+                                     (decideCmp sd CmpLE hiSz (normSizeExpr (srcSz - SizeConst 1)) /= Just True ||
+                                      decideCmp sd CmpLE (SizeConst 0) loSz /= Just True)
+                                    then Just (loSz, r, srcSz)
+                                    else Nothing
+                          case mBranchExtract of
+                            Just (loSz, r, srcSz) -> do
+                                let pos = getIdPosition isel
+                                    lo32 = mkSizeBit32 pos loSz
+                                    rMinus1 = mkSizeBit32 pos (normSizeExpr (r - SizeConst 1))
+                                    zero32  = iMkLitAt pos (aitBit (ITNum 32)) 0
+                                    (shiftT, shiftSrc) =
+                                        if decideCmp sd CmpLE r srcSz == Just True
+                                          then (t1, src_e)
+                                          else let wideT = iTAddT t1 t2
+                                               in  (wideT, IAps icPrimZeroExt [t2, t1, wideT] [src_e])
+                                    shifted = IAps icPrimSRL [shiftT] [shiftSrc, lo32]
+                                    rewritten = IAps f [shiftT, ITNum 32, t2] [shifted, rMinus1, zero32]
+                                (P p' e'', ws) <- evalNF rewritten
+                                upd (pConj p0 p') e'' ws
+                            Nothing -> do
+                                (p, es', ws) <- walkList walkNF [src_e, hi_e, lo_e]
+                                upd (pConj p0 p) (IAps f ts es') ws
+
                 IAps f@(ICon _ (ICPrim _ p)) ts es | realPrimOp p -> do
                     (p, es', ws) <- walkList walkNF es
                     upd (pConj p0 p) (IAps f ts es') ws -- (map (mapIExprPosition cross) (zip es es'))) ws
 
                 -- Undecided symbolic Integer comparisons lower to hardware Bit 1
-                -- comparisons in AConv; their Integer operands are ICSize/ICInt
-                -- constants rather than hardware wires.
-                IAps f@(ICon _ (ICPrim _ p)) ts [e1, e2]
+                -- comparisons in AConv; if either operand mentions a dynamic index
+                -- variable from ICSymArray, lower directly to 64-bit hardware Bit 1
+                -- comparison here so all heap refs are visible to downstream passes.
+                IAps f@(ICon ci (ICPrim _ p)) ts [e1, e2]
                   | p `elem` [PrimIntegerEQ, PrimIntegerLE, PrimIntegerLT] -> do
                     e1' <- peekHExpr S.empty e1
                     e2' <- peekHExpr S.empty e2
-                    if isJust (exprAsSymSize e1') && isJust (exprAsSymSize e2')
-                      then upd p0 (IAps f ts [e1', e2']) wsEmpty
-                      else nfError "walkNF intCmp" u
+                    case (exprAsSymSize e1', exprAsSymSize e2') of
+                      (Just s1, Just s2) -> do
+                          dynMap <- getDynInts
+                          let dynKeys = M.keysSet dynMap
+                          if not (M.null dynMap) &&
+                             not (S.disjoint (S.union (freeSizeVars s1) (freeSizeVars s2)) dynKeys)
+                            then do
+                              cmpExpr <- lowerDynIntCmpToIExpr (getIdPosition ci) p s1 s2
+                              (P p' e'', ws) <- evalNF cmpExpr
+                              upd (pConj p0 p') e'' ws
+                            else upd p0 (IAps f ts [e1', e2']) wsEmpty
+                      _ -> nfError "walkNF intCmp" u
 
                 IAps f@(ICon i_sel (ICSel { })) ts es -> do
                     (p, es', ws) <- walkList walkNF es
@@ -3264,6 +3384,17 @@ walkNF e =
                     upd p0 e ws
                 (ICon _ (ICLazyArray arr_t arr _)) -> do
                     internalError "walkNF array"
+                (ICon _ (ICSymArray {})) -> do
+                    internalError "walkNF sym array"
+                (ICon ci (ICSize (ITAp (ITCon b _ _) dst_t) sz))
+                  | b == idBit -> do
+                    dynMap <- getDynInts
+                    if not (M.null dynMap) && not (S.disjoint (freeSizeVars sz) (M.keysSet dynMap))
+                      then do
+                        lowered <- lowerDynSizeToIExpr (getIdPosition ci) dst_t sz
+                        (P p' e'', ws) <- evalNF lowered
+                        upd (pConj p0 p') e'' ws
+                      else upd p0 e wsEmpty
 
                 -- Squeeze out a held pack/unpack coercion by walking its
                 -- applied form, and upd the dispatched-on cell with the
@@ -3391,11 +3522,31 @@ evalUH e = do
                          _ -> internalError ("evalUH - bad special array: " ++ show e0)
             -- traceM ("specialArr: " ++ ppReadable (e, e0, e'))
             let pe = P (pConj p' p0) e'
-            case e of
-              IRefT _ p _ r -> do updHeap "evalUH-array" (p, r) (HWHNF pe Nothing)
-                                  return (e, pe)
-              _ -> do e'' <- toHeapWHNF "eval-uh" t pe Nothing
-                      return (e'', pe)
+            mFloor <- getBranchHeapFloor
+            case (e, mFloor) of
+              (IRefT _ p _ r, Just fl) | p < fl -> do
+                  e'' <- toHeapWHNF "eval-uh" t pe Nothing
+                  return (e'', pe)
+              (IRefT _ p _ r, _) -> do
+                  updHeap "evalUH-array" (p, r) (HWHNF pe Nothing)
+                  return (e, pe)
+              _ -> do
+                  e'' <- toHeapWHNF "eval-uh" t pe Nothing
+                  return (e'', pe)
+          ICon _ (ICSymArray t _ _ _ (Just (pos, name))) -> do
+            P p' e' <- evalAp "Uninit SymVector" icPrimRawUninitialized [T t, E pos, E name]
+            let pe = P (pConj p' p0) e'
+            mFloor <- getBranchHeapFloor
+            case (e, mFloor) of
+              (IRefT _ p _ r, Just fl) | p < fl -> do
+                  e'' <- toHeapWHNF "eval-uh" t pe Nothing
+                  return (e'', pe)
+              (IRefT _ p _ r, _) -> do
+                  updHeap "evalUH-symarray" (p, r) (HWHNF pe Nothing)
+                  return (e, pe)
+              _ -> do
+                  e'' <- toHeapWHNF "eval-uh" t pe Nothing
+                  return (e'', pe)
           _ -> do
             pe' <- unheap pe
             when (doTraceHeapAlloc && isRef e0) $
@@ -3494,18 +3645,17 @@ evalStaticOp' doUH doBK doUndet e resultType handler = do
     -- of the forced method application lives in lzApplied's heap cell)
     ICon _ (ICLazyPack { lzApplied = a }) ->
       addPredG p $ evalStaticOp' doUH doBK doUndet a resultType handler
-    ICon i (ICLazyUnpack { lzTa = ta, lzApplied = a })
-      | isSymLenVecIType ta -> do
-          sd <- getSizeDomain
-          errG (sizePolyUnsupported (getPosition i) SPRDynIndexSymLen (sdParams sd))
-      | otherwise ->
-          addPredG p $ evalStaticOp' doUH doBK doUndet a resultType handler
+    ICon _ (ICLazyUnpack { lzApplied = a }) ->
+      addPredG p $ evalStaticOp' doUH doBK doUndet a resultType handler
 
     -- found dynamic expression
     IAps f@(ICon _ (ICPrim _ PrimIf)) [t] [cnd, thn, els] -> do
       (thenFs, elseFs) <- extractBranchFactsM cnd
-      P pthn thn' <- withBranchFacts thenFs $ evalStaticOp' doUH doBK doUndet thn resultType handler
-      P pels els' <- withBranchFacts elseFs $ evalStaticOp' doUH doBK doUndet els resultType handler
+      (mThnMap, mElsMap) <- refineBoundedForCond cnd
+      P pthn thn' <- withBranchFacts thenFs $ withDynIntsAndGuards mThnMap $
+                       evalStaticOp' doUH doBK doUndet thn resultType handler
+      P pels els' <- withBranchFacts elseFs $ withDynIntsAndGuards mElsMap $
+                       evalStaticOp' doUH doBK doUndet els resultType handler
       when doTraceIf $ traceM("evalStaticOp: improveIf try: " ++ ppReadable (t,thn',els'))
       (e'', _) <- improveIf f resultType cnd thn' els'
       when doTraceIf $ traceM("evalStaticOp: improveIf result: " ++ ppReadable e'')
@@ -4169,6 +4319,11 @@ conAp' _ (ICPrim _ PrimMarkArrayUninitialized) _ (T t : E pos_e : E name_e : E a
     (ICon i ci@(ICLazyArray { uninit = Nothing })) -> do
       let ci' = ci { uninit = Just (pos_e, name_e) }
       addPredG p $ evalAp "PrimMarkArrayUninitialized" (ICon i ci') as
+    (ICon i ci@(ICSymArray { iSymArrUninit = Nothing })) -> do
+      let ci' = ci { iSymArrUninit = Just (pos_e, name_e) }
+      addPredG p $ evalAp "PrimMarkArrayUninitialized" (ICon i ci') as
+    (ICon i ci@(ICSymArray {})) ->
+      addPredG p $ evalAp "PrimMarkArrayUninitialized" (ICon i ci) as
     _ -> internalError ("PrimMarkArrayUninitialized unexpected: " ++ ppReadable e)
 
 conAp' _ (ICPrim _ PrimMarkArrayInitialized) _ (T t : E arr : as) =
@@ -4182,6 +4337,9 @@ conAp' _ (ICPrim _ PrimMarkArrayInitialized) _ (T t : E arr : as) =
       case e of
         (ICon i ci@(ICLazyArray { })) -> do
           let ci' = ci { uninit = Nothing }
+          addPredG p $ evalAp "PrimMarkArrayInitialized" (ICon i ci') as
+        (ICon i ci@(ICSymArray { })) -> do
+          let ci' = ci { iSymArrUninit = Nothing }
           addPredG p $ evalAp "PrimMarkArrayInitialized" (ICon i ci') as
         -- don't force evaluation of an undet
         -- XXX is this needed?
@@ -4448,10 +4606,23 @@ conAp' tfs (ICPrim _ PrimIsStaticInteger) fe [E e] = do
   (_, P _ e') <- evalUH e
   -- traceM ("primIsStaticInteger " ++ ppReadable e)
   case e' of
-    ICon i (ICInt { }) -> do -- traceM ("true\n")
-                             return (pExpr iTrue)
-    _                  -> do -- traceM ("false\n")
-                             return (pExpr iFalse)
+    ICon _ (ICInt { }) -> return (pExpr iTrue)
+    ICon ci (ICSize { iSizeVal = sz }) -> do
+        dynMap <- getDynInts
+        if not (M.null dynMap) && not (S.disjoint (freeSizeVars sz) (M.keysSet dynMap))
+          then do
+            sd <- getSizeDomain
+            let pos = let p = getIdPosition ci
+                      in  if p /= noPosition then p else getIExprPosition fe
+            errG (sizePolyUnsupported pos SPRSymIdxStaticCheck (sdParams sd))
+          else return (pExpr iFalse)
+    _                  -> return (pExpr iFalse)
+
+conAp' tfs (ICPrim _ PrimIsConcreteInteger) fe [E e] = do
+  (_, P _ e') <- evalUH e
+  case e' of
+    ICon _ (ICInt { }) -> return (pExpr iTrue)
+    _                  -> return (pExpr iFalse)
 
 conAp' tfs (ICPrim _ PrimAreStaticBits) fe [T t, E e] = do
   (_, P _ e') <- evalUH e
@@ -4923,10 +5094,21 @@ conAp' i (ICPrim _ PrimArrayUpdate) f as = do
   when doDebug $ traceM ("conAp': Lazy PrimArrayUpdate!")
   doArrayUpdate f as
 
+conAp' _ (ICPrim _ PrimArrayGen) f as = do
+  when doDebug $ traceM ("conAp': PrimArrayGen")
+  doArrayGen f as
+
+conAp' _ (ICPrim _ PrimArrayPack) f as = do
+  when doDebug $ traceM ("conAp': PrimArrayPack")
+  doArrayPack f as
+
 conAp' sel_i sel_c@(ICPrim _ PrimArrayDynSelect) _
            as@(T elem_ty: T sz_t@(ITNum idx_sz): E arr_e: E idx_e: as') = do
-  (idx_e', P _ idx_whnf) <- evalUH idx_e
-  let handleDynSel (ICon arr_i (ICLazyArray arr_ty arr Nothing)) = do
+  (idx_e', P p_idx idx_whnf) <- evalUH idx_e
+  let handleDynSel (ICon arr_i (ICSymArray _ len _ genFn _)) =
+        addPredG p_idx $
+          handleSymArrDynSel (dynIdxPos idx_e arr_e sel_i) elem_ty sz_t arr_i len genFn idx_e' idx_whnf as'
+      handleDynSel (ICon arr_i (ICLazyArray arr_ty arr Nothing)) = do
         -- check for constant index
         case idx_e' of
           ICon _ (ICInt { iVal = IntLit { ilValue = n } }) ->
@@ -5029,13 +5211,7 @@ conAp' sel_i sel_c@(ICPrim _ PrimArrayDynSelect) _
         internalError ("doDynSel: array: " ++ ppReadable arr_e'')
   -- arr_e should only be an array or dyn-sel of an array,
   -- but we use evalStaticOp to avoid duplicating code
-  let selPos = dynIdxPos idx_e arr_e sel_i
-  (arr_e', P p_arr arr_whnf) <- evalUH arr_e
-  case arr_whnf of
-    ICon _ (ICLazyUnpack { lzTa = ta }) | isSymLenVecIType ta -> do
-        sd <- getSizeDomain
-        errG (sizePolyUnsupported selPos SPRDynIndexSymLen (sdParams sd))
-    _ -> addPredG p_arr $ evalStaticOp arr_e' elem_ty handleDynSel
+  evalStaticOp arr_e elem_ty handleDynSel
 
 -- Dynamic array select with a symbolic index width (Bit#(w)):
 -- saturate the index into concrete Bit#(k_sat) (k_sat = log2 (hi_b + 2), with
@@ -5048,38 +5224,66 @@ conAp' sel_i sel_c@(ICPrim _ PrimArrayDynSelect) _
   (idx_e', P p_idx idx_whnf) <- evalUH idx_e
   let pos = dynIdxPos idx_e arr_e sel_i
   (arr_e', P p_arr arr_whnf) <- evalUH arr_e
-  br <- findArrayBounds arr_whnf
-  addPredG (pConj p_idx p_arr) $ case br of
-    ABUndet ->
-        doBuildUndefined elem_ty pos (undefKindToInteger UDontCare) as'
-    ABSymLen -> do
-        sd <- getSizeDomain
-        errG (sizePolyUnsupported pos SPRDynIndexSymLen (sdParams sd))
-    ABConcrete bnds@(lo_b, hi_b) ->
-        let n = hi_b - lo_b + 1
-        in  if n <= 0
-            then doBuildUndefined elem_ty pos (undefKindToInteger UDontCare) as'
-            else case idx_e' of
-              ICon _ (ICInt { iVal = IntLit { ilValue = idx_n } }) ->
-                  let k_sat = log2 (hi_b + 2)
-                      sat_n = if idx_n < lo_b || idx_n > hi_b then hi_b + 1 else idx_n
-                      lit_sat = iMkLitAt pos (aitBit (ITNum k_sat)) sat_n
-                      sel_sat = IAps (ICon sel_i sel_c) [elem_ty, ITNum k_sat] [arr_e', lit_sat]
-                  in  evalAp "DynSel sym const" sel_sat as'
-              _ -> do
-                  recordSymDynIdxBounds pos sz_t bnds idx_whnf
-                  (k_sat, idx_sat) <- normalizeSymDynIdx "dyn-sel" pos sz_t bnds idx_e'
-                  let sel_sat = IAps (ICon sel_i sel_c) [elem_ty, ITNum k_sat] [arr_e', idx_sat]
-                  evalAp "DynSel sym" sel_sat as'
-    ABUnknown ->
-        nfError "primArrayDynSelect" (IAps (ICon sel_i sel_c) [elem_ty, sz_t] [arr_e', idx_e'])
+  let handleSymOnly (ICon arr_i (ICSymArray _ len _ genFn _)) =
+        handleSymArrDynSel pos elem_ty sz_t arr_i len genFn idx_e' idx_whnf as'
+      handleSymOnly arr_w = do
+        br <- findArrayBounds arr_w
+        case br of
+          ABUndet ->
+              doBuildUndefined elem_ty pos (undefKindToInteger UDontCare) as'
+          ABSymLen -> do
+              sd <- getSizeDomain
+              errG (sizePolyUnsupported pos SPRDynIndexSymLen (sdParams sd))
+          ABConcrete bnds@(lo_b, hi_b) ->
+              let n = hi_b - lo_b + 1
+              in  if n <= 0
+                  then doBuildUndefined elem_ty pos (undefKindToInteger UDontCare) as'
+                  else case idx_e' of
+                    ICon _ (ICInt { iVal = IntLit { ilValue = idx_n } }) ->
+                        let k_sat = log2 (hi_b + 2)
+                            sat_n = if idx_n < lo_b || idx_n > hi_b then hi_b + 1 else idx_n
+                            lit_sat = iMkLitAt pos (aitBit (ITNum k_sat)) sat_n
+                            sel_sat = IAps (ICon sel_i sel_c) [elem_ty, ITNum k_sat] [arr_e', lit_sat]
+                        in  evalAp "DynSel sym const" sel_sat as'
+                    _ -> do
+                        recordSymDynIdxBounds pos sz_t bnds idx_whnf
+                        (k_sat, idx_sat) <- normalizeSymDynIdx "dyn-sel" pos sz_t bnds idx_e'
+                        let sel_sat = IAps (ICon sel_i sel_c) [elem_ty, ITNum k_sat] [arr_e', idx_sat]
+                        evalAp "DynSel sym" sel_sat as'
+          ABUnknown ->
+              nfError "primArrayDynSelect" (IAps (ICon sel_i sel_c) [elem_ty, sz_t] [arr_e', idx_e'])
+  case arr_whnf of
+    ICon arr_i (ICSymArray _ len _ genFn _) ->
+        addPredG (pConj p_idx p_arr) $
+            handleSymArrDynSel pos elem_ty sz_t arr_i len genFn idx_e' idx_whnf as'
+    _ -> do
+        br <- findArrayBounds arr_whnf
+        addPredG (pConj p_idx p_arr) $ case br of
+          ABUnknown -> evalStaticOp arr_e' elem_ty handleSymOnly
+          _         -> handleSymOnly arr_whnf
 
 conAp' i (ICPrim _ PrimArrayDynUpdate) f
-           as@(T _: T (ITNum _): E _: E _: E _: as') = do
-  -- don't force the arrayupdate does not force the elements of the array
+           as@(T elem_t: T sz_t@(ITNum _): E arr_e: E idx_e: E val_e: as') = do
+  -- don't force the array: update does not force the elements of the array
   when (not (null as')) $
       internalError ("conAp' PrimArrayDynUpdate: " ++ ppReadable as')
-  bldApUH' "DynUpd" f as
+  sd <- getSizeDomain
+  if null (sdParams sd)
+    then bldApUH' "DynUpd" f as
+    else do
+      P arr_p arr_w <- eval1 arr_e >>= unheap
+      arr_w' <- case arr_w of
+                  ICon _ (ICLazyUnpack { lzApplied = a }) -> do
+                      P _ aw <- eval1 a >>= unheap
+                      return aw
+                  _ -> return arr_w
+      case arr_w' of
+        ICon arr_i (ICSymArray arr_t len _ genFn _) -> do
+            (idx_e', P p_idx idx_whnf) <- evalUH idx_e
+            let pos = dynIdxPos idx_e arr_e i
+            addPredG (pConj arr_p p_idx) $
+                handleSymArrDynUpd pos arr_t elem_t sz_t arr_i len genFn idx_e' idx_whnf val_e
+        _ -> bldApUH' "DynUpd" f as
 
 -- Dynamic array update with a symbolic index width (Bit#(w)):
 -- saturate the index into concrete Bit#(k_sat) (with sentinel hi_b + 1 for
@@ -5093,29 +5297,42 @@ conAp' i (ICPrim _ PrimArrayDynUpdate) f
   (idx_e', P p_idx idx_whnf) <- evalUH idx_e
   let pos = dynIdxPos idx_e arr_e i
   (arr_e', P p_arr arr_whnf) <- evalUH arr_e
-  br <- findArrayBounds arr_whnf
-  addPredG (pConj p_idx p_arr) $ case br of
-    ABUndet -> return (pExpr arr_e')
-    ABSymLen -> do
-        sd <- getSizeDomain
-        errG (sizePolyUnsupported pos SPRDynIndexSymLen (sdParams sd))
-    ABConcrete bnds@(lo_b, hi_b) ->
-        let n = hi_b - lo_b + 1
-        in  if n <= 0
-            then return (pExpr arr_e')
-            else case idx_e' of
-              ICon _ (ICInt { iVal = IntLit { ilValue = idx_n } }) ->
-                  if idx_n < lo_b || idx_n > hi_b
-                    then return (pExpr arr_e')
-                    else let k_sat = log2 (hi_b + 2)
-                             lit_sat = iMkLitAt pos (aitBit (ITNum k_sat)) idx_n
-                         in  eval1 (IAps f [elem_t, ITNum k_sat] [arr_e', lit_sat, val_e])
-              _ -> do
-                  recordSymDynIdxBounds pos sz_t bnds idx_whnf
-                  (k_sat, idx_sat) <- normalizeSymDynIdx "dyn-upd" pos sz_t bnds idx_e'
-                  eval1 (IAps f [elem_t, ITNum k_sat] [arr_e', idx_sat, val_e])
-    ABUnknown ->
-        nfError "primArrayDynUpdate" (IAps f [elem_t, sz_t] [arr_e', idx_e', val_e])
+  let arr_res_t = ITAp itPrimArray elem_t
+      handleUpdSymOnly (ICon arr_i (ICSymArray arr_t len _ genFn _)) =
+          handleSymArrDynUpd pos arr_t elem_t sz_t arr_i len genFn idx_e' idx_whnf val_e
+      handleUpdSymOnly arr_w = do
+          br <- findArrayBounds arr_w
+          case br of
+            ABUndet -> return (pExpr arr_w)
+            ABSymLen -> do
+                sd <- getSizeDomain
+                errG (sizePolyUnsupported pos SPRDynIndexSymLen (sdParams sd))
+            ABConcrete bnds@(lo_b, hi_b) ->
+                let n = hi_b - lo_b + 1
+                in  if n <= 0
+                    then return (pExpr arr_w)
+                    else case idx_e' of
+                      ICon _ (ICInt { iVal = IntLit { ilValue = idx_n } }) ->
+                          if idx_n < lo_b || idx_n > hi_b
+                            then return (pExpr arr_w)
+                            else let k_sat = log2 (hi_b + 2)
+                                     lit_sat = iMkLitAt pos (aitBit (ITNum k_sat)) idx_n
+                                 in  eval1 (IAps f [elem_t, ITNum k_sat] [arr_w, lit_sat, val_e])
+                      _ -> do
+                          recordSymDynIdxBounds pos sz_t bnds idx_whnf
+                          (k_sat, idx_sat) <- normalizeSymDynIdx "dyn-upd" pos sz_t bnds idx_e'
+                          eval1 (IAps f [elem_t, ITNum k_sat] [arr_w, idx_sat, val_e])
+            ABUnknown ->
+                nfError "primArrayDynUpdate" (IAps f [elem_t, sz_t] [arr_w, idx_e', val_e])
+  case arr_whnf of
+    ICon arr_i (ICSymArray arr_t len _ genFn _) ->
+        addPredG (pConj p_idx p_arr) $
+            handleSymArrDynUpd pos arr_t elem_t sz_t arr_i len genFn idx_e' idx_whnf val_e
+    _ -> do
+        br <- findArrayBounds arr_whnf
+        addPredG (pConj p_idx p_arr) $ case br of
+          ABUnknown -> evalStaticOp arr_e' arr_res_t handleUpdSymOnly
+          _         -> handleUpdSymOnly arr_whnf
 
 -- assuming any remaining primitives are non-strict
 conAp' _ ic@(ICPrim { }) f as = do
@@ -5137,6 +5354,9 @@ conAp' _ ac@(ICLazyArray {}) f as = do
   -- traceM ("f: " ++ show f)
   -- traceM ("as: " ++ show as)
   bldAp' "ICLazyArray" f as
+
+conAp' _ ac@(ICSymArray {}) f as =
+  bldAp' "ICSymArray" f as
 
 conAp' _ c e as = internalError ("conAp':\n" ++ show c ++ "\n" ++ ppReadable (mkAp e as))
 
@@ -5263,6 +5483,33 @@ getBuriedPreds (ICon _ (ICLazyArray arr_ty arr u)) =
                                           ppReadable arr_ty)
           mkRef (ArrayCell p r) = IRefT elem_ty p S.empty r
       getBuriedPredsForced (map mkRef (Array.elems arr))
+getBuriedPreds (ICon arr_i (ICSymArray _ len _ genFn u)) =
+  if isJust u
+    then return pTrue
+    else do
+      sd <- getBranchSizeDomain
+      if decideCmp sd CmpLE len (SizeConst 0) == Just True
+        then return pTrue
+        else do
+          let pos = getIdPosition arr_i
+          mRes <- withBoundedIdxVar pos (SizeConst 0) (normSizeExpr (len - SizeConst 1)) $ \testI -> do
+              let testIdx = ICon testI (ICSize itInteger (SizeVar testI))
+              (_, P pElem elemW) <- evalUH (iAp genFn testIdx)
+              pBuried <- getBuriedPreds elemW
+              let pTot = pConj pElem pBuried
+              indep <- predFreeOfSizeVar testI pTot
+              return (if indep then Right pTot else Left pos)
+          case mRes of
+            Right pTot
+              | pTot == pTrue -> return pTrue
+              | decideCmp sd CmpLE (SizeConst 1) len == Just True -> return pTot
+              | otherwise -> do
+                  let lePrim = ICon (mkId pos (mkFString "primIntegerLE"))
+                                    (ICPrim (itInteger `itFun` itInteger `itFun` itBit1) PrimIntegerLE)
+                      ge1 = IAps lePrim [] [iMkLitAt pos itInteger 1, mkIntOrSize pos len]
+                  pIf ge1 pTot pTrue
+            Left errPos ->
+              errG (sizePolyUnsupported errPos SPRSymVecImpCond (sdParams sd))
 getBuriedPreds e@(ICon _ _) = do
   --traceM("getBuriedPreds: con: e = " ++ ppReadable e ++ show e)
   return pTrue
@@ -5326,10 +5573,213 @@ doArrayNew f@(ICon cn (ICPrim {primOp = PrimArrayNew, iConType = conType })) [T 
           arr <- iMkArray t (ilValue ln) val'
           when doDebug $ traceM ("PrimArrayNew! " ++ show ci)
           return $ pExpr $ ICon ci (ICLazyArray resultType' arr Nothing)
+        handleArrayNew val' resultType' (ICon _ (ICSize { iSizeVal = sz })) = do
+          sd <- getBranchSizeDomain
+          let sz0 = normSizeExpr sz
+              sz' = case evalItv sd sz0 of
+                      Itv (Just lo) _ | lo >= 0 -> sz0
+                      _                         -> sizeMax sz0 (SizeConst 0)
+          case concreteSize sz' of
+            Just ln -> handleArrayNew val' resultType' (iMkLitAt (getPosition cn) itInteger ln)
+            Nothing -> do
+                let idx_id = mkId (getPosition cn) (mkFString "_sym_new_i")
+                    gen_fn = ILam idx_id itInteger val'
+                fn_ref <- toHeap "array-new-fn" (itInteger `itFun` t) gen_fn Nothing
+                return $ pExpr $ ICon cn (ICSymArray resultType' sz' t fn_ref Nothing)
         handleArrayNew val' _ e1' =
           nfError "primArrayNew" $ mkAp f [T t, E e1', E val']
 
 doArrayNew f as = internalError ("IExpand.doArrayNew : " ++ ppReadable f ++ ppReadable as)
+
+doArrayGen :: HExpr -> [Arg] -> G PExpr
+doArrayGen f@(ICon ci (ICPrim { primOp = PrimArrayGen })) (T elem_t : E len_e : E fn_e : as) = do
+    norm <- getTypeNormalizer
+    let arr_t = norm (ITAp itPrimArray elem_t)
+    evalStaticOp len_e arr_t (handleArrayGen arr_t)
+  where
+    handleArrayGen arr_t (ICon li (ICInt { iVal = IntLit { ilValue = ln } })) = do
+        fn_ref <- toHeap "array-gen-fn" (itInteger `itFun` elem_t) fn_e Nothing
+        let ln' = max 0 ln
+            mkElem idx = mkArrayCell (iAp fn_ref (iMkLitAt (getPosition li) itInteger idx))
+        cells <- mapM mkElem [0 .. ln' - 1]
+        let arr = Array.listArray (0, ln' - 1) cells
+        evalAp "PrimArrayGen-concrete" (ICon ci (ICLazyArray arr_t arr Nothing)) as
+    handleArrayGen arr_t (ICon _ (ICSize { iSizeVal = sz })) = do
+        sd <- getBranchSizeDomain
+        let sz0 = normSizeExpr sz
+            sz' = case evalItv sd sz0 of
+                    Itv (Just lo) _ | lo >= 0 -> sz0
+                    _                         -> sizeMax sz0 (SizeConst 0)
+        case concreteSize sz' of
+          Just ln -> handleArrayGen arr_t (iMkLitAt (getPosition ci) itInteger ln)
+          Nothing -> do
+              fn_ref <- toHeap "array-gen-fn" (itInteger `itFun` elem_t) fn_e Nothing
+              evalAp "PrimArrayGen-sym" (ICon ci (ICSymArray arr_t sz' elem_t fn_ref Nothing)) as
+    handleArrayGen _ len_e' =
+        nfError "primArrayGen" $ mkAp f [T elem_t, E len_e', E fn_e]
+doArrayGen f as = internalError ("IExpand.doArrayGen: " ++ ppReadable (f, as))
+
+doArrayPack :: HExpr -> [Arg] -> G PExpr
+doArrayPack f@(ICon ci (ICPrim { primOp = PrimArrayPack })) (T sa_t : T vsz_t : E arr_e : as) =
+    evalStaticOp arr_e (aitBit vsz_t) handleArrayPack
+  where
+    pos = getPosition ci
+    resizePackedBits srcW_t dstW_t e
+        | srcW_t == dstW_t = e
+        | ITNum w1 <- srcW_t, ITNum w2 <- dstW_t =
+            if w1 < w2
+              then IAps icPrimZeroExt [ITNum (w2 - w1), ITNum w1, ITNum w2] [e]
+              else IAps (icSelect pos) [ITNum w2, ITNum 0, ITNum w1] [e]
+        | otherwise =
+            let wideT = iTAddT srcW_t dstW_t
+                zext  = IAps icPrimZeroExt [dstW_t, srcW_t, wideT] [e]
+            in  IAps (icSelect pos) [dstW_t, ITNum 0, wideT] [zext]
+
+    recordBit32Reqs sd sz = do
+        mapM_ recordSizeReqG (aSizeIntermReqs sd pos (SizeConst 32) sz)
+        recordSizeReqG (SizeReq sz (SizeConst 0) pos SRExtractBounds)
+        recordSizeReqG (SizeReq (SizeConst (((1 :: Integer) `shiftL` 32) - 1)) sz pos (SRNarrowing LKBit 32))
+
+    handleArrayPack (ICon _ (ICLazyArray _ arr _)) = do
+        let cells = Array.elems arr
+            elem_ty = aitBit sa_t
+        if null cells || sa_t == ITNum 0
+          then evalAp "PrimArrayPack-zero" (iMkLitAt pos (aitBit vsz_t) 0) as
+          else if vsz_t == ITNum 0
+          then do
+            case iTypeToSizeExpr sa_t of
+              Just saSz -> recordSizeReqG (SizeReq (SizeConst 0) saSz pos (SRTypeOp "primArrayPack"))
+              Nothing   -> return ()
+            evalAp "PrimArrayPack-zero" (iMkLitAt pos (aitBit vsz_t) 0) as
+          else do
+            sd <- getBranchSizeDomain
+            let mkElem (ArrayCell ptr ref) = IRefT elem_ty ptr S.empty ref
+                elemEs = map mkElem cells
+                nCells = toInteger (length cells)
+                lePrim = ICon (mkId pos (mkFString "primIntegerLE"))
+                              (ICPrim (itInteger `itFun` itInteger `itFun` itBit1) PrimIntegerLE)
+                concatCells [] = internalError "IExpand.doArrayPack: empty cells"
+                concatCells [x] = (sa_t, x)
+                concatCells (x:xs) =
+                    let (wHi, hiE) = concatCells xs
+                        wTot = iTAddT wHi sa_t
+                    in  (wTot, IAps icPrimConcat [wHi, sa_t, wTot] [hiE, x])
+            case (iTypeToSizeExpr sa_t, iTypeToSizeExpr vsz_t) of
+              (Just saSz, Just vszSz) -> do
+                let totSz = normSizeExpr (SizeConst nCells * saSz)
+                if decideSizeEq sd totSz (normSizeExpr vszSz)
+                  then do
+                    let (wTot, resE) = concatCells elemEs
+                    evalAp "PrimArrayPack-concrete" (resizePackedBits wTot vsz_t resE) as
+                  else do
+                    -- Honor legacy Array::packArray whole-lane count `div(vsz, sa)`
+                    -- and declared result width `vsz`: for any nonempty array,
+                    -- `vsz >= sa` holds iff zero-width element (sa == 0) or at
+                    -- least one lane fits; zero any cell beyond whole-lane count,
+                    -- and resize.
+                    recordSizeReqG (SizeReq vszSz saSz pos (SRTypeOp "primArrayPack"))
+                    let zeroCell = iMkLitAt pos elem_ty 0
+                        maskCell j e =
+                            let reqBits = normSizeExpr (SizeConst (j + 1) * saSz)
+                            in  case decideCmp sd CmpLE reqBits vszSz of
+                                  Just True  -> e
+                                  Just False -> zeroCell
+                                  Nothing ->
+                                    let cnd = IAps lePrim [] [mkIntOrSize pos reqBits, mkIntOrSize pos vszSz]
+                                    in  ieIf elem_ty cnd e zeroCell
+                        maskedEs = zipWith maskCell [0 ..] elemEs
+                        (wTot, resE) = concatCells maskedEs
+                    evalAp "PrimArrayPack-concrete-resized" (resizePackedBits wTot vsz_t resE) as
+              _ -> do
+                let (wTot, resE) = concatCells elemEs
+                evalAp "PrimArrayPack-concrete" (resizePackedBits wTot vsz_t resE) as
+    handleArrayPack (ICon _ (ICSymArray _ len _ genFn _)) = do
+        if sa_t == ITNum 0
+          then evalAp "PrimArrayPack-zero" (iMkLitAt pos (aitBit vsz_t) 0) as
+          else if vsz_t == ITNum 0
+          then do
+            case iTypeToSizeExpr sa_t of
+              Just saSz -> recordSizeReqG (SizeReq (SizeConst 0) (normSizeExpr (len * saSz)) pos (SRTypeOp "primArrayPack"))
+              Nothing   -> return ()
+            evalAp "PrimArrayPack-zero" (iMkLitAt pos (aitBit vsz_t) 0) as
+          else do
+            oldSD    <- getSizeDomain
+            oldCache <- getSymGenCache
+            mCancel <- withBoundedIdxVar pos (SizeConst 0) (normSizeExpr (len - SizeConst 1)) $ \testI -> do
+                let testIdx = ICon testI (ICSize itInteger (SizeVar testI))
+                (_, P pElem elemW0) <- evalUH (iAp genFn testIdx)
+                (pElem', elemW) <- case elemW0 of
+                    ICon _ (ICLazyPack { lzApplied = a }) | pElem == pTrue -> do
+                        (_, P pa aw) <- evalUH a
+                        return (pa, aw)
+                    _ -> return (pElem, elemW0)
+                case elemW of
+                  IAps fExt@(ICon _ (ICPrim _ PrimExtract)) [src_t, _, _] [bs, hi_e, lo_e]
+                    | pElem' == pTrue -> do
+                      hi_p <- peekHExpr S.empty hi_e
+                      lo_p <- peekHExpr S.empty lo_e
+                      bsFree <- exprFreeOfSizeVar testI bs
+                      case (exprAsSymSize hi_p, exprAsSymSize lo_p,
+                            iTypeToSizeExpr sa_t, iTypeToSizeExpr vsz_t, iTypeToSizeExpr src_t) of
+                        (Just hiSz, Just loSz, Just saSz, Just vszSz, Just srcSz)
+                          | bsFree -> do
+                              let hiExp = expandMulForVar testI hiSz
+                                  loExp = expandMulForVar testI loSz
+                                  baseOff = normSizeExpr (loExp - expandMulForVar testI (SizeVar testI * saSz))
+                              if normSizeExpr (hiExp - loExp + SizeConst 1) == normSizeExpr saSz &&
+                                 S.notMember testI (freeSizeVars baseOff)
+                                then return (Just (fExt, src_t, srcSz, vszSz, saSz, baseOff, bs))
+                                else return Nothing
+                        _ -> return Nothing
+                  _ -> return Nothing
+            case mCancel of
+              Just (fExt, src_t, srcSz, vszSz, saSz, baseOff, bs) -> do
+                -- Keep all projected module-parameter SizeReqs recorded during
+                -- the probe (e.g. non-zero divisors) when cancellation succeeds.
+                sdCur <- getBranchSizeDomain
+                let totSz = normSizeExpr (len * saSz)
+                if decideSizeEq sdCur totSz (normSizeExpr vszSz)
+                  then if baseOff == SizeConst 0 && normSizeExpr srcSz == normSizeExpr vszSz
+                    then evalAp "PrimArrayPack-cancel" (resizePackedBits src_t vsz_t bs) as
+                    else do
+                      let hiSliceSz = normSizeExpr (baseOff + vszSz - SizeConst 1)
+                      recordSizeReqG (SizeReq baseOff (SizeConst 0) pos SRExtractBounds)
+                      recordSizeReqG (SizeReq (normSizeExpr (srcSz - SizeConst 1)) hiSliceSz pos SRExtractBounds)
+                      recordBit32Reqs sdCur baseOff
+                      recordBit32Reqs sdCur hiSliceSz
+                      let hiSlice = mkSizeBit32 pos hiSliceSz
+                          loSlice = mkSizeBit32 pos baseOff
+                          resE = IAps fExt [src_t, ITNum 32, vsz_t] [bs, hiSlice, loSlice]
+                      evalAp "PrimArrayPack-slice" resE as
+                  else do
+                    -- Non-exact result width: pack `min(len, div(vsz, sa))` whole
+                    -- lanes starting at baseOff and zero-extend/truncate to vsz_t.
+                    recordSizeReqG (SizeReq vszSz saSz pos (SRTypeOp "primArrayPack"))
+                    let usedLanes = sizeMin len (sizeIDiv IDiv vszSz saSz)
+                        usedBits  = normSizeExpr (usedLanes * saSz)
+                        hiSliceSz = normSizeExpr (baseOff + usedBits - SizeConst 1)
+                    recordSizeReqG (SizeReq baseOff (SizeConst 0) pos SRExtractBounds)
+                    recordSizeReqG (SizeReq (normSizeExpr (srcSz - SizeConst 1)) hiSliceSz pos SRExtractBounds)
+                    recordBit32Reqs sdCur baseOff
+                    recordBit32Reqs sdCur usedBits
+                    let shifted = if baseOff == SizeConst 0
+                                    then bs
+                                    else IAps icPrimSRL [src_t] [bs, mkSizeBit32 pos baseOff]
+                        resized = resizePackedBits src_t vsz_t shifted
+                        oneV    = iMkLitAt pos (aitBit vsz_t) 1
+                        maskE   = IAps icPrimSub [vsz_t]
+                                       [IAps icPrimSL [vsz_t, ITNum 32] [oneV, mkSizeBit32 pos usedBits], oneV]
+                        resE    = IAps (ICon (mkId pos (mkFString "primAnd"))
+                                             (ICPrim (ITForAll id_x IKNum (aitBit (ITVar id_x) `itFun` aitBit (ITVar id_x) `itFun` aitBit (ITVar id_x))) PrimAnd))
+                                       [vsz_t] [resized, maskE]
+                    evalAp "PrimArrayPack-slice-masked" resE as
+              Nothing -> do
+                setSizeDomain oldSD
+                setSymGenCache oldCache
+                errG (sizePolyUnsupported pos SPRSymVecPack (sdParams oldSD))
+    handleArrayPack arr_e' =
+        nfError "primArrayPack" $ mkAp f [T sa_t, T vsz_t, E arr_e']
+doArrayPack f as = internalError ("IExpand.doArrayPack: " ++ ppReadable (f, as))
 
 doArrayLength :: HExpr -> [Arg] -> G PExpr
 doArrayLength f as@[T elem_t, E arr_e] =
@@ -5337,6 +5787,8 @@ doArrayLength f as@[T elem_t, E arr_e] =
   where handleArrayLength (ICon ci (ICLazyArray {iArray = arr})) = do
           ln <- iArrayLength arr
           return $ pExpr $ ICon ci (ICInt { iConType = itInteger, iVal = ilDec ln })
+        handleArrayLength (ICon ci (ICSymArray { iSymArrLen = sz })) =
+          mkICSizeResult (getPosition ci) sz
         handleArrayLength (IAps (ICon _ (ICPrim _ PrimArrayDynUpdate))
                                 ts [arr_e2, idx_e, val_e]) = do
           -- update does not change the array length, so recurse into arr_e2
@@ -5369,13 +5821,18 @@ doArraySelect f (T elem_t : E arr_e : E idx_e : as) = do
   (_, (P p idx_e')) <- evalUH idx_e
   case idx_e' of
     ICon idx_i idx_ic@(ICInt { iVal = IntLit { ilValue = index } }) -> do
-        let handleArraySelect ic@(ICon _ (ICLazyArray { iArray = arr })) =
+        let selPos = dynIdxPos idx_e arr_e idx_i
+            handleArraySelect ic@(ICon _ (ICLazyArray { iArray = arr })) =
                 if iArrayInRange arr index then do
                   (p, r) <- iArraySelect arr index
                   evalAp "array-select" (IRefT elem_t p S.empty r) as
                 else
                   -- this is the same as the "paradox handling" in doOut
                   evalAp "array-select-paradox" (icUndet elem_t UNotUsed) as
+            handleArraySelect (ICon _ (ICSymArray { iSymArrLen = len, iSymArrGen = genFn })) =
+                if index < 0
+                  then evalAp "array-select-paradox" (icUndet elem_t UNotUsed) as
+                  else symArrSelectBySize selPos elem_t len genFn (SizeConst index) as
             handleArraySelect (IAps (ICon _ (ICPrim _ PrimArrayDynUpdate))
                                     [_, ITNum upd_idx_sz]
                                     [upd_arr_e, upd_idx_e, upd_val_e]) = do
@@ -5401,13 +5858,32 @@ doArraySelect f (T elem_t : E arr_e : E idx_e : as) = do
                 --traceM("Select: " ++ show arr_e')
                 nfError "primArraySelect" $
                     mkAp f [T elem_t, E arr_e', E idx_e']
+        addPredG p $ evalStaticOp arr_e elem_t handleArraySelect
+    ICon idx_i (ICSize { iSizeVal = idxSz }) -> do
         let selPos = dynIdxPos idx_e arr_e idx_i
-        (arr_e', P p_arr arr_whnf) <- evalUH arr_e
-        case arr_whnf of
-          ICon _ (ICLazyUnpack { lzTa = ta }) | isSymLenVecIType ta -> do
-              sd <- getSizeDomain
-              errG (sizePolyUnsupported selPos SPRDynIndexSymLen (sdParams sd))
-          _ -> addPredG (pConj p p_arr) $ evalStaticOp arr_e' elem_t handleArraySelect
+            handleArraySelectSym (ICon _ (ICSymArray { iSymArrLen = len, iSymArrGen = genFn })) =
+                symArrSelectBySize selPos elem_t len genFn idxSz as
+            handleArraySelectSym arr_e'@(ICon _ (ICLazyArray {})) = do
+                let idx32 = mkSizeBit32 selPos idxSz
+                    (ta, tn) = take2tmpVarIds
+                    dynSelTy = ITForAll ta IKStar (ITForAll tn IKNum
+                                   (ITAp itPrimArray (ITVar ta) `itFun` aitBit (ITVar tn) `itFun` ITVar ta))
+                    dynSelCon = ICon idx_i (ICPrim dynSelTy PrimArrayDynSelect)
+                evalAp "array-select-sym-on-lazy"
+                       (IAps dynSelCon [elem_t, ITNum 32] [arr_e', idx32]) as
+            handleArraySelectSym (IAps (ICon _ (ICPrim _ PrimArrayDynUpdate))
+                                       [_, upd_sz_t]
+                                       [upd_arr_e, upd_idx_e, upd_val_e]) = do
+                (P p0 res0) <- evalStaticOp upd_arr_e elem_t handleArraySelectSym
+                let ext_ty = iTAddT upd_sz_t (ITNum 64)
+                    idx_ext = ICon idx_i (ICSize (aitBit ext_ty) idxSz)
+                    upd_ext = IAps icPrimZeroExt [ITNum 64, upd_sz_t, ext_ty] [upd_idx_e]
+                    eq_e = iePrimEQ ext_ty idx_ext upd_ext
+                    if_e = ieIf elem_t eq_e upd_val_e res0
+                addPredG (pConj p0 p) $ evalAp "array-select-sym-update" if_e as
+            handleArraySelectSym arr_e' =
+                nfError "primArraySelect" $ mkAp f [T elem_t, E arr_e', E idx_e']
+        addPredG p $ evalStaticOp arr_e elem_t handleArraySelectSym
     _ -> internalError ("IExpand.doArraySelect: index: " ++ ppReadable idx_e')
 
 doArraySelect f as = internalError("IExpand.doArraySelect : " ++ ppReadable f ++ ppReadable as)
@@ -5433,6 +5909,10 @@ doArrayUpdate f@(ICon upd_i (ICPrim {iConType = opType}))
                       ICon arr_i (icarr { iArray = arr', uninit = Nothing })
                    -- paradoxical out-of-range update, just return the array
                 else return $ pExpr $ ICon arr_i icarr
+            handleArrayUpdate (ICon arr_i (ICSymArray arr_t len _ genFn _)) =
+                if index < 0
+                  then return $ pExpr $ ICon arr_i (ICSymArray arr_t len elem_t genFn Nothing)
+                  else symArrUpdateByInt (getPosition upd_i) arr_t elem_t arr_i len genFn idx_e' val_e'
             handleArrayUpdate arr_e'@(IAps (ICon _ (ICPrim t PrimArrayDynUpdate)) ts _) = do
                 -- XXX we should have PrimArrayUpdate evaluate away?
                 return $ pExpr $
@@ -5445,6 +5925,16 @@ doArrayUpdate f@(ICon upd_i (ICPrim {iConType = opType}))
         norm <- getTypeNormalizerC
         let res_t = iGetTypeNorm norm arr_e -- result type is (PrimArray t)
         addPredG idx_p $ evalStaticOp arr_e res_t handleArrayUpdate
+    ICon _ (ICSize {}) -> do
+        val_e' <- toHeap "array-upd-val" elem_t val_e Nothing
+        let handleArrayUpdateSym (ICon arr_i (ICSymArray arr_t len _ genFn _)) =
+                symArrUpdateByInt (getPosition upd_i) arr_t elem_t arr_i len genFn idx_e' val_e'
+            handleArrayUpdateSym arr_e' =
+                nfError "primArrayUpdate" $
+                    mkAp f [T elem_t, E arr_e', E idx_e', E val_e']
+        norm <- getTypeNormalizerC
+        let res_t = iGetTypeNorm norm arr_e
+        addPredG idx_p $ evalStaticOp arr_e res_t handleArrayUpdateSym
     _ -> internalError ("IExpand.doArrayUpdate: index: " ++ ppReadable idx_e')
 
 doArrayUpdate f as = internalError("IExpand.doArrayUpdate : " ++ ppReadable f ++ ppReadable as)
@@ -5472,7 +5962,7 @@ doIf f@(ICon _ (ICPrim _ PrimIf)) [T t, E cnd, E thn, E els] = do
           let evalNonConstIf =
                 if thn == els then
                   eval1 thn
-                 else do -- evaluate to WHNF and try again
+                 else do -- evaluate to WHNF (scoping branch facts and bounded index ranges) and try again
                    (thenFs, elseFs) <- extractBranchFactsM cnd'
                    sdCur <- getBranchSizeDomain
                    if not (null thenFs) && isDomainEmpty (addSizeFacts thenFs sdCur)
@@ -5480,11 +5970,12 @@ doIf f@(ICon _ (ICPrim _ PrimIf)) [T t, E cnd, E thn, E els] = do
                    else if not (null elseFs) && isDomainEmpty (addSizeFacts elseFs sdCur)
                      then addPredG p $ eval1 thn
                    else do
-                     (ethn, P pthn thn') <- withBranchFacts thenFs (evalUH thn)
+                     (mThnMap, mElsMap) <- refineBoundedForCond cnd'
+                     (ethn, P pthn thn') <- withBranchFacts thenFs $ withDynIntsAndGuards mThnMap (evalUH thn)
                      if thn' == els then
                       return (P pthn thn')
                        else do
-                        (eels, P pels els') <- withBranchFacts elseFs (evalUH els)
+                        (eels, P pels els') <- withBranchFacts elseFs $ withDynIntsAndGuards mElsMap (evalUH els)
                         -- Fold min/max/abs over symbolic Integer expressions into ASize.
                         mFolded <- foldSymIntIfM t cnd' thn' els'
                         case mFolded of
@@ -5637,6 +6128,42 @@ improveIf f t cnd (ICon i1 (ICLazyArray { iConType = ct1, iArray = arr1 }))
                        refs1 refs2
      -- XXX use i1 or i2?
      return ((ICon i1 (ICLazyArray { iConType = ct1, iArray = Array.listArray (Array.bounds arr1) refs', uninit = Nothing })), True)
+
+-- merge two symbolic generating-function arrays of equal length, delegating
+-- through PrimArraySelect so shared predecessor applications hit g_sym_gen_cache
+improveIf f t cnd (ICon i1 (ICSymArray ct1 len1 et1 gen1 _))
+                  (ICon i2 (ICSymArray ct2 len2 _   gen2 _))
+  | len1 == len2 =
+    if gen1 == gen2
+      then return (ICon i1 (ICSymArray ct1 len1 et1 gen1 Nothing), True)
+      else do
+        let pos = getIdPosition i1
+            iv  = mkId pos (mkFString "_sym_if_i")
+            arr1 = ICon i1 (ICSymArray ct1 len1 et1 gen1 Nothing)
+            arr2 = ICon i2 (ICSymArray ct2 len2 et1 gen2 Nothing)
+            selPrim = ICon (mkId pos (mkFString "primArraySelect"))
+                           (ICPrim (ITForAll id_x IKStar (ITAp itPrimArray (ITVar id_x) `itFun` itInteger `itFun` ITVar id_x)) PrimArraySelect)
+            s1 = IAps selPrim [et1] [arr1, IVar iv]
+            s2 = IAps selPrim [et1] [arr2, IVar iv]
+            body = IAps f [et1] [cnd, s1, s2]
+        fn_ref <- toHeap "improve-if-symarr" (itInteger `itFun` et1) (ILam iv itInteger body) Nothing
+        return (ICon i1 (ICSymArray ct1 len1 et1 fn_ref Nothing), True)
+
+-- collapse `if c then emptyArray else symArr` when `c` implies `len(symArr) == 0`
+improveIf _ _ cnd (ICon _ (ICLazyArray _ arr _)) els@(ICon _ (ICSymArray _ len2 _ _ _))
+  | null (Array.elems arr) = do
+      (thenFs, _) <- extractBranchFactsM cnd
+      sd <- getBranchSizeDomain
+      if not (null thenFs) && decideSizeEq (addSizeFacts thenFs sd) (SizeConst 0) len2
+        then return (els, True)
+        else return (els, False)
+improveIf _ _ cnd thn@(ICon _ (ICSymArray _ len1 _ _ _)) (ICon _ (ICLazyArray _ arr _))
+  | null (Array.elems arr) = do
+      (_, elseFs) <- extractBranchFactsM cnd
+      sd <- getBranchSizeDomain
+      if not (null elseFs) && decideSizeEq (addSizeFacts elseFs sd) (SizeConst 0) len1
+        then return (thn, True)
+        else return (thn, False)
 
 -- XXX This can lead to a static array not evaluating away?
 {-
@@ -6742,7 +7269,8 @@ evalSymIntBinOp pos op fe e1' e2' s1 s2 =
 
     evalCmp cmpOp = do
         sd <- getBranchSizeDomain
-        case decideCmp sd cmpOp s1 s2 of
+        bmap <- getBoundedVarMap
+        case decideCmpBounded sd bmap cmpOp s1 s2 of
           Just b  -> return $ pExpr $ iMkBoolAt pos b
           Nothing ->
               let (lhs', rhs') = canonCmpSides sd s1 s2
@@ -7142,6 +7670,752 @@ normalizeSymDynIdx tag pos sz_t (_, hi_b) idx_e' = do
     idx_sat_ref <- toHeap (tag ++ "-idx-sat") bit_k_ty idx_sat_e Nothing
     return (k_sat, idx_sat_ref)
 
+-- Symbolic generating-function array helpers (ICSymArray)
+
+mkIntOrSize :: Position -> ASize -> HExpr
+mkIntOrSize pos sz =
+    case concreteSize sz of
+      Just n  -> iMkLitAt pos itInteger n
+      Nothing -> ICon (mkSizeId pos) (ICSize itInteger sz)
+
+mkSizeBit32 :: Position -> ASize -> HExpr
+mkSizeBit32 pos sz =
+    case concreteSize sz of
+      Just n  -> iMkLitAt pos (aitBit (ITNum 32)) (mask 32 n)
+      Nothing -> ICon (mkSizeId pos) (ICSize (aitBit (ITNum 32)) sz)
+
+-- Preserve the unsigned Bit#(idx_t) encoding of a symbolic ICSize index when
+-- its underlying Integer expression may be negative (e.g. `Bit#(1) ix =
+-- fromInteger(valueOf(n) - 4)` at n=3 encodes -1 as 1'b1 == 1).
+-- Returns Just (unsignedASize, rawASize) when statically representable, or
+-- Nothing when idx_t is symbolic and rawASize may be negative (fall back to
+-- hardware zero-extension).
+bitIdxAsUnsignedSz :: IType -> HExpr -> G (Maybe (ASize, ASize))
+bitIdxAsUnsignedSz idx_t idx_whnf =
+    case exprAsSymSize idx_whnf of
+      Nothing -> return Nothing
+      Just rawSz -> do
+          sd   <- getBranchSizeDomain
+          bmap <- getBoundedVarMap
+          let raw' = normSizeExpr rawSz
+              nonNeg = case projectBoundedSize sd bmap raw' of
+                         Just (lo, _) ->
+                             decideCmp sd CmpLE (SizeConst 0) lo == Just True ||
+                             case evalItv sd lo of
+                               Itv (Just v) _ -> v >= 0
+                               _              -> False
+                         Nothing -> False
+          case idx_t of
+            ITNum 0 -> return (Just (SizeConst 0, SizeConst 0))
+            _ | nonNeg -> return (Just (raw', raw'))
+            ITNum k | k > 0 && k <= 62 ->
+                return (Just (sizeIDiv IMod raw' (SizeConst ((1 :: Integer) `shiftL` fromInteger k)), raw'))
+            _ -> return Nothing
+
+-- Apply an ICSymArray generator to an index ASize with proof-context-keyed
+-- memoization so merged generators (e.g. `v = g[k] ? map(f, v) : v`) share
+-- predecessor applications in O(d) rather than re-evaluating 2^d times.
+evalSymGenApp :: Position -> IType -> HExpr -> ASize -> G HExpr
+evalSymGenApp pos elem_t genFn idxSz =
+    let idxSz'  = normSizeExpr idxSz
+        idxExpr = mkIntOrSize pos idxSz'
+    in  case genFn of
+          IRefT _ genPtr _ _ -> do
+              dynMap  <- getDynInts
+              scoped  <- getScopedDynVars
+              bfs     <- getBranchFacts
+              let relVars = S.union (freeSizeVars idxSz') scoped
+                  bndsKey = [ (v, lo, hi)
+                            | v <- S.toList relVars
+                            , Just (_, lo, hi) <- [M.lookup v dynMap]
+                            ]
+                  key     = (genPtr, idxSz', bndsKey, bfs)
+              cache <- getSymGenCache
+              case M.lookup key cache of
+                Just cachedRef -> return cachedRef
+                Nothing -> do
+                    resRef <- toHeap "sym-gen-app" elem_t (iAp genFn idxExpr) Nothing
+                    cache' <- getSymGenCache
+                    setSymGenCache (M.insert key resRef cache')
+                    return resRef
+          _ -> return (iAp genFn idxExpr)
+
+symArrSelectBySize :: Position -> IType -> ASize -> HExpr -> ASize -> [Arg] -> G PExpr
+symArrSelectBySize pos elem_t len genFn idxSz as = do
+    let idxSz' = normSizeExpr idxSz
+    recordSizeReqG (SizeReq idxSz' (SizeConst 0) pos SRExtractBounds)
+    recordSizeReqG (SizeReq (normSizeExpr (len - SizeConst 1)) idxSz' pos SRExtractBounds)
+    app_e <- evalSymGenApp pos elem_t genFn idxSz'
+    evalAp "sym-array-select" app_e as
+
+symArrUpdateByInt :: Position -> IType -> IType -> Id -> ASize -> HExpr -> HExpr -> HExpr -> G PExpr
+symArrUpdateByInt pos arr_t elem_t arr_i len genFn idx_int_e val_ref = do
+    let iv = mkId pos (mkFString "_sym_upd_i")
+        -- Tag synthesized update equality so finite static update chains do not
+        -- trip withSymCmpIf's user-loop divergence counter.
+        eqPrim = ICon (mkId pos (mkFString "__sym_arr_upd_eq"))
+                      (ICPrim (itInteger `itFun` itInteger `itFun` itBit1) PrimIntegerEQ)
+        eq_e = IAps eqPrim [] [IVar iv, idx_int_e]
+        arr0 = ICon arr_i (ICSymArray arr_t len elem_t genFn Nothing)
+        selPrim = ICon (mkId pos (mkFString "primArraySelect"))
+                       (ICPrim (ITForAll id_x IKStar (ITAp itPrimArray (ITVar id_x) `itFun` itInteger `itFun` ITVar id_x)) PrimArraySelect)
+        prev_e = IAps selPrim [elem_t] [arr0, IVar iv]
+        body = ieIf elem_t eq_e val_ref prev_e
+    fn_ref <- toHeap "sym-arr-upd-fn" (itInteger `itFun` elem_t) (ILam iv itInteger body) Nothing
+    return $ pExpr $ ICon arr_i (ICSymArray arr_t len elem_t fn_ref Nothing)
+
+handleSymArrDynSel :: Position -> IType -> IType -> Id -> ASize -> HExpr
+                   -> HExpr -> HExpr -> [Arg] -> G PExpr
+handleSymArrDynSel pos elem_ty sz_t _arr_i len genFn idx_e' idx_whnf as' = do
+    let mkUndetElem =
+            if isStaticOnlyElabType elem_ty
+              then return (icUndetAt pos elem_ty UDontCare)
+              else do
+                P _ u <- doBuildUndefined elem_ty pos (undefKindToInteger UDontCare) []
+                return u
+        mkInRangeLT aSz bSz =
+            let ltPrim = ICon (mkId pos (mkFString "primIntegerLT"))
+                              (ICPrim (itInteger `itFun` itInteger `itFun` itBit1) PrimIntegerLT)
+            in  IAps ltPrim [] [mkIntOrSize pos aSz, mkIntOrSize pos bSz]
+        selWithHwIdx = do
+            sd <- getBranchSizeDomain
+            if decideCmp sd CmpLE len (SizeConst 0) == Just True
+              then doBuildUndefined elem_ty pos (undefKindToInteger UDontCare) as'
+              else do
+                idx_ref <- toHeap "sym-dyn-sel-idx" (aitBit sz_t) idx_e' Nothing
+                let ext_ty = iTAddT sz_t (ITNum 64)
+                    idx_ext = IAps icPrimZeroExt [ITNum 64, sz_t, ext_ty] [idx_ref]
+                    len_ext = ICon (mkSizeId pos) (ICSize (aitBit ext_ty) len)
+                    in_range = IAps icPrimULT [ext_ty] [idx_ext, len_ext]
+                dynId <- freshDynInt pos idx_ref sz_t (SizeConst 0) (normSizeExpr (len - SizeConst 1))
+                sel_e <- withBranchFacts [SFGe len (SizeConst 1)] $
+                             evalSymGenApp pos elem_ty genFn (SizeVar dynId)
+                undet_e <- mkUndetElem
+                let res_e = ieIf elem_ty in_range sel_e undet_e
+                evalAp "DynSel-symarr" res_e as'
+    case idx_whnf of
+      ICon _ (ICInt { iVal = IntLit { ilValue = idx_n } }) -> do
+          sd <- getBranchSizeDomain
+          case decideCmp sd CmpLT (SizeConst idx_n) len of
+            Just True -> do
+                app_e <- evalSymGenApp pos elem_ty genFn (SizeConst idx_n)
+                evalAp "DynSel-symarr-const" app_e as'
+            Just False ->
+                doBuildUndefined elem_ty pos (undefKindToInteger UDontCare) as'
+            Nothing -> do
+                let in_range = mkInRangeLT (SizeConst idx_n) len
+                    sel_e    = iAp genFn (iMkLitAt pos itInteger idx_n)
+                undet_e <- mkUndetElem
+                let res_e = ieIf elem_ty in_range sel_e undet_e
+                evalAp "DynSel-symarr-const-guard" res_e as'
+      ICon _ (ICSize {}) -> do
+          mU <- bitIdxAsUnsignedSz sz_t idx_whnf
+          case mU of
+            Nothing -> selWithHwIdx
+            Just (uIdxSz, _) -> do
+                sd   <- getBranchSizeDomain
+                bmap <- getBoundedVarMap
+                case decideCmpBounded sd bmap CmpLT uIdxSz len of
+                  Just True -> do
+                      app_e <- evalSymGenApp pos elem_ty genFn uIdxSz
+                      evalAp "DynSel-symarr-size" app_e as'
+                  Just False ->
+                      doBuildUndefined elem_ty pos (undefKindToInteger UDontCare) as'
+                  Nothing -> do
+                      let in_range = mkInRangeLT uIdxSz len
+                          sel_e    = iAp genFn (mkIntOrSize pos uIdxSz)
+                      undet_e <- mkUndetElem
+                      let res_e = ieIf elem_ty in_range sel_e undet_e
+                      evalAp "DynSel-symarr-size-guard" res_e as'
+      _ -> selWithHwIdx
+
+handleSymArrDynUpd :: Position -> IType -> IType -> IType -> Id -> ASize -> HExpr
+                   -> HExpr -> HExpr -> HExpr -> G PExpr
+handleSymArrDynUpd pos arr_t elem_t sz_t arr_i len genFn idx_e' idx_whnf val_e = do
+    val_ref <- toHeap "sym-dyn-upd-val" elem_t val_e Nothing
+    let updWithHwIdx = do
+            idx_ref <- toHeap "sym-dyn-upd-idx" (aitBit sz_t) idx_e' Nothing
+            let ext_ty = iTAddT sz_t (ITNum 64)
+                idx_ext = IAps icPrimZeroExt [ITNum 64, sz_t, ext_ty] [idx_ref]
+            idx_ext_ref <- toHeap "sym-dyn-upd-idx-ext" (aitBit ext_ty) idx_ext Nothing
+            let iv = mkId pos (mkFString "_sym_dupd_i")
+                i_ext = IAps icPrimIntegerToBit [ext_ty] [IVar iv]
+                eq_e = iePrimEQ ext_ty i_ext idx_ext_ref
+                arr0 = ICon arr_i (ICSymArray arr_t len elem_t genFn Nothing)
+                selPrim = ICon (mkId pos (mkFString "primArraySelect"))
+                               (ICPrim (ITForAll id_x IKStar (ITAp itPrimArray (ITVar id_x) `itFun` itInteger `itFun` ITVar id_x)) PrimArraySelect)
+                prev_e = IAps selPrim [elem_t] [arr0, IVar iv]
+                body = ieIf elem_t eq_e val_ref prev_e
+            fn_ref <- toHeap "sym-arr-dupd-fn" (itInteger `itFun` elem_t) (ILam iv itInteger body) Nothing
+            return $ pExpr $ ICon arr_i (ICSymArray arr_t len elem_t fn_ref Nothing)
+    case idx_whnf of
+      ICon _ (ICInt { iVal = IntLit { ilValue = idx_n } }) ->
+          symArrUpdateByInt pos arr_t elem_t arr_i len genFn (iMkLitAt pos itInteger idx_n) val_ref
+      ICon _ (ICSize {}) -> do
+          mU <- bitIdxAsUnsignedSz sz_t idx_whnf
+          case mU of
+            Just (uIdxSz, _) ->
+                symArrUpdateByInt pos arr_t elem_t arr_i len genFn (mkIntOrSize pos uIdxSz) val_ref
+            Nothing -> updWithHwIdx
+      _ -> updWithHwIdx
+
+-- Distribute products over sums/differences along terms mentioning `v`
+-- so `(v + off) * w - v * w` simplifies cleanly to `off * w`.
+expandMulForVar :: Id -> ASize -> ASize
+expandMulForVar v = normSizeExpr . go
+  where
+    go s | S.notMember v (freeSizeVars s) = s
+    go (SizeAdd a b) = SizeAdd (go a) (go b)
+    go (SizeSub a b) = SizeSub (go a) (go b)
+    go (SizeMul a b) =
+        case (go a, go b) of
+          (SizeAdd x y, r) -> SizeAdd (go (SizeMul x r)) (go (SizeMul y r))
+          (SizeSub x y, r) -> SizeSub (go (SizeMul x r)) (go (SizeMul y r))
+          (l, SizeAdd x y) -> SizeAdd (go (SizeMul l x)) (go (SizeMul l y))
+          (l, SizeSub x y) -> SizeSub (go (SizeMul l x)) (go (SizeMul l y))
+          (l, r)           -> SizeMul l r
+    go s = s
+
+-- Check that an HExpr (following heap references safely) does not mention a
+-- given bounded index variable inside any ICSize node, array cell, generator,
+-- predicate, or free variable.
+exprFreeOfSizeVar :: Id -> HExpr -> G Bool
+exprFreeOfSizeVar target = fmap fst . go S.empty
+  where
+    go vis (IRefT _ ptr _ r)
+      | S.member ptr vis = return (True, vis)
+      | otherwise = do
+          cell <- getHeap r
+          let vis' = S.insert ptr vis
+          case cell of
+            HLoop _ -> return (True, vis')
+            _       -> go vis' (heapCellToHExpr cell)
+    go vis (ICon _ (ICSize { iSizeVal = sz })) =
+      return (S.notMember target (freeSizeVars sz), vis)
+    go vis (ICon _ (ICValue { iValDef = e })) = go vis e
+    go vis (ICon _ (ICLazyPack { lzOrig = o, lzApplied = a })) = goList vis [o, a]
+    go vis (ICon _ (ICLazyUnpack { lzOrig = o, lzApplied = a })) = goList vis [o, a]
+    go vis (ICon _ (ICLazyArray { iArray = arr, uninit = mU })) =
+      let cellExprs = [ IRefT itPrimUnit p S.empty r | ArrayCell p r <- Array.elems arr ]
+          uExprs = case mU of { Just (pE, nE) -> [pE, nE]; Nothing -> [] }
+      in  goList vis (cellExprs ++ uExprs)
+    go vis (ICon _ (ICSymArray { iSymArrLen = len, iSymArrGen = g, iSymArrUninit = mU }))
+      | S.member target (freeSizeVars len) = return (False, vis)
+      | otherwise =
+          let uExprs = case mU of { Just (pE, nE) -> [pE, nE]; Nothing -> [] }
+          in  goList vis (g : uExprs)
+    go vis (ICon _ (ICPred _ p)) = goPred vis p
+    go vis (ICon _ (ICDef {})) = return (True, vis)
+    go vis (ICon _ (ICPrim {})) = return (True, vis)
+    go vis (ICon _ (ICCon {})) = return (True, vis)
+    go vis (ICon _ (ICIs {})) = return (True, vis)
+    go vis (ICon _ (ICOut {})) = return (True, vis)
+    go vis (ICon _ (ICTuple {})) = return (True, vis)
+    go vis (ICon _ (ICSel {})) = return (True, vis)
+    go vis (ICon _ (ICInt {})) = return (True, vis)
+    go vis (ICon _ (ICReal {})) = return (True, vis)
+    go vis (ICon _ (ICString {})) = return (True, vis)
+    go vis (ICon _ (ICChar {})) = return (True, vis)
+    go vis (ICon _ (ICUndet {})) = return (True, vis)
+    go vis (ICon _ (ICStateVar {})) = return (True, vis)
+    go vis (ICon _ (ICMethArg {})) = return (True, vis)
+    go vis (ICon _ (ICModPort {})) = return (True, vis)
+    go vis (ICon _ (ICModParam {})) = return (True, vis)
+    go vis (ICon _ (ICClock {})) = return (True, vis)
+    go vis (ICon _ (ICReset {})) = return (True, vis)
+    go vis (ICon _ (ICInout {})) = return (True, vis)
+    go vis (ICon _ (ICForeign {})) = return (True, vis)
+    go vis (ICon _ (ICName {})) = return (True, vis)
+    go vis (ICon _ (ICPosition {})) = return (True, vis)
+    go vis (ICon _ (ICType {})) = return (True, vis)
+    go vis (ICon _ _) = return (False, vis)
+    go vis (IAps f _ es) = goList vis (f : es)
+    go vis (ILam _ _ e) = go vis e
+    go vis (ILAM _ _ e) = go vis e
+    go vis (IVar v) = return (v /= target, vis)
+
+    goPred vis (PConj ps) = goPTerms vis (S.toList ps)
+    goPTerms vis [] = return (True, vis)
+    goPTerms vis (t:ts) = do
+      (ok, vis') <- case t of
+                      PAtom e -> go vis e
+                      PIf c p1 p2 -> do
+                        (okC, vis1) <- go vis c
+                        if not okC then return (False, vis1) else do
+                          (ok1, vis2) <- goPred vis1 p1
+                          if not ok1 then return (False, vis2) else goPred vis2 p2
+                      PSel idx _ ps -> do
+                        (okI, vis1) <- go vis idx
+                        if not okI then return (False, vis1) else goPredList vis1 ps
+      if ok then goPTerms vis' ts else return (False, vis')
+
+    goPredList vis [] = return (True, vis)
+    goPredList vis (p:ps) = do
+      (ok, vis') <- goPred vis p
+      if ok then goPredList vis' ps else return (False, vis')
+
+    goList vis [] = return (True, vis)
+    goList vis (x:xs) = do
+      (ok, vis') <- go vis x
+      if ok then goList vis' xs else return (False, vis')
+
+predFreeOfSizeVar :: Id -> HPred -> G Bool
+predFreeOfSizeVar target (PConj ps) =
+    allM checkTerm (S.toList ps)
+  where
+    allM _ [] = return True
+    allM f (x:xs) = do
+        ok <- f x
+        if ok then allM f xs else return False
+    checkTerm (PAtom e) = exprFreeOfSizeVar target e
+    checkTerm (PIf c t e) = do
+        okC <- exprFreeOfSizeVar target c
+        if not okC then return False else do
+          okT <- predFreeOfSizeVar target t
+          if not okT then return False else predFreeOfSizeVar target e
+    checkTerm (PSel idx _ ps') = do
+        okI <- exprFreeOfSizeVar target idx
+        if not okI then return False else allM (predFreeOfSizeVar target) ps'
+
+-- Refine bounded index variable intervals AND collect their domain
+-- reachability guards (a >= b) across the `then` and `else` branches of a
+-- symbolic Integer comparison, negation, conjunction (PrimBAnd), or
+-- disjunction (PrimBOr).
+refineBoundedForCond :: HExpr
+                     -> G (Maybe (M.Map Id (Maybe (HExpr, IType), ASize, ASize), [(ASize, ASize)]),
+                           Maybe (M.Map Id (Maybe (HExpr, IType), ASize, ASize), [(ASize, ASize)]))
+refineBoundedForCond cnd0 = do
+    dynMap <- getDynInts
+    if M.null dynMap
+      then return (Nothing, Nothing)
+      else do
+        sd <- getBranchSizeDomain
+        let bmap = M.map (\(_, lo, hi) -> (lo, hi)) dynMap
+        goRaw sd bmap S.empty dynMap cnd0
+  where
+    mergeRefined Nothing m2 = m2
+    mergeRefined m1 Nothing = m1
+    mergeRefined (Just (m1, g1)) (Just (m2, g2)) =
+        Just (M.unionWith mergeEntry m1 m2, g1 ++ g2)
+      where
+        mergeEntry (hw, lo1, hi1) (_, lo2, hi2) = (hw, sizeMax lo1 lo2, sizeMin hi1 hi2)
+
+    -- Project a reachability guard `a >= b` over remaining bounded vars in bmap
+    -- (taking max(a - b) >= 0 so `exists` holds iff the projected guard holds).
+    projectGuard sd bmap exclV a b =
+        let restMap = M.delete exclV bmap
+            diff = normSizeExpr (a - b)
+        in  if M.null restMap || S.disjoint (freeSizeVars diff) (M.keysSet restMap)
+              then if S.notMember exclV (freeSizeVars diff)
+                     then [(a, b)]
+                     else []
+              else case projectBoundedSize sd restMap diff of
+                     Just (_, maxDiff)
+                       | S.disjoint (freeSizeVars maxDiff) (M.keysSet bmap) ->
+                           [(normSizeExpr maxDiff, SizeConst 0)]
+                     _ -> []
+
+    finalizeGuards sd bmap mRef =
+        case mRef of
+          Nothing -> Nothing
+          Just (m', gs) ->
+            let intervalGs =
+                  concat [ projectGuard sd bmap v hi' lo'
+                         | (v, (_, lo', hi')) <- M.toList m'
+                         , case M.lookup v bmap of
+                             Just (lo0, hi0) -> lo' /= lo0 || hi' /= hi0
+                             Nothing         -> False ]
+            in  Just (m', gs ++ intervalGs)
+
+    goRaw sd bmap vis dynMap expr = do
+        (e, vis') <- peekHExprVis vis expr
+        case e of
+          IAps (ICon _ (ICPrim _ PrimBNot)) _ [inner] -> do
+              (t, f) <- goRaw sd bmap vis' dynMap inner
+              return (f, t)
+          IAps (ICon _ (ICPrim _ PrimBAnd)) _ [x, y] -> do
+              (tX, _) <- goRaw sd bmap vis' dynMap x
+              (tY, _) <- goRaw sd bmap vis' dynMap y
+              return (finalizeGuards sd bmap (mergeRefined tX tY), Nothing)
+          IAps (ICon _ (ICPrim _ PrimBOr)) _ [x, y] -> do
+              (_, eX) <- goRaw sd bmap vis' dynMap x
+              (_, eY) <- goRaw sd bmap vis' dynMap y
+              return (Nothing, finalizeGuards sd bmap (mergeRefined eX eY))
+          IAps (ICon _ (ICPrim _ op)) _ [e1, e2]
+            | op `elem` [PrimIntegerEQ, PrimIntegerLE, PrimIntegerLT] -> do
+                e1' <- peekHExpr vis' e1
+                e2' <- peekHExpr vis' e2
+                case (exprAsSymSize e1', exprAsSymSize e2') of
+                  (Just s1, Just s2) ->
+                      return (refinePair sd bmap op dynMap s1 s2)
+                  _ -> return (Nothing, Nothing)
+          _ -> return (Nothing, Nothing)
+
+    refinePair sd bmap op dynMap s1 s2 =
+        let diff = normSizeExpr (SizeSub s1 s2)
+            lf = toSizeLin diff
+            dynTerms = [ (v, c) | (SizeVar v, c) <- termsLF lf, M.member v dynMap ]
+        in case dynTerms of
+             [(v, coeff)]
+               | coeff == 1 || coeff == (-1)
+               , Just (mHw, lo, hi) <- M.lookup v dynMap ->
+                 let -- When coeff == 1:  `s1 <op> s2` <=> `v <op> rhs`
+                     -- When coeff == -1: `s1 <op> s2` <=> `rhs <op> v`
+                     rhs = if coeff == 1
+                             then normSizeExpr (SizeSub (SizeVar v) diff)
+                             else normSizeExpr (SizeAdd (SizeVar v) diff)
+                 in if S.member v (freeSizeVars rhs)
+                      then (Nothing, Nothing)
+                      else
+                        let mkRes lo' hi' extraGs =
+                                let m' = M.insert v (mHw, lo', hi') dynMap
+                                    gs = extraGs ++ projectGuard sd bmap v hi' lo'
+                                in  Just (m', gs)
+                            (thnRes, elsRes) = case (coeff == 1, op) of
+                              (True, PrimIntegerLT) ->
+                                  ( mkRes lo (sizeMin hi (normSizeExpr (rhs - SizeConst 1))) []
+                                  , mkRes (sizeMax lo rhs) hi [] )
+                              (True, PrimIntegerLE) ->
+                                  ( mkRes lo (sizeMin hi rhs) []
+                                  , mkRes (sizeMax lo (normSizeExpr (rhs + SizeConst 1))) hi [] )
+                              (False, PrimIntegerLT) ->
+                                  -- rhs < v  <=>  v >= rhs + 1
+                                  ( mkRes (sizeMax lo (normSizeExpr (rhs + SizeConst 1))) hi []
+                                  , mkRes lo (sizeMin hi rhs) [] )
+                              (False, PrimIntegerLE) ->
+                                  -- rhs <= v  <=>  v >= rhs
+                                  ( mkRes (sizeMax lo rhs) hi []
+                                  , mkRes lo (sizeMin hi (normSizeExpr (rhs - SizeConst 1))) [] )
+                              (_, PrimIntegerEQ) ->
+                                  let eqGs = projectGuard sd bmap v rhs lo ++
+                                             projectGuard sd bmap v hi rhs
+                                  in ( mkRes rhs rhs eqGs
+                                     , if lo == rhs
+                                         then mkRes (normSizeExpr (rhs + SizeConst 1)) hi []
+                                         else if hi == rhs
+                                         then mkRes lo (normSizeExpr (rhs - SizeConst 1)) []
+                                         else Nothing )
+                              _ -> (Nothing, Nothing)
+                        in (thnRes, elsRes)
+             _ -> (Nothing, Nothing)
+
+-- Lower an ASize mentioning bounded dynamic index variables (from ICSymArray)
+-- to a hardware Bit#(dst_t) IExpr with explicit heap references to the runtime index.
+-- Mirrors AConv.aSizeToAExpr: evaluates divisions, modulos, min/max, and log2
+-- at wide `opW = max 64 dstW` with signed arithmetic when operands may be negative,
+-- then resizes to `dst_t`.
+lowerDynSizeToIExpr :: Position -> IType -> ASize -> G HExpr
+lowerDynSizeToIExpr pos dst_t sz0 = do
+    sd     <- getBranchSizeDomain
+    dynMap <- getDynInts
+    let bmap    = M.map (\(_, lo, hi) -> (lo, hi)) dynMap
+        dynKeys = M.keysSet dynMap
+
+        isNonNegDyn x =
+            case projectBoundedSize sd bmap x of
+              Just (xLo, _) -> case evalItv sd xLo of { Itv (Just lo) _ -> lo >= 0; _ -> False }
+              Nothing       -> False
+        isPosDyn x =
+            case projectBoundedSize sd bmap x of
+              Just (xLo, _) -> case evalItv sd xLo of { Itv (Just lo) _ -> lo >= 1; _ -> False }
+              Nothing       -> False
+        opWidthOf t = case t of { ITNum k | k > 64 -> k; _ -> 64 }
+
+        mkSimpleBit wT expr =
+            case expr of
+              IRefT {} -> return expr
+              ICon _ (ICInt {}) -> return expr
+              _ -> toHeap "dyn-sz" (aitBit wT) expr Nothing
+
+        resizeHw idxRef idxW targetT
+          | idxW == targetT = idxRef
+          | ITNum w1 <- idxW, ITNum w2 <- targetT =
+              if w1 < w2
+                then IAps icPrimZeroExt [ITNum (w2 - w1), ITNum w1, ITNum w2] [idxRef]
+                else IAps (icSelect pos) [ITNum w2, ITNum 0, ITNum w1] [idxRef]
+          | otherwise =
+              let wideT = iTAddT idxW targetT
+                  zext  = IAps icPrimZeroExt [targetT, idxW, wideT] [idxRef]
+              in  IAps (icSelect pos) [targetT, ITNum 0, wideT] [zext]
+
+        resizeSignedBit _ _ (ITNum 0) _ = return (iMkLitAt pos (itBitN 0) 0)
+        resizeSignedBit isSigned srcW (ITNum k) e
+          | k == srcW = return e
+          | k < srcW  = do
+              e' <- mkSimpleBit (ITNum srcW) e
+              return (IAps (icSelect pos) [ITNum k, ITNum 0, ITNum srcW] [e'])
+          | otherwise = do
+              e' <- mkSimpleBit (ITNum srcW) e
+              let extOp = if isSigned then icPrimSignExt else icPrimZeroExt
+              return (IAps extOp [ITNum (k - srcW), ITNum srcW, ITNum k] [e'])
+        resizeSignedBit isSigned srcW dstT e = do
+            e' <- mkSimpleBit (ITNum srcW) e
+            let extOp = if isSigned then icPrimSignExt else icPrimZeroExt
+                wideT = iTAddT (ITNum srcW) dstT
+                ext   = IAps extOp [dstT, ITNum srcW, wideT] [e']
+            ext' <- mkSimpleBit wideT ext
+            return (IAps (icSelect pos) [dstT, ITNum 0, wideT] [ext'])
+
+        go (ITNum 0) _ = return (iMkLitAt pos (itBitN 0) 0)
+        go t s
+          | S.disjoint (freeSizeVars s) dynKeys =
+              case (concreteSize s, t) of
+                (Just n, ITNum k) -> return (iMkLitAt pos (itBitN k) (mask k n))
+                _ -> return (ICon (mkSizeId pos) (ICSize (aitBit t) s))
+          | otherwise = case s of
+              SizeConst n ->
+                  case t of
+                    ITNum k -> return (iMkLitAt pos (itBitN k) (mask k n))
+                    _       -> return (ICon (mkSizeId pos) (ICSize (aitBit t) (SizeConst n)))
+              SizeVar v ->
+                  case M.lookup v dynMap of
+                    Just (Just (idxRef, idxW), _, _) -> return (resizeHw idxRef idxW t)
+                    Just (Nothing, _, _) ->
+                        internalError ("IExpand.lowerDynSizeToIExpr: unbound gen idx var " ++ ppReadable v)
+                    Nothing ->
+                        return (ICon (mkSizeId pos) (ICSize (aitBit t) (SizeVar v)))
+              SizeAdd a b -> do
+                  ea <- go t a
+                  eb <- go t b
+                  return (IAps icPrimAdd [t] [ea, eb])
+              SizeSub a b -> do
+                  ea <- go t a
+                  eb <- go t b
+                  return (IAps icPrimSub [t] [ea, eb])
+              SizeMul a b -> do
+                  ea <- go t a
+                  eb <- go t b
+                  let doubleT = iTAddT t t
+                      prod = IAps icPrimMul [t, t, doubleT] [ea, eb]
+                  return (IAps (icSelect pos) [t, ITNum 0, doubleT] [prod])
+              SizeDiv a b -> do
+                  let opW = opWidthOf t
+                      opT = ITNum opW
+                      num = sizeDivNumerator a b
+                  en <- go opT num >>= mkSimpleBit opT
+                  ed <- go opT b   >>= mkSimpleBit opT
+                  ed' <- guardZeroDiv opW ed b
+                  resizeSignedBit False opW t (IAps icPrimQuot [opT, opT] [en, ed'])
+              SizeIDiv kind a b -> goIDiv t kind a b
+              SizeMax a b       -> goMinMax t True  a b
+              SizeMin a b       -> goMinMax t False a b
+              SizeExp2 a -> do
+                  ea <- go (ITNum 32) a
+                  let oneE = iMkLitAt pos (aitBit t) 1
+                  return (IAps icPrimSL [t, ITNum 32] [oneE, ea])
+              SizeLog2 a -> goLog2 t a
+
+        guardZeroDiv opW dExpr bSz
+          | isPosDyn bSz = return dExpr
+          | otherwise = do
+              let opT   = ITNum opW
+                  bitT  = itBitN opW
+                  zeroW = iMkLitAt pos bitT 0
+                  oneW  = iMkLitAt pos bitT 1
+              isZ <- mkSimpleBit (ITNum 1) (iePrimEQ opT dExpr zeroW)
+              mkSimpleBit opT (ieIf bitT isZ oneW dExpr)
+
+        goMinMax t isMax a b = do
+            let needSigned = not (isNonNegDyn a && isNonNegDyn b)
+                opW   = opWidthOf t
+                opT   = ITNum opW
+                bitT  = itBitN opW
+                cmpOp = if needSigned then icPrimSLT else icPrimULT
+            ea  <- go opT a >>= mkSimpleBit opT
+            eb  <- go opT b >>= mkSimpleBit opT
+            cmp <- mkSimpleBit (ITNum 1) (IAps cmpOp [opT] [ea, eb])
+            let res = if isMax then ieIf bitT cmp eb ea else ieIf bitT cmp ea eb
+            resizeSignedBit needSigned opW t res
+
+        goIDiv t kind a b = do
+            let needSigned = not (isNonNegDyn a && isPosDyn b)
+                opW   = opWidthOf t
+                opT   = ITNum opW
+                bitT  = itBitN opW
+                zeroW = iMkLitAt pos bitT 0
+                oneW  = iMkLitAt pos bitT 1
+            res <- if not needSigned
+              then do
+                ea <- go opT a >>= mkSimpleBit opT
+                eb <- go opT b >>= mkSimpleBit opT >>= (\d -> guardZeroDiv opW d b)
+                let opCon = case kind of
+                              IDiv  -> icPrimQuot
+                              IQuot -> icPrimQuot
+                              IMod  -> icPrimRem
+                              IRem  -> icPrimRem
+                return (IAps opCon [opT, opT] [ea, eb])
+              else do
+                let signAndAbs (SizeConst n) =
+                        let isNeg = n < 0
+                            sExpr = iMkBoolAt pos isNeg
+                            mag   = iMkLitAt pos bitT (mask opW (abs n))
+                        in  return (Just isNeg, sExpr, mag)
+                    signAndAbs x = do
+                        ex   <- go opT x >>= mkSimpleBit opT
+                        s    <- mkSimpleBit (ITNum 1) (IAps (icSelect pos) [ITNum 1, ITNum (opW - 1), opT] [ex])
+                        negX <- mkSimpleBit opT (IAps icPrimSub [opT] [zeroW, ex])
+                        mag  <- mkSimpleBit opT (ieIf bitT s negX ex)
+                        return (Nothing, s, mag)
+                    mkSel (Just True)  _     tE _  = return tE
+                    mkSel (Just False) _     _  fE = return fE
+                    mkSel Nothing      cExpr tE fE = return (ieIf bitT cExpr tE fE)
+                (mSa, sa, absA)  <- signAndAbs a
+                (mSb, sb, absB0) <- signAndAbs b
+                absB <- guardZeroDiv opW absB0 b
+                (mNegQ, negQ) <- case (mSa, mSb) of
+                  (Just ba, Just bb) ->
+                      let nq = ba /= bb
+                      in  return (Just nq, iMkBoolAt pos nq)
+                  (Just True, Nothing) -> do
+                      nq <- mkSimpleBit (ITNum 1) (ieNot sb)
+                      return (Nothing, nq)
+                  (Just False, Nothing) ->
+                      return (Nothing, sb)
+                  (Nothing, Just True) -> do
+                      nq <- mkSimpleBit (ITNum 1) (ieNot sa)
+                      return (Nothing, nq)
+                  (Nothing, Just False) ->
+                      return (Nothing, sa)
+                  (Nothing, Nothing) -> do
+                      eqSgn <- mkSimpleBit (ITNum 1) (iePrimEQ (ITNum 1) sa sb)
+                      nq    <- mkSimpleBit (ITNum 1) (ieNot eqSgn)
+                      return (Nothing, nq)
+                case kind of
+                  IQuot -> do
+                    q    <- mkSimpleBit opT (IAps icPrimQuot [opT, opT] [absA, absB])
+                    negV <- mkSimpleBit opT (IAps icPrimSub [opT] [zeroW, q])
+                    mkSel mNegQ negQ negV q
+                  IRem -> do
+                    r    <- mkSimpleBit opT (IAps icPrimRem [opT, opT] [absA, absB])
+                    negV <- mkSimpleBit opT (IAps icPrimSub [opT] [zeroW, r])
+                    mkSel mSa sa negV r
+                  IDiv -> do
+                    q     <- mkSimpleBit opT (IAps icPrimQuot [opT, opT] [absA, absB])
+                    r     <- mkSimpleBit opT (IAps icPrimRem  [opT, opT] [absA, absB])
+                    rZero <- mkSimpleBit (ITNum 1) (iePrimEQ opT r zeroW)
+                    rNz   <- mkSimpleBit (ITNum 1) (ieNot rZero)
+                    adj   <- case mNegQ of
+                               Just True  -> return rNz
+                               Just False -> return iFalse
+                               Nothing    -> mkSimpleBit (ITNum 1) (negQ `ieAnd` rNz)
+                    q1    <- mkSimpleBit opT (IAps icPrimAdd [opT] [q, oneW])
+                    qAdj  <- case mNegQ of
+                               Just False -> return q
+                               _          -> mkSimpleBit opT (ieIf bitT adj q1 q)
+                    negV  <- mkSimpleBit opT (IAps icPrimSub [opT] [zeroW, qAdj])
+                    mkSel mNegQ negQ negV q
+                  IMod -> do
+                    r     <- mkSimpleBit opT (IAps icPrimRem [opT, opT] [absA, absB])
+                    rZero <- mkSimpleBit (ITNum 1) (iePrimEQ opT r zeroW)
+                    rSubB <- mkSimpleBit opT (IAps icPrimSub [opT] [r, absB])
+                    bSubR <- mkSimpleBit opT (IAps icPrimSub [opT] [absB, r])
+                    oppV  <- mkSel mSb sb rSubB bSubR >>= mkSimpleBit opT
+                    negR  <- mkSimpleBit opT (IAps icPrimSub [opT] [zeroW, r])
+                    sameV <- mkSel mSa sa negR r >>= mkSimpleBit opT
+                    nzV   <- mkSel mNegQ negQ oppV sameV >>= mkSimpleBit opT
+                    return (ieIf bitT rZero zeroW nzV)
+            resizeSignedBit needSigned opW t res
+
+        -- Exact bounded dynamic ceiling-log2 via priority encoder on (a - 1).
+        goLog2 t a = do
+            let opW  = opWidthOf t
+                opT  = ITNum opW
+                bitT = itBitN opW
+                oneW = iMkLitAt pos bitT 1
+            recordSizeReqG (SizeReq a (SizeConst 1) pos (SRTypeOp "log2"))
+            recordSizeReqG (SizeReq (SizeConst (((1 :: Integer) `shiftL` fromInteger opW) - 1)) a pos (SRIntermWidth opW))
+            ea  <- go opT a >>= mkSimpleBit opT
+            xm1 <- mkSimpleBit opT (IAps icPrimSub [opT] [ea, oneW])
+            let maxBits :: Integer
+                maxBits =
+                    case projectBoundedSize sd bmap a of
+                      Just (_, aHi) ->
+                          case evalItv sd aHi of
+                            Itv _ (Just hiV) | hiV >= 1 -> min opW (max 1 (log2 hiV))
+                            _                           -> opW
+                      Nothing -> opW
+                step acc b =
+                    let bitB = IAps (icSelect pos) [ITNum 1, ITNum b, opT] [xm1]
+                    in  ieIf (itBitN 32) bitB (iMkLitAt pos (itBitN 32) (b + 1)) acc
+                clog2_32 = foldl' step (iMkLitAt pos (itBitN 32) 0) [0 .. maxBits - 1]
+            resizeSignedBit False 32 t clog2_32
+
+    go dst_t (normSizeExpr sz0)
+
+-- Lower an undecided symbolic Integer comparison mentioning a bounded dynamic
+-- index variable into a hardware Bit 1 comparison, simplifying positive common
+-- constant GCD factors and deriving a sufficient operand width with fit checks.
+lowerDynIntCmpToIExpr :: Position -> PrimOp -> ASize -> ASize -> G HExpr
+lowerDynIntCmpToIExpr pos op s1 s2 = do
+    sd   <- getBranchSizeDomain
+    bmap <- getBoundedVarMap
+    -- Factor out any positive common GCD across linear terms of (s1 - s2)
+    -- so comparisons like `i * 2^64 == 0` simplify cleanly to `i == 0`.
+    let diff0 = normSizeExpr (SizeSub s1 s2)
+        lf    = toSizeLin diff0
+        c0    = constPartLF lf
+        ts    = termsLF lf
+        g     = foldl' gcd (abs c0) [ abs k | (_, k) <- ts ]
+        (s1', s2') =
+            if g > 1
+              then let c' = c0 `quot` g
+                       mkT (atom, k) =
+                           let k' = k `quot` g
+                           in  if k' == 1 then atom else normSizeExpr (SizeMul (SizeConst k') atom)
+                       (posTs, negTs) = partition ((> 0) . snd) ts
+                       sumS []     = SizeConst 0
+                       sumS (x:xs) = foldl' (\acc y -> normSizeExpr (SizeAdd acc y)) x xs
+                       ps = map mkT posTs
+                       ns = map (\(a, k) -> mkT (a, -k)) negTs
+                       (l', r')
+                         | c' > 0    = (sumS (ps ++ [SizeConst c']), sumS ns)
+                         | c' < 0    = (sumS ps, sumS (ns ++ [SizeConst (-c')]))
+                         | otherwise = (sumS ps, sumS ns)
+                   in  (l', r')
+              else (s1, s2)
+        isNonNeg x =
+            case projectBoundedSize sd bmap x of
+              Just (xLo, _) -> case evalItv sd xLo of { Itv (Just lo) _ -> lo >= 0; _ -> False }
+              Nothing       -> False
+        needSigned = not (isNonNeg s1' && isNonNeg s2')
+        maxConstMag (SizeConst n)   = abs n
+        maxConstMag (SizeVar _)     = 0
+        maxConstMag (SizeAdd a b)   = max (maxConstMag a) (maxConstMag b)
+        maxConstMag (SizeSub a b)   = max (maxConstMag a) (maxConstMag b)
+        maxConstMag (SizeMul a b)   = max (maxConstMag a) (maxConstMag b)
+        maxConstMag (SizeDiv a b)   = max (maxConstMag a) (maxConstMag b)
+        maxConstMag (SizeIDiv _ a b)= max (maxConstMag a) (maxConstMag b)
+        maxConstMag (SizeLog2 a)    = maxConstMag a
+        maxConstMag (SizeExp2 a)    = maxConstMag a
+        maxConstMag (SizeMax a b)   = max (maxConstMag a) (maxConstMag b)
+        maxConstMag (SizeMin a b)   = max (maxConstMag a) (maxConstMag b)
+        maxC = max (maxConstMag s1') (maxConstMag s2')
+        constBits = if maxC == 0 then 0 else log2 (maxC + 1) + 2
+        reqW = if constBits <= 62 then 64 else constBits + 64
+    if reqW > 256
+      then errG (sizePolyUnsupported pos SPRSymIdxCmpWidth (sdParams sd))
+      else do
+        let cmpW  = reqW
+            cmpTy = ITNum cmpW
+            (loBound, hiBound) =
+                if needSigned
+                  then (-((1 :: Integer) `shiftL` fromInteger (cmpW - 1)), ((1 :: Integer) `shiftL` fromInteger (cmpW - 1)) - 1)
+                  else (0, ((1 :: Integer) `shiftL` fromInteger cmpW) - 1)
+            checkSide x = do
+                mapM_ recordSizeReqG (aSizeIntermReqs sd pos (SizeConst cmpW) x)
+                recordSizeReqG (SizeReq x (SizeConst loBound) pos (SRIntermWidth cmpW))
+                recordSizeReqG (SizeReq (SizeConst hiBound) x pos (SRIntermWidth cmpW))
+        checkSide s1'
+        checkSide s2'
+        e1 <- lowerDynSizeToIExpr pos cmpTy s1'
+        e2 <- lowerDynSizeToIExpr pos cmpTy s2'
+        let cmpCon = case op of
+                       PrimIntegerEQ -> icPrimEQ
+                       PrimIntegerLE -> if needSigned then icPrimSLE else icPrimULE
+                       PrimIntegerLT -> if needSigned then icPrimSLT else icPrimULT
+                       _ -> internalError ("IExpand.lowerDynIntCmpToIExpr: unexpected op " ++ show op)
+        return (IAps cmpCon [cmpTy] [e1, e2])
+
 -- Peek through heap references and ICValue wrappers without forcing evaluation
 -- or looping on HLoop cells, returning the updated visited pointer set.
 peekHExprVis :: S.Set HeapPointer -> HExpr -> G (HExpr, S.Set HeapPointer)
@@ -7176,7 +8450,8 @@ findSymIntCmpM maxSteps e0 = do
       let budget' = budget - 1
       case e of
         IAps f@(ICon ci (ICPrim _ op)) _ [e1, e2]
-          | op `elem` [PrimIntegerEQ, PrimIntegerLE, PrimIntegerLT] -> do
+          | op `elem` [PrimIntegerEQ, PrimIntegerLE, PrimIntegerLT]
+          , not (op == PrimIntegerEQ && getIdBaseString ci == "__sym_arr_upd_eq") -> do
               e1' <- peekHExpr vis' e1
               e2' <- peekHExpr vis' e2
               if isJust (exprAsSymSize e1') && isJust (exprAsSymSize e2')

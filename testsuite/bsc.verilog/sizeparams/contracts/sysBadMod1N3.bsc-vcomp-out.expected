@@ -1,0 +1,23 @@
+checking package dependencies
+compiling BadSymVecGenFnReviewBSV.bsv
+code generation for mkBadSignedDivTmpl starts
+Verilog file created: mkBadSignedDivTmpl.v
+code generation for mkBadEqBranchTmpl starts
+Verilog file created: mkBadEqBranchTmpl.v
+code generation for mkBadPackDropDivTmpl starts
+Verilog file created: mkBadPackDropDivTmpl.v
+code generation for mkBadDropReqTmpl starts
+Verilog file created: mkBadDropReqTmpl.v
+code generation for mkBadMod1Tmpl starts
+Verilog file created: mkBadMod1Tmpl.v
+code generation for sysBadMod1N3 starts
+Error: "BadSymVecGenFnReviewBSV.bsv", line 54, column 14: (G0140)
+  Instantiation of size-parameterized module `mkBadMod1Tmpl' violates numeric
+  requirement `TMin#(3, n - 1) <= 1' (size expression must fit in UInt#(1)).
+  
+    Evaluated TMin#(3, n - 1) = 2, which exceeds 1.
+    Requirement originated at "BadSymVecGenFnReviewBSV.bsv", line 47, column 55.
+  During elaboration of `dut' at "BadSymVecGenFnReviewBSV.bsv", line 54,
+  column 14.
+  During elaboration of `sysBadMod1N3' at "BadSymVecGenFnReviewBSV.bsv", line
+  53, column 8.

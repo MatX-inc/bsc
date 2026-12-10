@@ -1,0 +1,9 @@
+checking package dependencies
+compiling SymVecGenFnBH.bs
+code generation for mkSymVecGenFnBH starts
+Verilog file created: mkSymVecGenFnBH.v
+Elaborated module file created: mkSymVecGenFnBH.ba
+code generation for sysSymVecGenFnBH starts
+Verilog file created: sysSymVecGenFnBH.v
+Elaborated module file created: sysSymVecGenFnBH.ba
+All packages are up to date.

@@ -1,0 +1,20 @@
+checking package dependencies
+compiling BadSymVecGenFnReviewBSV.bsv
+code generation for mkBadSignedDivTmpl starts
+Verilog file created: mkBadSignedDivTmpl.v
+code generation for mkBadMod1Tmpl starts
+Verilog file created: mkBadMod1Tmpl.v
+code generation for mkBadEqBranchTmpl starts
+Verilog file created: mkBadEqBranchTmpl.v
+code generation for mkBadPackDropDivTmpl starts
+Verilog file created: mkBadPackDropDivTmpl.v
+code generation for mkBadDropReqTmpl starts
+Verilog file created: mkBadDropReqTmpl.v
+code generation for mkBadUninitUpdRead starts
+Error: "BadSymVecGenFnReviewBSV.bsv", line 184, column 27: (G0028)
+  `v[_]' uses uninitialized value (the position shown is the object's
+  declaration). If this error is unexpected, please consult KPNS #32.
+  During elaboration of the interface method `updSel' at
+  "BadSymVecGenFnReviewBSV.bsv", line 182, column 8.
+  During elaboration of `mkBadUninitUpdRead' at "BadSymVecGenFnReviewBSV.bsv",
+  line 182, column 8.

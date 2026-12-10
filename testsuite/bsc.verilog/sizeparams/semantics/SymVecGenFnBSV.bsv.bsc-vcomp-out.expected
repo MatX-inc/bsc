@@ -1,0 +1,15 @@
+checking package dependencies
+compiling SymVecGenFnBSV.bsv
+code generation for mkSymVecGenFn starts
+Verilog file created: mkSymVecGenFn.v
+Elaborated module file created: mkSymVecGenFn.ba
+code generation for mkSymVecTLog starts
+Verilog file created: mkSymVecTLog.v
+Elaborated module file created: mkSymVecTLog.ba
+code generation for mkSymVecSingle starts
+Verilog file created: mkSymVecSingle.v
+Elaborated module file created: mkSymVecSingle.ba
+code generation for sysSymVecGenFnBSV starts
+Verilog file created: sysSymVecGenFnBSV.v
+Elaborated module file created: sysSymVecGenFnBSV.ba
+All packages are up to date.

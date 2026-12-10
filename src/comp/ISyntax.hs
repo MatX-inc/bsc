@@ -836,6 +836,12 @@ data IConInfo a =
         | ICInout { iConType :: IType, iInout :: IInout a }
         -- uninit is used to give simpler error messages for completely uninitialized bit vectors / vectors
         | ICLazyArray { iConType :: IType, iArray :: ILazyArray a, uninit :: Maybe (IExpr a, IExpr a)}
+        -- intensional symbolic-length array represented as a generating function
+        -- (Integer -> elem_t) over [0 .. iSymArrLen - 1]; created only during
+        -- elaboration and never serialized to .bo files
+        | ICSymArray { iConType :: IType, iSymArrLen :: !ASize,
+                       iSymArrElem :: IType, iSymArrGen :: IExpr a,
+                       iSymArrUninit :: Maybe (IExpr a, IExpr a) }
           -- a held pack/unpack coercion (see PrimPack/PrimUnpack in IExpand):
           -- created only during elaboration; never appears in a .bo or in
           -- the final IModule (walkNF/evalStaticOp' eliminate it on demand).
@@ -902,6 +908,7 @@ ordC (ICMethod { }) = 32
 ordC (ICLazyPack { }) = 33
 ordC (ICLazyUnpack { }) = 34
 ordC (ICSize { }) = 35
+ordC (ICSymArray { }) = 36
 
 instance Eq (IConInfo a) where
     x == y  =  cmpC x y == EQ
@@ -972,6 +979,8 @@ cmpC c1 c2 =
         ICType {iType = t1 } -> compare t1 (iType c2)
         ICPred {iPred = p1 } -> compare p1 (iPred c2)
         ICSize {iConType = t1, iSizeVal = s1} -> compare (t1, s1) (iConType c2, iSizeVal c2)
+        ICSymArray {iConType = t1, iSymArrLen = l1, iSymArrElem = e1, iSymArrGen = g1} ->
+            compare (t1, l1, e1, g1) (iConType c2, iSymArrLen c2, iSymArrElem c2, iSymArrGen c2)
 
 isIConInt, isIConReal, isIConParam, isIConSize :: IExpr a -> Bool
 isIConInt (ICon _ (ICInt { })) = True
@@ -1215,6 +1224,8 @@ instance PPrint (IExpr a) where
     pPrint d@PDReadable _ (ICon i (ICPrim _ p)) = text (show p)
     pPrint d@PDReadable _ (ICon i (ICIFace _ _ is)) = ppId d i <> text"{" <> sep (map (pPrint d 10) is) <> text "}"
     pPrint d@PDReadable _ (ICon i (ICLazyArray {})) = ppId d i <> text "[Array]"
+    pPrint d@PDReadable _ (ICon i (ICSymArray { iSymArrLen = len })) =
+        ppId d i <> text "[SymArray " <> pPrint d 0 len <> text "]"
     -- distinguish held coercions from an application of the bare
     -- primitive (they only ever print from diagnostics, so show the
     -- payload ref too)
@@ -1303,6 +1314,7 @@ instance NFData (IConInfo a) where
     rnf (ICName x1 x2) = rnf2 x1 x2
     rnf (ICAttrib x1 x2) = rnf2 x1 x2
     rnf (ICLazyArray x1 x2 x3) = rnf3 x1 x2 x3
+    rnf (ICSymArray x1 x2 x3 x4 x5) = rnf5 x1 x2 x3 x4 x5
     rnf (ICLazyPack x1 x2 x3 x4 x5) = rnf5 x1 x2 x3 x4 x5
     rnf (ICLazyUnpack x1 x2 x3 x4 x5) = rnf5 x1 x2 x3 x4 x5
     rnf (ICPosition x1 x2) = rnf2 x1 x2
@@ -1488,6 +1500,7 @@ showTypelessCI (ICInout {iConType = t, iInout = inout}) = "(ICInout)"
 showTypelessCI (ICName  {iConType = t, iName = name}) = "(ICName _ " ++ (show name) ++ ")"
 showTypelessCI (ICAttrib {iConType = t, iAttributes = pps}) = "(ICAttrib _ " ++ (show (map snd pps)) ++ ")"
 showTypelessCI (ICLazyArray {iConType = t, iArray = arr}) = "(ICLazyArray _ " ++ (ppReadable (map ac_ptr (Array.elems arr))) ++ ")"
+showTypelessCI (ICSymArray {iSymArrLen = len}) = "(ICSymArray _ " ++ show len ++ ")"
 showTypelessCI (ICPosition {iConType = t, iPosition = pos}) = "(ICPosition _ " ++ (show pos) ++ ")"
 showTypelessCI (ICType {iType = t}) = "(ICType _ " ++ (show t) ++ ")"
 showTypelessCI (ICPred {iPred = p}) = "(ICPred _ " ++ (show p) ++ ")"

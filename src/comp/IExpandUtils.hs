@@ -56,9 +56,12 @@ module IExpandUtils(
         newIStateLoc, newIStateLocForRule,
         isNoInlinedFunc, isAggressive, setAggressive,
         getPragmas, setPragmas,
-        getSizeDomain, setSizeDomain, getBranchSizeDomain,
-        getBranchHeapFloor, withBranchFacts, recordSizeReqG,
+        getSizeDomain, setSizeDomain, getBranchSizeDomain, getBranchFacts,
+        getBranchHeapFloor, withBranchFacts, withDynIntsAndGuards, recordSizeReqG,
         getSymCmpIfs, setSymCmpIfs, getSymCmpVisits, setSymCmpVisits,
+        getDynInts, setDynInts, freshDynInt, withBoundedIdxVar, getBoundedVarMap,
+        getScopedDynVars,
+        getSymGenCache, setSymGenCache,
         cleanupFinalRules,
         heapCellToHExpr,
         canLiftCond,
@@ -90,9 +93,11 @@ import Error(internalError, EMsg, ErrMsg(..), ErrorHandle, MsgContext,
              bsError, bsWarning, bsErrorWithContext, bsWarningWithContext,
              bsErrorWithContextNoExit, exitFail, closeOpenHandles)
 import Position
-import ASize(SizeReq(..), SizeFact(..), freeSizeVars)
-import SizeDomain(SizeDomain, CmpOp(..), sdParams, sdParamSet, emptySizeDomain,
-                  addSizeFacts, isDomainEmpty, decideCmp, recordReq, getSizeReqs)
+import ASize(ASize(..), SizeReq(..), SizeFact(..), freeSizeVars, normSizeExpr, sizeMin)
+import SizeDomain(SizeDomain, CmpOp(..), ProjReqResult(..), sdParams, sdParamSet,
+                  emptySizeDomain, addSizeFacts, isDomainEmpty, decideCmp,
+                  recordReq, getSizeReqs, projectBoundedSize, projectBoundedReqEx)
+import SizeParamSupport(SizePolyReason(..), sizePolyUnsupported)
 import SymTab(SymTab, getIfcFlatMethodNames)
 import PreStrings(s_unnamed)
 import FStringCompat
@@ -333,6 +338,8 @@ canLiftCond' m (ICon _ (ICMethArg _)) = (False, m)
 -- other arrays are unexpected
 canLiftCond' m (ICon _ (ICLazyArray arr_ty arr u)) =
     internalError ("IExpandUtils.canLiftCond: unexpected array")
+canLiftCond' m (ICon _ (ICSymArray {})) =
+    internalError ("IExpandUtils.canLiftCond: unexpected symbolic array")
 -- held pack/unpack coercions should have been squeezed out by the
 -- condition-handling paths (doIf, evalStaticOp', walkNF) before any
 -- condition-liftability question is asked; this cannot force them (pure
@@ -627,6 +634,8 @@ data GState = GState {
         g_size_domain :: !SizeDomain,
         -- scoped symbolic Integer branch facts (active inside doIf / evalStaticOp PrimIf arms)
         g_branch_facts :: ![SizeFact],
+        -- active branch reachability guards (a, b) meaning `a >= b` over module size params
+        g_branch_guards :: ![(ASize, ASize)],
         -- cached SizeDomain with g_branch_facts propagated (Nothing when g_branch_facts is empty)
         g_branch_sd :: !(Maybe SizeDomain),
         -- heap pointer floor when inside branch-refined evaluation (prevents mutating outer cells)
@@ -635,7 +644,16 @@ data GState = GState {
         -- (detects recursive static loops over valueOf(w) without diverging)
         g_sym_cmp_ifs :: !(M.Map Position (Int, HExpr)),
         -- total active sub-visits under each guarded PrimIf position
-        g_sym_cmp_visits :: !(M.Map Position Int)
+        g_sym_cmp_visits :: !(M.Map Position Int),
+        -- bounded index variables (for dynamic select on ICSymArray and symbolic
+        -- generating-function inspection): maps fresh Id -> (Maybe (idxHExpr, idxWidthType), lo, hi)
+        g_dyn_ints :: !(M.Map Id (Maybe (HExpr, IType), ASize, ASize)),
+        -- active scoped bounded index variables (probe vars and branch-refined dyn vars)
+        g_scoped_dyn_vars :: !(S.Set Id),
+        g_dyn_int_next :: !Int,
+        -- memoization cache for ICSymArray generator applications, keyed by
+        -- (genFn heap ptr, index ASize, bounded-var intervals, branch facts)
+        g_sym_gen_cache :: !(M.Map (HeapPointer, ASize, [(Id, ASize, ASize)], [SizeFact]) HExpr)
         }
 
 initGState :: ErrorHandle -> Flags ->
@@ -698,10 +716,15 @@ initGState errh flags symt alldefs atf_cache defId is_noinlined_func pps =
                       atfCache = atf_cache,
                       g_size_domain = emptySizeDomain,
                       g_branch_facts = [],
+                      g_branch_guards = [],
                       g_branch_sd = Nothing,
                       g_branch_heap_floor = Nothing,
                       g_sym_cmp_ifs = M.empty,
-                      g_sym_cmp_visits = M.empty
+                      g_sym_cmp_visits = M.empty,
+                      g_dyn_ints = M.empty,
+                      g_scoped_dyn_vars = S.empty,
+                      g_dyn_int_next = 0,
+                      g_sym_gen_cache = M.empty
  }
     in  gs
 
@@ -721,26 +744,47 @@ getBranchSizeDomain = do
       Just bsd -> return bsd
       Nothing  -> return (g_size_domain s)
 
+getBranchFacts :: G [SizeFact]
+getBranchFacts = gets g_branch_facts
+
 getBranchHeapFloor :: G (Maybe HeapPointer)
 getBranchHeapFloor = gets g_branch_heap_floor
+
+getSymGenCache :: G (M.Map (HeapPointer, ASize, [(Id, ASize, ASize)], [SizeFact]) HExpr)
+getSymGenCache = gets g_sym_gen_cache
+
+setSymGenCache :: M.Map (HeapPointer, ASize, [(Id, ASize, ASize)], [SizeFact]) HExpr -> G ()
+setSymGenCache m = modify (\s -> s { g_sym_gen_cache = m })
 
 withBranchFacts :: [SizeFact] -> G a -> G a
 withBranchFacts [] act = act
 withBranchFacts newFs act = do
     s0 <- get
-    let oldFs    = g_branch_facts s0
-        oldBsd   = g_branch_sd s0
-        oldFloor = g_branch_heap_floor s0
-        curHp    = hp s0
-        newFloor = Just (case oldFloor of { Just f -> max f curHp; Nothing -> curHp })
-        allFs    = newFs ++ oldFs
-        bsd      = addSizeFacts allFs (g_size_domain s0)
+    let sd0       = g_size_domain s0
+        pSet      = sdParamSet sd0
+        oldFs     = g_branch_facts s0
+        oldGuards = g_branch_guards s0
+        oldBsd    = g_branch_sd s0
+        oldFloor  = g_branch_heap_floor s0
+        curHp     = hp s0
+        newFloor  = Just (case oldFloor of { Just f -> max f curHp; Nothing -> curHp })
+        factToGuards (SFGe a b)
+            | S.isSubsetOf (S.union (freeSizeVars a) (freeSizeVars b)) pSet = [(a, b)]
+        factToGuards (SFEq a b)
+            | S.isSubsetOf (S.union (freeSizeVars a) (freeSizeVars b)) pSet = [(a, b), (b, a)]
+        factToGuards _ = []
+        newGuards = concatMap factToGuards newFs
+        allFs     = newFs ++ oldFs
+        allGuards = newGuards ++ oldGuards
+        bsd       = addSizeFacts allFs sd0
     put s0 { g_branch_facts      = allFs
+           , g_branch_guards     = allGuards
            , g_branch_sd         = Just bsd
            , g_branch_heap_floor = newFloor
            }
     res <- act
     modify (\s1 -> s1 { g_branch_facts      = oldFs
+                      , g_branch_guards     = oldGuards
                       , g_branch_sd         = if null oldFs
                                               then Nothing
                                               else case oldBsd of
@@ -748,6 +792,59 @@ withBranchFacts newFs act = do
                                                      Nothing -> Nothing
                       , g_branch_heap_floor = oldFloor
                       })
+    return res
+
+-- Scope refined bounded-index bounds and their reachability guards (a >= b),
+-- raising g_branch_heap_floor so branch-refined evaluations cannot pollute
+-- pre-branch heap cells, and preserving any newly allocated runtime index
+-- bindings created during `act`.
+withDynIntsAndGuards :: Maybe (M.Map Id (Maybe (HExpr, IType), ASize, ASize), [(ASize, ASize)])
+                     -> G a -> G a
+withDynIntsAndGuards Nothing act = act
+withDynIntsAndGuards (Just (newMap, newGuards)) act = do
+    s0 <- get
+    let oldMap    = g_dyn_ints s0
+        oldScoped = g_scoped_dyn_vars s0
+        oldGuards = g_branch_guards s0
+        oldFs     = g_branch_facts s0
+        oldBsd    = g_branch_sd s0
+        oldFloor  = g_branch_heap_floor s0
+        curHp     = hp s0
+        newFloor  = Just (case oldFloor of { Just f -> max f curHp; Nothing -> curHp })
+        changedVars = S.fromList
+            [ v
+            | (v, (_, lo1, hi1)) <- M.toList newMap
+            , case M.lookup v oldMap of
+                Just (_, lo0, hi0) -> lo1 /= lo0 || hi1 /= hi0
+                Nothing            -> True
+            ]
+        guardFs   = [ SFGe a b | (a, b) <- newGuards ]
+        allFs     = guardFs ++ oldFs
+        allGuards = newGuards ++ oldGuards
+        newBsd    = if null allFs
+                      then oldBsd
+                      else Just (addSizeFacts allFs (g_size_domain s0))
+    put s0 { g_dyn_ints          = newMap
+           , g_scoped_dyn_vars   = S.union changedVars oldScoped
+           , g_branch_guards     = allGuards
+           , g_branch_facts      = allFs
+           , g_branch_sd         = newBsd
+           , g_branch_heap_floor = newFloor
+           }
+    res <- act
+    modify (\s1 ->
+        let afterMap    = g_dyn_ints s1
+            newlyAdded  = M.difference afterMap oldMap
+            restoredMap = M.union oldMap newlyAdded
+        in  s1 { g_dyn_ints          = restoredMap
+               , g_scoped_dyn_vars   = oldScoped
+               , g_branch_guards     = oldGuards
+               , g_branch_facts      = oldFs
+               , g_branch_sd         = if null oldFs
+                                         then Nothing
+                                         else Just (addSizeFacts oldFs (g_size_domain s1))
+               , g_branch_heap_floor = oldFloor
+               })
     return res
 
 getSymCmpIfs :: G (M.Map Position (Int, HExpr))
@@ -762,20 +859,167 @@ getSymCmpVisits = gets g_sym_cmp_visits
 setSymCmpVisits :: M.Map Position Int -> G ()
 setSymCmpVisits m = modify (\s -> s { g_sym_cmp_visits = m })
 
-recordSizeReqG :: SizeReq -> G ()
-recordSizeReqG req = do
+getDynInts :: G (M.Map Id (Maybe (HExpr, IType), ASize, ASize))
+getDynInts = gets g_dyn_ints
+
+setDynInts :: M.Map Id (Maybe (HExpr, IType), ASize, ASize) -> G ()
+setDynInts m = modify (\s -> s { g_dyn_ints = m })
+
+getBoundedVarMap :: G (M.Map Id (ASize, ASize))
+getBoundedVarMap = do
+    m <- gets g_dyn_ints
+    return (M.map (\(_, lo, hi) -> (lo, hi)) m)
+
+getScopedDynVars :: G (S.Set Id)
+getScopedDynVars = gets g_scoped_dyn_vars
+
+-- Allocate a fresh bounded-index identifier disjoint from every module size
+-- parameter base name (monotonic g_dyn_int_next guarantees uniqueness against
+-- all previously allocated bounded index variables in O(|params|)).
+allocFreshDynId :: Position -> String -> G Id
+allocFreshDynId pos prefix = do
     s <- get
-    let sd = g_size_domain s
-    case g_branch_sd s of
-      Just bsd
-        | isDomainEmpty bsd -> return ()
-        | decideCmp bsd CmpLE (sr_rhs req) (sr_lhs req) == Just True -> return ()
-      _ ->
-        case recordReq req sd of
-          Right sd' -> setSizeDomain sd'
-          Left bad  -> do
-              modName <- getModuleName
-              errG (sr_pos bad, ESizeRequirementImpossible modName [ppReadable bad])
+    let usedParams = S.map getIdBaseString (sdParamSet (g_size_domain s))
+        pick k =
+            let nm = prefix ++ show k
+            in  if S.member nm usedParams
+                  then pick (k + 1)
+                  else (k + 1, mkId pos (mkFString nm))
+        (nextN, vid) = pick (g_dyn_int_next s)
+    modify (\st -> st { g_dyn_int_next = nextN })
+    return vid
+
+freshDynInt :: Position -> HExpr -> IType -> ASize -> ASize -> G Id
+freshDynInt pos idxExpr idxWTy lo hi = do
+    vid <- allocFreshDynId pos "__dyn_idx_"
+    modify (\s -> s { g_dyn_ints = M.insert vid (Just (idxExpr, idxWTy), lo, hi) (g_dyn_ints s) })
+    return vid
+
+withBoundedIdxVar :: Position -> ASize -> ASize -> (Id -> G a) -> G a
+withBoundedIdxVar pos lo hi act = do
+    vid <- allocFreshDynId pos "__gen_idx_"
+    s0 <- get
+    let sd0       = g_size_domain s0
+        bsd0      = fromMaybe sd0 (g_branch_sd s0)
+        bmap0     = M.map (\(_, l, h) -> (l, h)) (g_dyn_ints s0)
+        oldScoped = g_scoped_dyn_vars s0
+        oldGuards = g_branch_guards s0
+        oldFs     = g_branch_facts s0
+        oldBsd    = g_branch_sd s0
+        oldFloor  = g_branch_heap_floor s0
+        curHp     = hp s0
+        newFloor  = Just (case oldFloor of { Just f -> max f curHp; Nothing -> curHp })
+        -- Reachability guard: there exists an integer in [lo, hi] iff hi >= lo.
+        nonEmptyGuards =
+            case projectBoundedSize bsd0 bmap0 (normSizeExpr (hi - lo)) of
+              Just (_, maxDiff)
+                | S.disjoint (freeSizeVars maxDiff) (M.keysSet bmap0) ->
+                    [(normSizeExpr maxDiff, SizeConst 0)]
+              _ -> []
+        guardFs   = [ SFGe a b | (a, b) <- nonEmptyGuards ]
+        allFs     = guardFs ++ oldFs
+        allGuards = nonEmptyGuards ++ oldGuards
+        newBsd    = if null allFs
+                      then oldBsd
+                      else Just (addSizeFacts allFs sd0)
+    put s0 { g_dyn_ints          = M.insert vid (Nothing, lo, hi) (g_dyn_ints s0)
+           , g_scoped_dyn_vars   = S.insert vid oldScoped
+           , g_branch_guards     = allGuards
+           , g_branch_facts      = allFs
+           , g_branch_sd         = newBsd
+           , g_branch_heap_floor = newFloor
+           }
+    res <- act vid
+    modify (\s1 -> s1 { g_dyn_ints          = M.delete vid (g_dyn_ints s1)
+                      , g_scoped_dyn_vars   = oldScoped
+                      , g_branch_guards     = oldGuards
+                      , g_branch_facts      = oldFs
+                      , g_branch_sd         = if null oldFs
+                                                then Nothing
+                                                else Just (addSizeFacts oldFs (g_size_domain s1))
+                      , g_branch_heap_floor = oldFloor
+                      })
+    return res
+
+recordSizeReqG :: SizeReq -> G ()
+recordSizeReqG req0 = do
+    s <- get
+    let sd    = g_size_domain s
+        bsd   = fromMaybe sd (g_branch_sd s)
+        bmap  = M.map (\(_, lo, hi) -> (lo, hi)) (g_dyn_ints s)
+        bkeys = M.keysSet bmap
+        pSet  = sdParamSet sd
+        reqVars = S.union (freeSizeVars (sr_lhs req0)) (freeSizeVars (sr_rhs req0))
+        -- Collect non-emptiness guards (hi >= lo) for any bounded variables
+        -- referenced by req0, projected to module parameters.
+        varGuards =
+            [ (normSizeExpr maxDiff, SizeConst 0)
+            | v <- S.toList (S.intersection reqVars bkeys)
+            , Just (lo, hi) <- [M.lookup v bmap]
+            , let restMap = M.delete v bmap
+            , Just (_, maxDiff) <- [projectBoundedSize bsd restMap (normSizeExpr (hi - lo))]
+            , S.disjoint (freeSizeVars maxDiff) bkeys
+            ]
+        allGuards0 = g_branch_guards s ++ varGuards
+        emitReq req =
+            case recordReq req sd of
+              Right sd' -> setSizeDomain sd'
+              Left bad  -> do
+                  modName <- getModuleName
+                  errG (sr_pos bad, ESizeRequirementImpossible modName [ppReadable bad])
+        recordProjected isExact req = do
+            let fvs = S.union (freeSizeVars (sr_lhs req)) (freeSizeVars (sr_rhs req))
+                hasLeakedVar =
+                    not (S.disjoint fvs bkeys) ||
+                    (not (null (sdParams sd)) && not (S.isSubsetOf fvs pSet))
+            if hasLeakedVar
+              then errG (sizePolyUnsupported (sr_pos req0) SPRSymIdxReq (sdParams sd))
+              else if isDomainEmpty bsd ||
+                      decideCmp bsd CmpLE (sr_rhs req) (sr_lhs req) == Just True
+              then return ()
+              else if not isExact
+              then errG (sizePolyUnsupported (sr_pos req0) SPRSymIdxReq (sdParams sd))
+              else
+                let anyGuardFalse =
+                        any (\(a, b) -> decideCmp sd CmpLT a b == Just True) allGuards0
+                    guardActive (a, b) =
+                        decideCmp sd CmpLE b a /= Just True &&
+                        decideCmp (addSizeFacts [SFGe (normSizeExpr (b - SizeConst 1)) a] sd)
+                                  CmpLE (sr_rhs req) (sr_lhs req) /= Just True
+                    activeGuards = filter guardActive allGuards0
+                in if anyGuardFalse
+                     then return ()
+                     else if null activeGuards
+                     then emitReq req
+                     else
+                       let l  = sr_lhs req
+                           r  = sr_rhs req
+                           y  = normSizeExpr (r - l)
+                           xs = [ normSizeExpr (a - b + SizeConst 1) | (a, b) <- activeGuards ]
+                           reqCond =
+                             if decideCmp bsd CmpLE (SizeConst 1) y == Just True
+                               then case activeGuards of
+                                      [(a, b)] ->
+                                          req { sr_lhs = normSizeExpr (b - SizeConst 1)
+                                              , sr_rhs = a }
+                                      _ ->
+                                          case xs of
+                                            (x0:xrest) ->
+                                                req { sr_lhs = SizeConst 0
+                                                    , sr_rhs = foldl' sizeMin x0 xrest }
+                                            [] -> req
+                               else req { sr_lhs = SizeConst 0
+                                        , sr_rhs = foldl' sizeMin y xs }
+                       in emitReq reqCond
+    if isDomainEmpty bsd
+      then return ()
+      else case projectBoundedReqEx bsd bmap req0 of
+             ProjExact req  -> recordProjected True req
+             ProjApprox req -> recordProjected False req
+             ProjUnprojectable
+               | S.disjoint reqVars bkeys -> recordProjected True req0
+               | otherwise ->
+                   errG (sizePolyUnsupported (sr_pos req0) SPRSymIdxReq (sdParams sd))
 
 data GOutput a = GOutput { go_clock_domains :: [(ClockDomain, [HClock])],
                            go_resets   :: [HReset],

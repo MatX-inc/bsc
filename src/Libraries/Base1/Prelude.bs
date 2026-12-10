@@ -50,6 +50,8 @@ package Prelude(
         chkClockDomain,
 
         isStaticValue,
+        isStaticInteger,
+        primIsConcreteInteger,
         impCondOf,
 
         primZeroExt, primSignExt, primTrunc,
@@ -221,6 +223,9 @@ package Prelude(
         Array(..),
         primArrayNew,
         primArrayNewU,
+        primArraySelect,
+        primArrayGen,
+        primArrayPack,
         arrayLength,
         primArrayInitialize,
         primArrayCheck,
@@ -724,7 +729,7 @@ instance PrimIndex (Bit n) n where
 instance PrimShiftIndex (Bit n) n where {}
 
 instance PrimIndex Integer 32 where
-  isStaticIndex  = isStaticInteger
+  isStaticIndex  = compose primChr primIsConcreteInteger
 -- if you need to check for negativeness for the following two functions
 -- you may wish to use indexableToBits
   toStaticIndex  = id
@@ -3048,6 +3053,7 @@ primitive primBitToInteger :: Bit n -> Integer
 
 -- checks if an integer is a compile-time constant or not
 primitive primIsStaticInteger :: Integer -> Bit 1
+primitive primIsConcreteInteger :: Integer -> Bit 1
 isStaticInteger :: Integer -> Bool
 isStaticInteger = compose primChr primIsStaticInteger
 
@@ -3847,6 +3853,8 @@ primitive primArrayDynSelect :: Array a -> Bit n -> a
 primitive primArrayUpdate :: Array a -> Integer -> a -> Array a
 primitive primArrayDynUpdate :: Array a -> Bit n -> a -> Array a
 primitive primArrayLength :: Array a -> Integer
+primitive primArrayGen :: Integer -> (Integer -> a) -> Array a
+primitive primArrayPack :: Array (Bit sa) -> Bit vsz
 
 primitive primMarkArrayInitialized :: Array a -> Array a
 
@@ -3865,11 +3873,14 @@ instance Functor Array
   where
     fmap :: (a -> b) -> Array a -> Array b
     fmap f v =
-      let buildResult :: Integer -> Array b -> Array b
+      let ln = primArrayLength v
+          buildResult :: Integer -> Array b -> Array b
           buildResult i arr =
             if i < 0 then arr
             else buildResult (i - 1) (primArrayUpdate arr i (f (primArraySelect v i)))
-      in buildResult (primArrayLength v - 1) (primArrayNewU (primArrayLength v))
+      in if isStaticInteger ln
+         then buildResult (ln - 1) (primArrayNewU ln)
+         else primArrayGen ln (\i -> f (primArraySelect v i))
 
 instance PrimSelectable (Array a) a
   where
@@ -3929,7 +3940,7 @@ instance (PrimDeepSeqCond a) => PrimDeepSeqCond (Array a) where
            in if (i >= l)
               then b
               else primDeepSeqCond x (seqCells (i+1) b)
-     in seqCells 0
+     in if isStaticInteger l then seqCells 0 else primSeqCond xs
 
 primArrayInitialize :: List a -> Array a
 primArrayInitialize l =

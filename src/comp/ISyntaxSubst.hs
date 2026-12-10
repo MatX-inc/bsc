@@ -316,6 +316,8 @@ etSubstIConInfo tsubFn esubFn ii@(ICLazyArray { uninit = mu }) =
   changed2 (\ct mu' -> ii { iConType = ct, uninit = mu' })
            (iConType ii) mu
            (tsubFn (iConType ii)) (mapMaybeChanged (subPair esubFn) mu)
+-- ICSymArray: evaluator-created generating function; too late to substitute
+etSubstIConInfo _ _ ii@(ICSymArray { }) = Unchanged
 -- ICDef: top-level definition; don't follow recursive references
 etSubstIConInfo _ _ ii@(ICDef { }) = Unchanged
 -- ICValue: evaluator-created definition; too late to substitute

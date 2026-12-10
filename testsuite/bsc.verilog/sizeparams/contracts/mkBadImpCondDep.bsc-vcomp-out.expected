@@ -1,0 +1,32 @@
+checking package dependencies
+compiling BadSymVecGenFnReviewBSV.bsv
+code generation for mkBadSignedDivTmpl starts
+Verilog file created: mkBadSignedDivTmpl.v
+code generation for mkBadMod1Tmpl starts
+Verilog file created: mkBadMod1Tmpl.v
+code generation for mkBadEqBranchTmpl starts
+Verilog file created: mkBadEqBranchTmpl.v
+code generation for mkBadPackDropDivTmpl starts
+Verilog file created: mkBadPackDropDivTmpl.v
+code generation for mkBadDropReqTmpl starts
+Verilog file created: mkBadDropReqTmpl.v
+code generation for mkBadImpCondDep starts
+Warning: "BadSymVecGenFnReviewBSV.bsv", line 136, column 14: (S0028)
+  Support for primImpCondOf in this release is not complete or has not been
+  tested
+  During elaboration of the interface method `badCond' at
+  "BadSymVecGenFnReviewBSV.bsv", line 128, column 8.
+  During elaboration of `mkBadImpCondDep' at "BadSymVecGenFnReviewBSV.bsv",
+  line 128, column 8.
+Error: "Array.bsv", line 18, column 12: (G0143)
+  An implicit condition of a symbolic-length Vector that depends on the
+  element index is currently not supported with synthesized size parameter
+  `n'.
+  
+  Use a uniform element guard across lanes, select a single element before
+  inspecting its condition, or remove the synthesize attribute so the module
+  is specialized per call site.
+  During elaboration of the interface method `badCond' at
+  "BadSymVecGenFnReviewBSV.bsv", line 128, column 8.
+  During elaboration of `mkBadImpCondDep' at "BadSymVecGenFnReviewBSV.bsv",
+  line 128, column 8.

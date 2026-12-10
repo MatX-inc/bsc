@@ -1,0 +1,12 @@
+checking package dependencies
+compiling BadSymVecUninitBSV.bsv
+Warning: "BadSymVecUninitBSV.bsv", line 13, column 7: (P0042)
+  Assignment to `v' missing from some paths
+code generation for mkBadUninitRead starts
+Error: "BadSymVecUninitBSV.bsv", line 12, column 27: (G0028)
+  `v' uses uninitialized value (the position shown is the object's
+  declaration). If this error is unexpected, please consult KPNS #32.
+  During elaboration of the interface method `rd' at "BadSymVecUninitBSV.bsv",
+  line 10, column 8.
+  During elaboration of `mkBadUninitRead' at "BadSymVecUninitBSV.bsv", line
+  10, column 8.

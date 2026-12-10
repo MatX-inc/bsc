@@ -361,3 +361,64 @@ if { $vtest == 1 } {
     find_n_warning SymVecIndexReviewBSV.bsv.bsc-vcomp-out G0036 0
     find_n_warning SymVecIndexReviewBSV.bsv.bsc-vcomp-out G0117 0
 }
+
+# =========================================================================
+# 17. Generating-function representation of symbolic-length Vectors
+#     (BSV + Classic BH, pure combinators, dynamic/static select & update,
+#     wide >64-bit, TLog index, n = 1, and pack/unpack/slice cancellation)
+# =========================================================================
+
+test_c_veri_bsv_modules SymVecGenFnBSV {mkSymVecGenFn mkSymVecTLog mkSymVecSingle}
+compare_compile_output SymVecGenFnBSV.bsv
+compare_verilog_modules {mkSymVecGenFn mkSymVecTLog mkSymVecSingle sysSymVecGenFnBSV}
+compare_bluesim_link_output sysSymVecGenFnBSV
+foreach m {mkSymVecGenFn mkSymVecTLog mkSymVecSingle} {
+    elaborate_verilog_defaults_pass $m
+}
+
+test_c_veri_bs_modules SymVecGenFnBH {mkSymVecGenFnBH}
+compare_compile_output SymVecGenFnBH.bs
+compare_verilog_modules {mkSymVecGenFnBH sysSymVecGenFnBH}
+compare_bluesim_link_output sysSymVecGenFnBH
+elaborate_verilog_defaults_pass mkSymVecGenFnBH
+
+# =========================================================================
+# 18. Generating-function review regressions, specialization equivalence
+#     oracle, and Classic BH PrimDeepSeqCond' on symbolic-length Vectors
+# =========================================================================
+
+test_c_veri_bsv_modules SymVecGenFnReviewBSV {mkSignedDivProj mkQuadFit mkMod1Fit mkNestedDep mkEqBranch mkSharedCell mkNestedIdx mkDynArith mkBitIdxEnc mkImpCondSym mkPackArrayVsz mkLibEdges mkLibZeroEdges mkTenWrites mkChainMap12 mkAdvParam mkBoundaryComb mkStencil}
+foreach m {mkSignedDivProj mkQuadFit mkMod1Fit mkNestedDep mkEqBranch mkSharedCell mkNestedIdx mkDynArith mkBitIdxEnc mkImpCondSym mkPackArrayVsz mkLibEdges mkLibZeroEdges mkTenWrites mkChainMap12 mkAdvParam mkBoundaryComb mkStencil} {
+    elaborate_verilog_defaults_pass $m
+}
+if { $vtest == 1 } {
+    find_n_warning SymVecGenFnReviewBSV.bsv.bsc-vcomp-out G0010 0
+    find_n_warning SymVecGenFnReviewBSV.bsv.bsc-vcomp-out G0036 0
+    find_n_warning SymVecGenFnReviewBSV.bsv.bsc-vcomp-out G0117 0
+    # Verify d=12 chained conditional map stays O(d) (memoized), not 2^d.
+    set cm_path [file join [absolute $srcdir] $subdir mkChainMap12.v]
+    if { [file exists $cm_path] && [file size $cm_path] < 10000 } {
+        pass "mkChainMap12.v stays linear in chain depth"
+    } else {
+        fail "mkChainMap12.v exceeded linear size bound (size=[expr {[file exists $cm_path] ? [file size $cm_path] : -1}])"
+    }
+}
+
+test_c_veri_bsv_modules SymVecSpecEquivBSV {mkVecZeroOracleSym mkVecOracleSym mkVecSliceSym}
+foreach m {mkVecZeroOracleSym mkVecOracleSym mkVecSliceSym} {
+    elaborate_verilog_defaults_pass $m
+}
+if { $vtest == 1 } {
+    find_n_warning SymVecSpecEquivBSV.bsv.bsc-vcomp-out G0010 0
+    find_n_warning SymVecSpecEquivBSV.bsv.bsc-vcomp-out G0036 0
+    find_n_warning SymVecSpecEquivBSV.bsv.bsc-vcomp-out G0117 0
+}
+
+test_c_veri_bs_modules SymVecDeepSeqBH {mkSymVecDeepSeqBH}
+elaborate_verilog_defaults_pass mkSymVecDeepSeqBH
+
+# Mutually exclusive branch SizeReq guards, n=0 selWithHwIdx, and zero-width packArray.
+test_c_veri_bsv_modules BranchGuardAndZeroSelBSV {mkMutExclBranch mkZeroLenDynSel mkPackZeroElem}
+foreach m {mkMutExclBranch mkZeroLenDynSel mkPackZeroElem} {
+    elaborate_verilog_defaults_pass $m
+}
