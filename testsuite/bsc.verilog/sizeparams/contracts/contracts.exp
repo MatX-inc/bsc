@@ -64,7 +64,6 @@ elaborate_verilog_defaults_pass mkZeroOk
 # =========================================================================
 
 compile_verilog_fail_error_output BadVecOfRegBSV.bsv G0142
-compile_verilog_fail_error_output BadVecDynIdxBSV.bsv G0143
 compile_verilog_fail_error_output BadBitBlastBSV.bsv G0143
 compile_verilog_fail_error_output BadSynthesizePassBSV.bsv G0143 1 "" "-synthesize"
 compile_verilog_fail_error_output BadBdpiDpiBSV.bsv G0143 1 "" "-use-dpi"
@@ -84,8 +83,7 @@ compile_verilog_fail_error_output BadParContradictBSV.bsv G0140
 # Non-parameterized post-elab G0141 ("Module", not "Size-parameterized module").
 compile_verilog_fail_error_output BadConcSubBSV.bsv G0141
 
-# Dynamic array update with symbolic index width and symbolic-length Vector select.
-compile_verilog_fail_error_output BadVecDynUpdBSV.bsv G0143
+# Dynamic select into a Vector whose length depends on a size parameter.
 compile_verilog_fail_error_output BadVecSymLenIdxBSV.bsv G0143
 
 # Action and ActionValue polymorphic BDPI at symbolic width under -use-dpi.
@@ -143,3 +141,11 @@ compile_verilog_fail_error_output BadSymDivZeroBSV.bsv G0140 1 sysBadMinDivNeg1 
 compile_verilog_fail_error_output BadSymDivZeroBSV.bsv G0142 1 mkBadSymRules "" mkBadSymRules.bsc-vcomp-out.expected
 compile_verilog_fail_error_output BadSymDivZeroBSV.bsv G0142 1 mkBadSymClock "" mkBadSymClock.bsc-vcomp-out.expected
 compile_verilog_fail_error BadIntMinDivNeg1BSV.bsv G0140 2 sysBadIntMinDivNeg1
+
+# Symbolic-width dynamic Vector indexing review contracts:
+#   - fixed-length Vector with symbolic for-loop -> G0142 (not G0143)
+#   - unguarded symbolic static array index OOB -> G0140 ("array index bounds must be valid")
+#   - dynamic update into symbolic-length Vector -> G0143
+compile_verilog_fail_error_output BadSymVecIdxBSV.bsv G0142 1 mkMisattr "" mkMisattr.bsc-vcomp-out.expected
+compile_verilog_fail_error_output BadSymVecIdxBSV.bsv G0140 1 sysBadOobStaticIdx "" sysBadOobStaticIdx.bsc-vcomp-out.expected
+compile_verilog_fail_error_output BadSymVecIdxBSV.bsv G0142 1 mkBadSymLenUpd "" mkBadSymLenUpd.bsc-vcomp-out.expected

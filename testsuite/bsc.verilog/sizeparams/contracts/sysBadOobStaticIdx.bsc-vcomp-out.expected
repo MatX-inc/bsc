@@ -1,0 +1,14 @@
+checking package dependencies
+compiling BadSymVecIdxBSV.bsv
+code generation for mkOobStaticIdx starts
+Verilog file created: mkOobStaticIdx.v
+code generation for sysBadOobStaticIdx starts
+Error: "BadSymVecIdxBSV.bsv", line 38, column 27: (G0140)
+  Instantiation of size-parameterized module `mkOobStaticIdx' violates numeric
+  requirement `a <= 3' (array index bounds must be valid).
+  
+    Evaluated a = 5, which exceeds 3.
+    Requirement originated at "BadSymVecIdxBSV.bsv", line 33, column 30.
+  During elaboration of `dut' at "BadSymVecIdxBSV.bsv", line 38, column 27.
+  During elaboration of `sysBadOobStaticIdx' at "BadSymVecIdxBSV.bsv", line
+  37, column 8.

@@ -593,7 +593,7 @@ aExpandDynSel stringOK findFn = mapAExprs expDynSel
                let idx_ty = ae_type idx_e
                    max_idx = case idx_ty of
                                ATBit (SizeConst sz) -> (2^sz) - 1
-                               ATBit sz -> internalError ("AOpt.aExpandDynSel: unexpected symbolic index width (rejected in IExpand): " ++ ppReadable sz)
+                               ATBit sz -> internalError ("AOpt.aExpandDynSel: unexpected symbolic index width (normalized in IExpand): " ++ ppReadable sz)
                                _ -> internalError ("aExpandDynSel: idx_ty")
                    -- number of arms is the min of the elems and the max index
                    arms = zip [0..max_idx] elem_es

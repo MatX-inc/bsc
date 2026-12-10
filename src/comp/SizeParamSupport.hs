@@ -23,8 +23,7 @@ import Pragma (PProp(..))
 -- Enumerates every compiler construct or mode that is currently unsupported
 -- on modules with synthesized numeric size parameters.
 data SizePolyReason
-    = SPRDynIndexSymWidth
-    | SPRDynIndexSymLen
+    = SPRDynIndexSymLen
     | SPRForeignVerilogFn
     | SPRDPIImport
     | SPRBitBlast
@@ -37,13 +36,7 @@ data SizePolyReason
 sizePolyReasonText :: SizePolyReason -> (String, String)
 sizePolyReasonText reason =
     let attrWord = if isClassic() then "the `{-# verilog #-}' pragma" else "the synthesize attribute"
-        bitEx    = if isClassic() then "Bit k" else "Bit#(k)"
     in  case reason of
-          SPRDynIndexSymWidth ->
-              ( "Dynamic array indexing with a symbolic index width"
-              , "Convert the index to a fixed-width type (for example a concrete " ++ bitEx ++
-                " when the Vector length is fixed), or remove " ++ attrWord ++
-                " so the module is specialized per call site." )
           SPRDynIndexSymLen ->
               ( "Dynamic indexing into a Vector whose length depends on a synthesized size parameter"
               , "A Vector of symbolic length can be stored and passed whole, or remove " ++

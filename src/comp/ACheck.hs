@@ -307,12 +307,12 @@ chkAExpr mrd e@(APrim _ ret_ty PrimArrayDynSelect es) =
   let err = internalError ("chkAExpr: array select: " ++ ppReadable e)
   in  case es of
         [arr_e, idx_e] ->
-            case (chkAExpr mrd arr_e) of
-              (ATArray sz elem_ty) ->
-                  if ((compatTypesWthStr mrd ret_ty elem_ty) &&
-                      isBit (chkAExpr mrd idx_e))
-                  then ret_ty
-                  else err
+            case (chkAExpr mrd arr_e, chkAExpr mrd idx_e) of
+              (ATArray _ elem_ty, ATBit idx_sz)
+                | compatTypesWthStr mrd ret_ty elem_ty && isConcreteSize idx_sz -> ret_ty
+                | compatTypesWthStr mrd ret_ty elem_ty ->
+                    internalError ("chkAExpr: PrimArrayDynSelect requires concrete index width: " ++
+                                   ppReadable e)
               _ -> err
         _ -> err
 chkAExpr _ e@(APrim _ ret_ty PrimArrayDynUpdate es) =

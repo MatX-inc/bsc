@@ -1,0 +1,21 @@
+checking package dependencies
+compiling BadSymVecIdxBSV.bsv
+code generation for mkOobStaticIdx starts
+Verilog file created: mkOobStaticIdx.v
+code generation for mkBadSymLenUpd starts
+Error: "Prelude.bs", line 1455, column 24: (G0142)
+  Elaboration-time value of type `Prelude.Bit 1' depends on synthesized size
+  parameter `n' and cannot be evaluated statically.
+  
+  PrimIntegerEQ 1 div(8 * n, 8)
+
+  
+  Elaboration-time decisions (such as static loops, conditional instantiation,
+  or compile-time lists/strings) cannot depend on a synthesized numeric type
+  parameter unless determined by the module's provisos. Remove the synthesize
+  attribute so the module is specialized per call site, or strengthen the
+  module's numeric provisos.
+  During elaboration of the interface method `upd' at "BadSymVecIdxBSV.bsv",
+  line 49, column 8.
+  During elaboration of `mkBadSymLenUpd' at "BadSymVecIdxBSV.bsv", line 49,
+  column 8.

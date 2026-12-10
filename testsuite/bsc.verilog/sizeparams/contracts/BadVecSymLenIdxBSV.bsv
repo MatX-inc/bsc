@@ -1,4 +1,4 @@
-// Dynamic indexing into a Vector of symbolic length -> G0143 at user source position.
+// Dynamic indexing into a Vector of symbolic length -> G0143.
 import Vector::*;
 
 interface SymLenIfc#(numeric type n);

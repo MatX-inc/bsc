@@ -1,0 +1,7 @@
+checking package dependencies
+compiling SymVecIndexBH.bs
+code generation for mkSymVecBH starts
+Verilog file created: mkSymVecBH.v
+code generation for sysSymVecIndexBH starts
+Verilog file created: sysSymVecIndexBH.v
+All packages are up to date.

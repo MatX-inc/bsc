@@ -3336,6 +3336,10 @@ The following can be used in a size-parameterized synthesized module:
   \te{>=}), constants, conditional expressions and actions, rule guards,
   and register initial values;
 \item rule and method conditions that compare values of symbolic width;
+\item dynamic indexing and update of fixed-length \te{Vector}s (both value
+  vectors and vectors of state or interfaces such as \te{Reg} and \te{FIFO})
+  using symbolic-width indices (for example \te{Bit\#(w)}, \te{UInt\#(w)},
+  or \te{Bit\#(TMax\#(1, TLog\#(n)))});
 \item instantiating other size-parameterized synthesized modules at sizes
   that are expressions over the size parameters.
 \end{itemize}
@@ -3385,8 +3389,8 @@ size-parameterized modules:
 \item calling a polymorphic \te{import "BDPI"} function at a symbolic
   width with \te{-use-dpi} (omit \te{-use-dpi} or wrap with fixed widths),
   classic \te{foreign} {\veri} functions with a port list at symbolic
-  widths, dynamic indexing into a \te{Vector} with a symbolic index width
-  or symbolic length, the \te{bit\_blast} attribute, and the
+  widths, dynamic indexing into a \te{Vector} whose length depends on a
+  synthesized size parameter, the \te{bit\_blast} attribute, and the
   \te{-synthesize} pass (error G0143); the \te{-ddumpLambdaCalculus} and
   \te{-ddumpSAL} dumps emit warning G0144 and are skipped;
 \item name clashes between a size parameter and a module parameter, port,

@@ -302,3 +302,62 @@ if { $vtest == 1 } {
 # Signed division joint INT_MIN / -1 overflow guard preserves INT_MIN / 2.
 test_c_veri_bsv_modules IntMinDivBSV {mkIntMinDiv}
 elaborate_verilog_defaults_pass mkIntMinDiv
+
+# =========================================================================
+# 15. Symbolic-width dynamic Vector select and update (BSV + Classic BH,
+#     value vectors, Reg/FIFO vectors, wide >64-bit, TLog index, Yices & STP)
+# =========================================================================
+
+test_c_veri_bsv_modules SymVecIndexBSV {mkSymRegVec mkSymValVec mkSymOneVec mkSymFifoVec mkSymTLogIdx}
+compare_compile_output SymVecIndexBSV.bsv
+compare_verilog_modules {mkSymRegVec mkSymValVec mkSymOneVec mkSymFifoVec mkSymTLogIdx sysSymVecIndexBSV}
+compare_bluesim_link_output sysSymVecIndexBSV
+foreach m {mkSymRegVec mkSymValVec mkSymOneVec mkSymFifoVec mkSymTLogIdx} {
+    elaborate_verilog_defaults_pass $m
+}
+if { $vtest == 1 } {
+    find_n_warning SymVecIndexBSV.bsv.bsc-vcomp-out G0010 0
+}
+
+# Verify STP also proves rSat0 (satIdx == 0) vs rSat1 (satIdx == 1) disjoint with 0 G0010.
+erase SymVecIndexBSV.bo
+compile_verilog_pass SymVecIndexBSV.bsv "" "-sat-stp"
+if { $vtest == 1 } {
+    find_n_warning SymVecIndexBSV.bsv.bsc-vcomp-out G0010 0
+}
+compare_verilog_modules {mkSymRegVec}
+
+test_c_veri_bs_modules SymVecIndexBH {mkSymVecBH}
+compare_compile_output SymVecIndexBH.bs
+compare_verilog_modules {mkSymVecBH sysSymVecIndexBH}
+compare_bluesim_link_output sysSymVecIndexBH
+elaborate_verilog_defaults_pass mkSymVecBH
+
+# Ragged 2D Array#(Array#(Action)) dynamic/static select after update.
+test_c_veri_bsv_modules RaggedActionArrBSV {mkRaggedAct}
+elaborate_verilog_defaults_pass mkRaggedAct
+
+# =========================================================================
+# 16. Symbolic-width dynamic Vector review regressions (OOB Action forwarding,
+#     variable-length conditional Array, M=12 chained linear updates, narrow
+#     negative Bit#(1) index, branch-guarded ICSize index, dynamically selected
+#     row updates, i != j disjoint writes in Yices & STP, OOB read -> undet)
+# =========================================================================
+
+test_c_veri_bsv_modules SymVecIndexReviewBSV {mkOobActionFwd mkVarLenArrUpd mkVarLenArr34 mkChain12Upd mkNegBit1Idx mkGuardedSymIdx mkDynRowUpd mkTableRowMixedUpd mkWrNeRegs mkOobReadUndet}
+foreach m {mkOobActionFwd mkVarLenArrUpd mkVarLenArr34 mkChain12Upd mkNegBit1Idx mkGuardedSymIdx mkDynRowUpd mkTableRowMixedUpd mkWrNeRegs mkOobReadUndet} {
+    elaborate_verilog_defaults_pass $m
+}
+if { $vtest == 1 } {
+    find_n_warning SymVecIndexReviewBSV.bsv.bsc-vcomp-out G0010 0
+    find_n_warning SymVecIndexReviewBSV.bsv.bsc-vcomp-out G0036 0
+    find_n_warning SymVecIndexReviewBSV.bsv.bsc-vcomp-out G0117 0
+    find_n_strings mkOobReadUndet.v "default: sel = 8'b10101010" 1
+}
+erase SymVecIndexReviewBSV.bo
+compile_verilog_pass SymVecIndexReviewBSV.bsv "" "-sat-stp"
+if { $vtest == 1 } {
+    find_n_warning SymVecIndexReviewBSV.bsv.bsc-vcomp-out G0010 0
+    find_n_warning SymVecIndexReviewBSV.bsv.bsc-vcomp-out G0036 0
+    find_n_warning SymVecIndexReviewBSV.bsv.bsc-vcomp-out G0117 0
+}

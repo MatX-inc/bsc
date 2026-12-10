@@ -34,7 +34,8 @@ import TopUtils(withElapsed)
 import AExpr2Util(getSingleMethodOutputPort, getMethodOutputPortAt,
                   SymSatState, initSymSatState, symSatValid, symSatWidthAndCap,
                   satLookupOrCreate, satConvIntLit, satBitSize, satConcreteWidth,
-                  satArrayMaxIdx, satPrimUsesConcreteOrStructural)
+                  satArrayMaxIdx, satPrimUsesConcreteOrStructural,
+                  matchSatClampIndex, matchSatClampedEq, matchSatZeroExtCmp)
 
 import Debug.Trace(traceM)
 import IOUtil(progArgs)
@@ -676,21 +677,35 @@ convAExpr2YExpr_Force False e = do
 
 convPrim2YExpr :: Maybe YType ->
                   PrimOp -> AId -> AType -> [AExpr] -> YM (Y.Expr, YType)
-convPrim2YExpr mty PrimIf _ _ [c, t, f] = do
-    -- force "c" to be Bool
-    (yc, _) <- convAExpr2YExpr_Force True c
-    res0_t@(y0_t, ty0_t) <- convAExpr2YExpr mty t
-    res0_f@(y0_f, ty0_f) <- convAExpr2YExpr mty f
-    -- if the types of the arms don't match, force them to the expected type
-    (yt, yf, ty) <- if (ty0_t == ty0_f)
-                    then return (y0_t, y0_f, ty0_t)
-                    else do (y1_t, ty1_t) <- convType mty res0_t
-                            -- feed in ty1_t, in case mty is Nothing,
-                            -- so that at least both arms match
-                            (y1_f, ty1_f) <- convType (Just ty1_t) res0_f
-                            return (y1_t, y1_f, ty1_f)
-    yif <- liftIO $ Y.mkIte yc yt yf
-    return (yif, ty)
+convPrim2YExpr mty PrimIf _ res_ty args@[c, t, f] = do
+    dmap <- gets defMap
+    case matchSatClampIndex dmap res_ty args of
+      Just (orig_x, hi, sentinel, k_sat) -> do
+          (yx, ty_x) <- convAExpr2YExpr_Force False orig_x
+          let sw = case ty_x of
+                     YBits w -> w
+                     _       -> internalError ("convPrim2YExpr: PrimIf clamp: " ++ show ty_x)
+          yhi   <- liftIO $ Y.mkBVConstantFromInteger sw hi
+          yc    <- liftIO $ Y.mkBVLe yx yhi
+          ylow  <- liftIO $ Y.mkBVExtract yx 0 (fromInteger (k_sat - 1))
+          ysent <- liftIO $ Y.mkBVConstantFromInteger k_sat sentinel
+          yite  <- liftIO $ Y.mkIte yc ylow ysent
+          return (yite, YBits k_sat)
+      Nothing -> do
+          -- force "c" to be Bool
+          (yc, _) <- convAExpr2YExpr_Force True c
+          res0_t@(y0_t, ty0_t) <- convAExpr2YExpr mty t
+          res0_f@(y0_f, ty0_f) <- convAExpr2YExpr mty f
+          -- if the types of the arms don't match, force them to the expected type
+          (yt, yf, ty) <- if (ty0_t == ty0_f)
+                          then return (y0_t, y0_f, ty0_t)
+                          else do (y1_t, ty1_t) <- convType mty res0_t
+                                  -- feed in ty1_t, in case mty is Nothing,
+                                  -- so that at least both arms match
+                                  (y1_f, ty1_f) <- convType (Just ty1_t) res0_f
+                                  return (y1_t, y1_f, ty1_f)
+          yif <- liftIO $ Y.mkIte yc yt yf
+          return (yif, ty)
 
 convPrim2YExpr mty PrimCase i res_ty (idx : dflt : ces) =
     -- in the absence of a "case" construct, just convert to if-then-else
@@ -730,23 +745,75 @@ convPrim2YExpr mty PrimArrayDynSelect i res_ty args =
 convPrim2YExpr _ PrimEQ   _ _ args =
   case args of
     [arg1, arg2] -> do
-        -- force the arms to be of the same type
-        (y_arg1, ty_arg1) <- convAExpr2YExpr Nothing arg1
-        (y_arg2, _) <- convAExpr2YExpr (Just ty_arg1) arg2
-                           >>= convType (Just ty_arg1)
-        yeq <- liftIO $ Y.mkEq y_arg1 y_arg2
-        return (yeq, YBool)
+        dmap <- gets defMap
+        case matchSatZeroExtCmp dmap PrimEQ args of
+          Just (orig_x, v, _) -> do
+              (yx, ty_x) <- convAExpr2YExpr_Force False orig_x
+              let sw = case ty_x of
+                         YBits w -> w
+                         _       -> internalError ("convPrim2YExpr: PrimEQ zeroExt: " ++ show ty_x)
+              yv <- liftIO $ Y.mkBVConstantFromInteger sw v
+              yeq <- liftIO $ Y.mkEq yx yv
+              return (yeq, YBool)
+          Nothing -> do
+              -- force the arms to be of the same type
+              (y_arg1, ty_arg1) <- convAExpr2YExpr Nothing arg1
+              (y_arg2, _) <- convAExpr2YExpr (Just ty_arg1) arg2
+                                 >>= convType (Just ty_arg1)
+              yeq <- liftIO $ Y.mkEq y_arg1 y_arg2
+              return (yeq, YBool)
     _ -> internalError ("convPrim2YExpr: PrimEQ: wrong number of args: " ++
                         ppReadable args)
 
 -- Bool arguments, Bool result
 convPrim2YExpr _ PrimBOr  _ _ args = doBinManyPrim_BoolBool Y.mkOr args
-convPrim2YExpr _ PrimBAnd _ _ args = doBinManyPrim_BoolBool Y.mkAnd args
+convPrim2YExpr mty PrimBAnd i rt args = do
+    dmap <- gets defMap
+    case matchSatClampedEq dmap args of
+      Just (_, _, False, _) -> do
+          yf <- liftIO Y.mkFalse
+          return (yf, YBool)
+      Just (orig_x, v, True, remArgs) -> do
+          (yx, ty_x) <- convAExpr2YExpr_Force False orig_x
+          let sw = case ty_x of
+                     YBits w -> w
+                     _       -> internalError ("convPrim2YExpr: PrimBAnd clamp: " ++ show ty_x)
+          yv <- liftIO $ Y.mkBVConstantFromInteger sw v
+          yeq <- liftIO $ Y.mkEq yx yv
+          if null remArgs
+            then return (yeq, YBool)
+            else do
+              (yrest, _) <- convPrim2YExpr mty PrimBAnd i rt remArgs
+              yres <- liftIO $ Y.mkAnd [yeq, yrest]
+              return (yres, YBool)
+      Nothing -> doBinManyPrim_BoolBool Y.mkAnd args
 convPrim2YExpr _ PrimBNot _ _ args = doUnPrim_BoolBool Y.mkNot args
 
 -- Bit arguments, Bool result
-convPrim2YExpr _ PrimULE  _ _ args = doBinPrim_BitsBool Y.mkBVLe args
-convPrim2YExpr _ PrimULT  _ _ args = doBinPrim_BitsBool Y.mkBVLt args
+convPrim2YExpr _ PrimULE  _ _ args = do
+    dmap <- gets defMap
+    case matchSatZeroExtCmp dmap PrimULE args of
+      Just (orig_x, v, swapped) -> do
+          (yx, ty_x) <- convAExpr2YExpr_Force False orig_x
+          let sw = case ty_x of
+                     YBits w -> w
+                     _       -> internalError ("convPrim2YExpr: PrimULE zeroExt: " ++ show ty_x)
+          yv <- liftIO $ Y.mkBVConstantFromInteger sw v
+          yres <- liftIO $ if swapped then Y.mkBVLe yv yx else Y.mkBVLe yx yv
+          return (yres, YBool)
+      Nothing -> doBinPrim_BitsBool Y.mkBVLe args
+convPrim2YExpr _ PrimULT  _ _ args = do
+    dmap <- gets defMap
+    case matchSatZeroExtCmp dmap PrimULT args of
+      Just (orig_x, v, swapped) -> do
+          (yx, ty_x) <- convAExpr2YExpr_Force False orig_x
+          let sw = case ty_x of
+                     YBits w -> w
+                     _       -> internalError ("convPrim2YExpr: PrimULT zeroExt: " ++ show ty_x)
+          yv <- liftIO $ Y.mkBVConstantFromInteger sw v
+          yres <- liftIO $ if swapped then Y.mkBVLt yv yx else Y.mkBVLt yx yv
+          return (yres, YBool)
+      Nothing -> doBinPrim_BitsBool Y.mkBVLt args
 convPrim2YExpr _ PrimSLE  _ _ args = doBinPrim_BitsBool Y.mkBVSle args
 convPrim2YExpr _ PrimSLT  _ _ args = doBinPrim_BitsBool Y.mkBVSlt args
 

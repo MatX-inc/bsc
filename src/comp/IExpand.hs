@@ -3494,8 +3494,12 @@ evalStaticOp' doUH doBK doUndet e resultType handler = do
     -- of the forced method application lives in lzApplied's heap cell)
     ICon _ (ICLazyPack { lzApplied = a }) ->
       addPredG p $ evalStaticOp' doUH doBK doUndet a resultType handler
-    ICon _ (ICLazyUnpack { lzApplied = a }) ->
-      addPredG p $ evalStaticOp' doUH doBK doUndet a resultType handler
+    ICon i (ICLazyUnpack { lzTa = ta, lzApplied = a })
+      | isSymLenVecIType ta -> do
+          sd <- getSizeDomain
+          errG (sizePolyUnsupported (getPosition i) SPRDynIndexSymLen (sdParams sd))
+      | otherwise ->
+          addPredG p $ evalStaticOp' doUH doBK doUndet a resultType handler
 
     -- found dynamic expression
     IAps f@(ICon _ (ICPrim _ PrimIf)) [t] [cnd, thn, els] -> do
@@ -4937,18 +4941,7 @@ conAp' sel_i sel_c@(ICPrim _ PrimArrayDynSelect) _
             -- When the index originated from a static size-derived Integer
             -- (e.g. tbl[valueOf(w)]), preserve its bounds check as a module
             -- SizeReq instead of silently returning an unspecified value.
-            case idx_whnf of
-              ICon idx_id (ICSize { iSizeVal = sz }) -> do
-                  let (lo, hi) = Array.bounds arr
-                      pos = let ip = getPosition idx_id
-                            in  if ip /= noPosition then ip else getPosition sel_i
-                  sd <- getSizeDomain
-                  case evalItv sd sz of
-                    Itv (Just sLo) (Just sHi) | sLo >= lo && sHi <= hi -> return ()
-                    _ -> do
-                        recordSizeReqG (SizeReq sz (SizeConst lo) pos SRExtractBounds)
-                        recordSizeReqG (SizeReq (SizeConst hi) sz pos SRExtractBounds)
-              _ -> return ()
+            recordSymDynIdxBounds (getPosition sel_i) sz_t (Array.bounds arr) idx_whnf
             -- check if they're all the same
             -- (this will also convert selection from 1-element arrays
             -- into a simple PrimIf)
@@ -4958,13 +4951,13 @@ conAp' sel_i sel_c@(ICPrim _ PrimArrayDynSelect) _
                            (c:cs) -> all (eqFn c) cs
                            _ -> internalError ("doDynSel: empty array")
             if all_eq
-              then let (ArrayCell ptr ref) = head cells
-                       elem_e = IRefT elem_ty ptr S.empty ref
-                       -- still need to check the bounds
-                       sel_pos = getPosition sel_i
-                       res_e = mkDynSelBoundsCheck sel_pos idx_sz
+              then do let (ArrayCell ptr ref) = head cells
+                          elem_e = IRefT elem_ty ptr S.empty ref
+                          -- still need to check the bounds
+                          sel_pos = getPosition sel_i
+                      res_e <- mkDynSelBoundsCheckM sel_pos idx_sz
                                    (Array.bounds arr) idx_e' elem_ty elem_e
-                   in  evalAp "DynSel1" res_e as'
+                      evalAp "DynSel1" res_e as'
               else do
                 -- apply the elements to as' and eval
                 let mapFn (ArrayCell ptr ref) = do
@@ -5012,39 +5005,74 @@ conAp' sel_i sel_c@(ICPrim _ PrimArrayDynSelect) _
                          [_, ITNum upd_idx_sz]
                          [upd_arr_e, upd_idx_e, upd_val_e]) = do
         -- Construct the result from expanding out PrimArrayDynUpdate:
-        --    if (sel_idx == upd_idx) then upd_val else orig_arr[sel_idx]
+        --    if (in_bounds && sel_idx == upd_idx) then upd_val else orig_arr[sel_idx]
+        -- Requiring sel_idx to be in bounds prevents forwarding when both the
+        -- update index and selection index are out of range (including when both
+        -- saturated to the same out-of-range sentinel).
         (P p0 res0) <- evalStaticOp upd_arr_e elem_ty handleDynSel
         let mkExtend in_sz out_sz e =
                 let k = out_sz - in_sz
                     ts = [ITNum k, ITNum in_sz, ITNum out_sz]
                 in  IAps icPrimZeroExt ts [e]
             eq_e = let (max_sz, e1, e2)
-                         | idx_sz > upd_idx_sz = (idx_sz, idx_e, mkExtend upd_idx_sz idx_sz upd_idx_e)
-                         | idx_sz < upd_idx_sz = (upd_idx_sz, mkExtend idx_sz upd_idx_sz idx_e, upd_idx_e)
-                         | otherwise           =  (upd_idx_sz, idx_e, upd_idx_e)
+                         | idx_sz > upd_idx_sz = (idx_sz, idx_e', mkExtend upd_idx_sz idx_sz upd_idx_e)
+                         | idx_sz < upd_idx_sz = (upd_idx_sz, mkExtend idx_sz upd_idx_sz idx_e', upd_idx_e)
+                         | otherwise           = (upd_idx_sz, idx_e', upd_idx_e)
                    in  iePrimEQ (ITNum max_sz) e1 e2
-            if_e = ieIf elem_ty eq_e upd_val_e res0
-        addPredG p0 $ evalAp "array-select-update" if_e as'
+        inBnds <- mkDynArrInBounds (getPosition sel_i) idx_sz idx_e' upd_arr_e
+        case inBnds of
+          Right False -> addPredG p0 $ evalAp "array-select-update-oob" res0 as'
+          Right True  -> addPredG p0 $ evalAp "array-select-update" (ieIf elem_ty eq_e upd_val_e res0) as'
+          Left ibe    -> addPredG p0 $ evalAp "array-select-update" (ieIf elem_ty (ibe `ieAnd` eq_e) upd_val_e res0) as'
       handleDynSel arr_e' = do
         arr_e'' <- unheapAll arr_e'
         internalError ("doDynSel: array: " ++ ppReadable arr_e'')
   -- arr_e should only be an array or dyn-sel of an array,
   -- but we use evalStaticOp to avoid duplicating code
-  evalStaticOp arr_e elem_ty handleDynSel
+  let selPos = dynIdxPos idx_e arr_e sel_i
+  (arr_e', P p_arr arr_whnf) <- evalUH arr_e
+  case arr_whnf of
+    ICon _ (ICLazyUnpack { lzTa = ta }) | isSymLenVecIType ta -> do
+        sd <- getSizeDomain
+        errG (sizePolyUnsupported selPos SPRDynIndexSymLen (sdParams sd))
+    _ -> addPredG p_arr $ evalStaticOp arr_e' elem_ty handleDynSel
 
--- Dynamic array select with a symbolic index width (Bit#(w)) or symbolic
--- vector length (TLog#(n)) is not currently supported on size-parameterized
--- modules; report G0143 at the select position.
-conAp' sel_i (ICPrim _ PrimArrayDynSelect) _
-           (T _: T idx_sz: E arr_e: E idx_e: _) = do
-  let pos = case filter (/= noPosition) [getIExprPosition idx_e, getIExprPosition arr_e, getPosition sel_i] of
-              (p:_) -> p
-              []    -> noPosition
-      reason = case idx_sz of
-                 ITAp (ITCon op _ _) _ | op == idTLog -> SPRDynIndexSymLen
-                 _                                    -> SPRDynIndexSymWidth
-  sd <- getSizeDomain
-  errG (sizePolyUnsupported pos reason (sdParams sd))
+-- Dynamic array select with a symbolic index width (Bit#(w)):
+-- saturate the index into concrete Bit#(k_sat) (k_sat = log2 (hi_b + 2), with
+-- sentinel hi_b + 1 for out-of-range indices) and re-enter the concrete ITNum
+-- arm above so out-of-range reads naturally hit the default unspecified arm,
+-- out-of-range Actions are no-ops, and suspended updates check bounds before
+-- forwarding.
+conAp' sel_i sel_c@(ICPrim _ PrimArrayDynSelect) _
+           (T elem_ty: T sz_t: E arr_e: E idx_e: as') = do
+  (idx_e', P p_idx idx_whnf) <- evalUH idx_e
+  let pos = dynIdxPos idx_e arr_e sel_i
+  (arr_e', P p_arr arr_whnf) <- evalUH arr_e
+  br <- findArrayBounds arr_whnf
+  addPredG (pConj p_idx p_arr) $ case br of
+    ABUndet ->
+        doBuildUndefined elem_ty pos (undefKindToInteger UDontCare) as'
+    ABSymLen -> do
+        sd <- getSizeDomain
+        errG (sizePolyUnsupported pos SPRDynIndexSymLen (sdParams sd))
+    ABConcrete bnds@(lo_b, hi_b) ->
+        let n = hi_b - lo_b + 1
+        in  if n <= 0
+            then doBuildUndefined elem_ty pos (undefKindToInteger UDontCare) as'
+            else case idx_e' of
+              ICon _ (ICInt { iVal = IntLit { ilValue = idx_n } }) ->
+                  let k_sat = log2 (hi_b + 2)
+                      sat_n = if idx_n < lo_b || idx_n > hi_b then hi_b + 1 else idx_n
+                      lit_sat = iMkLitAt pos (aitBit (ITNum k_sat)) sat_n
+                      sel_sat = IAps (ICon sel_i sel_c) [elem_ty, ITNum k_sat] [arr_e', lit_sat]
+                  in  evalAp "DynSel sym const" sel_sat as'
+              _ -> do
+                  recordSymDynIdxBounds pos sz_t bnds idx_whnf
+                  (k_sat, idx_sat) <- normalizeSymDynIdx "dyn-sel" pos sz_t bnds idx_e'
+                  let sel_sat = IAps (ICon sel_i sel_c) [elem_ty, ITNum k_sat] [arr_e', idx_sat]
+                  evalAp "DynSel sym" sel_sat as'
+    ABUnknown ->
+        nfError "primArrayDynSelect" (IAps (ICon sel_i sel_c) [elem_ty, sz_t] [arr_e', idx_e'])
 
 conAp' i (ICPrim _ PrimArrayDynUpdate) f
            as@(T _: T (ITNum _): E _: E _: E _: as') = do
@@ -5053,18 +5081,41 @@ conAp' i (ICPrim _ PrimArrayDynUpdate) f
       internalError ("conAp' PrimArrayDynUpdate: " ++ ppReadable as')
   bldApUH' "DynUpd" f as
 
--- Dynamic array update with a symbolic index width (Bit#(w)) or symbolic
--- vector length is rejected with G0143 alongside PrimArrayDynSelect.
-conAp' i (ICPrim _ PrimArrayDynUpdate) _
-           (T _: T idx_sz: E arr_e: E idx_e: E _: _) = do
-  let pos = case filter (/= noPosition) [getIExprPosition idx_e, getIExprPosition arr_e, getPosition i] of
-              (p:_) -> p
-              []    -> noPosition
-      reason = case idx_sz of
-                 ITAp (ITCon op _ _) _ | op == idTLog -> SPRDynIndexSymLen
-                 _                                    -> SPRDynIndexSymWidth
-  sd <- getSizeDomain
-  errG (sizePolyUnsupported pos reason (sdParams sd))
+-- Dynamic array update with a symbolic index width (Bit#(w)):
+-- saturate the index into concrete Bit#(k_sat) (with sentinel hi_b + 1 for
+-- out-of-range indices) and emit a single concrete-width PrimArrayDynUpdate
+-- without distributing over or wrapping the array in a conditional, keeping
+-- chained updates linear and preserving writes on dynamically selected rows.
+conAp' i (ICPrim _ PrimArrayDynUpdate) f
+           (T elem_t: T sz_t: E arr_e: E idx_e: E val_e: as') = do
+  when (not (null as')) $
+      internalError ("conAp' PrimArrayDynUpdate: " ++ ppReadable as')
+  (idx_e', P p_idx idx_whnf) <- evalUH idx_e
+  let pos = dynIdxPos idx_e arr_e i
+  (arr_e', P p_arr arr_whnf) <- evalUH arr_e
+  br <- findArrayBounds arr_whnf
+  addPredG (pConj p_idx p_arr) $ case br of
+    ABUndet -> return (pExpr arr_e')
+    ABSymLen -> do
+        sd <- getSizeDomain
+        errG (sizePolyUnsupported pos SPRDynIndexSymLen (sdParams sd))
+    ABConcrete bnds@(lo_b, hi_b) ->
+        let n = hi_b - lo_b + 1
+        in  if n <= 0
+            then return (pExpr arr_e')
+            else case idx_e' of
+              ICon _ (ICInt { iVal = IntLit { ilValue = idx_n } }) ->
+                  if idx_n < lo_b || idx_n > hi_b
+                    then return (pExpr arr_e')
+                    else let k_sat = log2 (hi_b + 2)
+                             lit_sat = iMkLitAt pos (aitBit (ITNum k_sat)) idx_n
+                         in  eval1 (IAps f [elem_t, ITNum k_sat] [arr_e', lit_sat, val_e])
+              _ -> do
+                  recordSymDynIdxBounds pos sz_t bnds idx_whnf
+                  (k_sat, idx_sat) <- normalizeSymDynIdx "dyn-upd" pos sz_t bnds idx_e'
+                  eval1 (IAps f [elem_t, ITNum k_sat] [arr_e', idx_sat, val_e])
+    ABUnknown ->
+        nfError "primArrayDynUpdate" (IAps f [elem_t, sz_t] [arr_e', idx_e', val_e])
 
 -- assuming any remaining primitives are non-strict
 conAp' _ ic@(ICPrim { }) f as = do
@@ -5337,16 +5388,26 @@ doArraySelect f (T elem_t : E arr_e : E idx_e : as) = do
                 let upd_idx_t = aitBit (ITNum upd_idx_sz)
                     idx_bits_e = ICon idx_i (idx_ic { iConType = upd_idx_t })
                     eq_e = iePrimEQ (ITNum upd_idx_sz) upd_idx_e idx_bits_e
-                    if_e = ieIf elem_t eq_e upd_val_e res0
                 -- despite the name, this is actually 1 greater than the max
                 let max_upd_idx = 2 ^ upd_idx_sz
-                    res = if (max_upd_idx > index) then if_e else res0
+                inBnds <- mkStaticArrInBounds (getPosition idx_i) index upd_arr_e
+                let res = case inBnds of
+                            _ | max_upd_idx <= index -> res0
+                            Right False              -> res0
+                            Left cnd                 -> ieIf elem_t (cnd `ieAnd` eq_e) upd_val_e res0
+                            Right True               -> ieIf elem_t eq_e upd_val_e res0
                 addPredG (pConj p0 p) $ evalAp "array-select-update" res as
             handleArraySelect arr_e' = do
                 --traceM("Select: " ++ show arr_e')
                 nfError "primArraySelect" $
                     mkAp f [T elem_t, E arr_e', E idx_e']
-        addPredG p $ evalStaticOp arr_e elem_t handleArraySelect
+        let selPos = dynIdxPos idx_e arr_e idx_i
+        (arr_e', P p_arr arr_whnf) <- evalUH arr_e
+        case arr_whnf of
+          ICon _ (ICLazyUnpack { lzTa = ta }) | isSymLenVecIType ta -> do
+              sd <- getSizeDomain
+              errG (sizePolyUnsupported selPos SPRDynIndexSymLen (sdParams sd))
+          _ -> addPredG (pConj p p_arr) $ evalStaticOp arr_e' elem_t handleArraySelect
     _ -> internalError ("IExpand.doArraySelect: index: " ++ ppReadable idx_e')
 
 doArraySelect f as = internalError("IExpand.doArraySelect : " ++ ppReadable f ++ ppReadable as)
@@ -5797,11 +5858,11 @@ improveDynSel ic idx_e idx_sz arr_i arr_ty arr_bounds elem_es =
       all_eq = all (== elems_head) elems_tail
   in
     if all_eq
-    then -- still need to check the bounds
+    then do -- still need to check the bounds
          let sel_pos = getIExprPosition ic
-             res_e = mkDynSelBoundsCheck sel_pos idx_sz arr_bounds
-                         idx_e elem_ty elems_head
-         in  return (res_e, True)
+         res_e <- mkDynSelBoundsCheckM sel_pos idx_sz arr_bounds
+                      idx_e elem_ty elems_head
+         return (res_e, True)
     else
       case elems_head of
         -- improveIf handles ICLazyArray, but we don't want to do that here
@@ -5834,18 +5895,21 @@ improveDynSel ic idx_e idx_sz arr_i arr_ty arr_bounds elem_es =
           return (e', False)
 
 -- shared func for creating the code for an array selection bounds check
-mkDynSelBoundsCheck :: Position -> Integer -> (Integer, Integer) ->
-                       HExpr -> IType -> HExpr -> HExpr
-mkDynSelBoundsCheck sel_pos idx_sz arr_bounds idx_e elem_ty elem_e =
+mkDynSelBoundsCheckM :: Position -> Integer -> (Integer, Integer) ->
+                        HExpr -> IType -> HExpr -> G HExpr
+mkDynSelBoundsCheckM sel_pos idx_sz arr_bounds idx_e elem_ty elem_e =
   let sz_t = ITNum idx_sz
       max_idx = (2 ^ idx_sz) - 1
       last_elem_idx = snd arr_bounds
       range_e = let lit = iMkLitAt sel_pos (aitBit sz_t) last_elem_idx
                 in  iePrimULE sz_t idx_e lit
-      undet_e = icUndetAt sel_pos elem_ty UDontCare
   in  if (max_idx <= last_elem_idx)
-      then elem_e
-      else ieIf elem_ty range_e elem_e undet_e
+      then return elem_e
+      else if isStaticOnlyElabType elem_ty
+      then return (ieIf elem_ty range_e elem_e (icUndetAt sel_pos elem_ty UDontCare))
+      else do
+        P _ undet_e <- doBuildUndefined elem_ty sel_pos (undefKindToInteger UDontCare) []
+        return (ieIf elem_ty range_e elem_e undet_e)
 
 
 -- start trying to short-circuit and
@@ -6749,6 +6813,334 @@ isStaticOnlyElabType t =
           i == idInout || i == idInout_ ||
           i == idList || i == idPosition || i == idType
       _ -> False
+
+-- Record SRArrayBounds requirements when a dynamic array index originates
+-- from a symbolic size-derived Integer (e.g. tbl[valueOf(w)]), respecting both
+-- the current branch SizeDomain and unsigned Bit#(w) encoding for negative values.
+recordSymDynIdxBounds :: Position -> IType -> (Integer, Integer) -> HExpr -> G ()
+recordSymDynIdxBounds fallbackPos sz_t (lo, hi) (ICon idx_id (ICSize { iSizeVal = sz })) = do
+    let pos = let ip = getPosition idx_id
+              in  if ip /= noPosition then ip else fallbackPos
+    sd <- getBranchSizeDomain
+    let Itv mLo mHi = evalItv sd sz
+        nonNeg = maybe False (>= 0) mLo
+        recRange = do
+          unless (maybe False (>= lo) mLo) $
+              recordSizeReqG (SizeReq sz (SizeConst lo) pos SRArrayBounds)
+          unless (maybe False (<= hi) mHi) $
+              recordSizeReqG (SizeReq (SizeConst hi) sz pos SRArrayBounds)
+    case (lo, sz_t) of
+      (0, ITNum k)
+        | k >= 0 && k <= 62 && (2 ^ k - 1) <= hi -> return ()
+        | nonNeg || k > 62 || (k >= 1 && hi < 2 ^ (k - 1)) -> recRange
+        | k >= 1 ->
+            -- Negative Integer values in Bit#(k) encode as (sz mod 2^k) >= 2^(k-1);
+            -- check the unsigned encoded value directly when 2^(k-1) <= hi < 2^k - 1.
+            let enc = sizeIDiv IMod sz (SizeConst (2 ^ k))
+                Itv _ eHi = evalItv sd enc
+            in  unless (maybe False (<= hi) eHi) $
+                    recordSizeReqG (SizeReq (SizeConst hi) enc pos SRArrayBounds)
+        | otherwise -> return ()
+      (0, _) ->
+        let mWItv = fmap (evalItv sd) (iTypeToSizeExpr sz_t)
+        in  case mWItv of
+              Just (Itv _ (Just wHi)) | wHi >= 0 && wHi <= 62 && (2 ^ wHi - 1) <= hi ->
+                  return ()
+              _ | nonNeg ->
+                  unless (maybe False (<= hi) mHi) $
+                      recordSizeReqG (SizeReq (SizeConst hi) sz pos SRArrayBounds)
+              Just (Itv (Just wLo) _) | wLo > 62 || (wLo >= 1 && hi < 2 ^ (wLo - 1)) ->
+                  recRange
+              _ ->
+                  -- Negative sz at a potentially narrow symbolic width can legally
+                  -- wrap into [0, hi]; avoid emitting a spurious sz >= 0 restriction.
+                  return ()
+      _ -> recRange
+recordSymDynIdxBounds _ _ _ _ = return ()
+
+isSymLenVecIType :: IType -> Bool
+isSymLenVecIType (ITAp (ITAp (ITCon c _ _) lenTy) _)
+    | qualEq c idVector || qualEq c idListN =
+        case lenTy of
+          ITNum _ -> False
+          _       -> isJust (iTypeToSizeExpr lenTy)
+isSymLenVecIType _ = False
+
+data ArrayBoundsRes
+    = ABConcrete (Integer, Integer)
+    | ABUndet
+    | ABSymLen
+    | ABUnknown
+    deriving (Eq)
+
+mergeArrayBounds :: ArrayBoundsRes -> ArrayBoundsRes -> ArrayBoundsRes
+mergeArrayBounds ABSymLen _ = ABSymLen
+mergeArrayBounds _ ABSymLen = ABSymLen
+mergeArrayBounds ABUndet b = b
+mergeArrayBounds a ABUndet = a
+mergeArrayBounds (ABConcrete (l1, h1)) (ABConcrete (l2, h2)) =
+    ABConcrete (min l1 l2, max h1 h2)
+mergeArrayBounds _ _ = ABUnknown
+
+-- Inspect all concrete ICLazyArray leaves of an array expression (including
+-- both arms of PrimIf, PrimCase, suspended updates, held coercions, and
+-- dynamically selected rows) and return their combined (min lo, max hi) bounds.
+findArrayBounds :: HExpr -> G ArrayBoundsRes
+findArrayBounds (ICon _ (ICLazyArray _ arr _)) = return (ABConcrete (Array.bounds arr))
+findArrayBounds (ICon _ (ICUndet {})) = return ABUndet
+findArrayBounds (ICon _ (ICLazyPack { lzApplied = a })) = do
+    (_, P _ a') <- evalUH a
+    findArrayBounds a'
+findArrayBounds (ICon _ (ICLazyUnpack { lzTa = ta, lzApplied = a }))
+    | isSymLenVecIType ta = return ABSymLen
+    | otherwise = do
+        (_, P _ a') <- evalUH a
+        findArrayBounds a'
+findArrayBounds (IAps (ICon _ (ICPrim _ PrimArrayDynUpdate)) _ [inner, _, _]) = do
+    (_, P _ inner') <- evalUH inner
+    findArrayBounds inner'
+findArrayBounds (IAps (ICon _ (ICPrim _ PrimSetSelPosition)) _ [_, inner]) = do
+    (_, P _ inner') <- evalUH inner
+    findArrayBounds inner'
+findArrayBounds (IAps (ICon _ (ICPrim _ PrimIf)) _ [_, thn, els]) = do
+    (_, P _ thn') <- evalUH thn
+    (_, P _ els') <- evalUH els
+    bt <- findArrayBounds thn'
+    be <- findArrayBounds els'
+    return (mergeArrayBounds bt be)
+findArrayBounds (IAps (ICon _ (ICPrim _ PrimCase)) _ (_ : dflt : ces)) = do
+    (_, P _ dflt') <- evalUH dflt
+    bd <- findArrayBounds dflt'
+    bs <- mapM (\(_, e) -> do (_, P _ e') <- evalUH e; findArrayBounds e') (makePairs ces)
+    return (foldl' mergeArrayBounds bd bs)
+findArrayBounds (IAps (ICon _ (ICPrim _ PrimArrayDynSelect)) _ [outer, _]) = do
+    (_, P _ outer') <- evalUH outer
+    findElemArrayBounds outer'
+findArrayBounds _ = return ABUnknown
+
+findElemArrayBounds :: HExpr -> G ArrayBoundsRes
+findElemArrayBounds (ICon _ (ICLazyArray arr_ty arr _)) =
+    case arr_ty of
+      ITAp _ elem_ty -> do
+          let cells = Array.elems arr
+              elemBound (ArrayCell ptr ref) = do
+                (_, P _ e') <- evalUH (IRefT elem_ty ptr S.empty ref)
+                findArrayBounds e'
+          bs <- mapM elemBound cells
+          return (foldl' mergeArrayBounds ABUndet bs)
+      _ -> return ABUnknown
+findElemArrayBounds (ICon _ (ICUndet {})) = return ABUndet
+findElemArrayBounds (ICon _ (ICLazyPack { lzApplied = a })) = do
+    (_, P _ a') <- evalUH a
+    findElemArrayBounds a'
+findElemArrayBounds (ICon _ (ICLazyUnpack { lzTa = ta, lzApplied = a }))
+    | isSymLenVecIType ta = return ABSymLen
+    | otherwise = do
+        (_, P _ a') <- evalUH a
+        findElemArrayBounds a'
+findElemArrayBounds (IAps (ICon _ (ICPrim _ PrimArrayDynUpdate)) _ [inner, _, _]) = do
+    (_, P _ inner') <- evalUH inner
+    findElemArrayBounds inner'
+findElemArrayBounds (IAps (ICon _ (ICPrim _ PrimSetSelPosition)) _ [_, inner]) = do
+    (_, P _ inner') <- evalUH inner
+    findElemArrayBounds inner'
+findElemArrayBounds (IAps (ICon _ (ICPrim _ PrimIf)) _ [_, thn, els]) = do
+    (_, P _ thn') <- evalUH thn
+    (_, P _ els') <- evalUH els
+    bt <- findElemArrayBounds thn'
+    be <- findElemArrayBounds els'
+    return (mergeArrayBounds bt be)
+findElemArrayBounds (IAps (ICon _ (ICPrim _ PrimCase)) _ (_ : dflt : ces)) = do
+    (_, P _ dflt') <- evalUH dflt
+    bd <- findElemArrayBounds dflt'
+    bs <- mapM (\(_, e) -> do (_, P _ e') <- evalUH e; findElemArrayBounds e') (makePairs ces)
+    return (foldl' mergeArrayBounds bd bs)
+findElemArrayBounds (IAps (ICon _ (ICPrim _ PrimArrayDynSelect)) _ [outer, _]) = do
+    (_, P _ outer') <- evalUH outer
+    findElemArrayBounds outer'
+findElemArrayBounds _ = return ABUnknown
+
+boundsToBoolE :: Either HExpr Bool -> HExpr
+boundsToBoolE (Right True)  = iTrue
+boundsToBoolE (Right False) = iFalse
+boundsToBoolE (Left e)      = e
+
+combineBoundsIf :: HExpr -> Either HExpr Bool -> Either HExpr Bool -> Either HExpr Bool
+combineBoundsIf _ r1 r2 | r1 == r2 = r1
+combineBoundsIf cnd r1 r2 = Left (ieIf itBit1 cnd (boundsToBoolE r1) (boundsToBoolE r2))
+
+combineBoundsAnd :: Either HExpr Bool -> Either HExpr Bool -> Either HExpr Bool
+combineBoundsAnd (Right False) _ = Right False
+combineBoundsAnd _ (Right False) = Right False
+combineBoundsAnd (Right True)  r = r
+combineBoundsAnd r (Right True)  = r
+combineBoundsAnd (Left e1) (Left e2) = Left (e1 `ieAnd` e2)
+
+combineBoundsCase :: HExpr -> IType -> HExpr -> Either HExpr Bool ->
+                     [HExpr] -> [Either HExpr Bool] -> Either HExpr Bool
+combineBoundsCase ic sel_sz_t sel rd pats rs
+    | all (== rd) rs = rd
+    | otherwise =
+        let ces' = concatMap (\(pat, r) -> [pat, boundsToBoolE r]) (zip pats rs)
+        in  Left (IAps ic [sel_sz_t, itBit1] (sel : boundsToBoolE rd : ces'))
+
+checkDynBnds :: Position -> Integer -> HExpr -> (Integer, Integer) -> Either HExpr Bool
+checkDynBnds pos idx_sz idx_e (lo_b, hi_b)
+    | hi_b < lo_b        = Right False
+    | max_idx <= hi_b    = Right True
+    | otherwise          = Left (iePrimULE (ITNum idx_sz) idx_e (iMkLitAt pos (aitBit (ITNum idx_sz)) hi_b))
+  where
+    max_idx = (2 ^ idx_sz) - 1
+
+-- Evaluate an in-bounds predicate on every concrete ICLazyArray leaf of `arr_e`,
+-- preserving per-branch and per-row bounds across PrimIf, PrimCase, and
+-- PrimArrayDynSelect (including ragged multi-dimensional arrays).
+mkArrInBoundsWith :: Position -> ((Integer, Integer) -> Either HExpr Bool) ->
+                     HExpr -> G (Either HExpr Bool)
+mkArrInBoundsWith pos checkBnds arr_e = do
+    (_, P _ arr_whnf) <- evalUH arr_e
+    go arr_whnf
+  where
+    go (ICon _ (ICLazyArray _ arr _)) = return (checkBnds (Array.bounds arr))
+    go (ICon _ (ICUndet {})) = return (Right False)
+    go (ICon _ (ICLazyPack { lzApplied = a })) = mkArrInBoundsWith pos checkBnds a
+    go (ICon _ (ICLazyUnpack { lzApplied = a })) = mkArrInBoundsWith pos checkBnds a
+    go (IAps (ICon _ (ICPrim _ PrimArrayDynUpdate)) _ [inner, _, _]) =
+        mkArrInBoundsWith pos checkBnds inner
+    go (IAps (ICon _ (ICPrim _ PrimSetSelPosition)) _ [_, inner]) =
+        mkArrInBoundsWith pos checkBnds inner
+    go (IAps (ICon _ (ICPrim _ PrimIf)) _ [cnd, thn, els]) = do
+        rt <- mkArrInBoundsWith pos checkBnds thn
+        re <- mkArrInBoundsWith pos checkBnds els
+        return (combineBoundsIf cnd rt re)
+    go (IAps ic@(ICon _ (ICPrim _ PrimCase)) [sel_sz_t, _] (sel : dflt : ces)) = do
+        rd <- mkArrInBoundsWith pos checkBnds dflt
+        let pairs = makePairs ces
+        rs <- mapM (\(_, e) -> mkArrInBoundsWith pos checkBnds e) pairs
+        return (combineBoundsCase ic sel_sz_t sel rd (map fst pairs) rs)
+    go (IAps sel_ic@(ICon _ (ICPrim _ PrimArrayDynSelect)) [_, ITNum outer_sz] [outer_e, outer_idx]) =
+        mkElemInBoundsWith pos sel_ic outer_sz outer_idx (mkArrInBoundsWith pos checkBnds) outer_e
+    go _ = return (Right True)
+
+-- Apply `elemFn` to the selected element `outer_e[outer_idx]`, producing a
+-- per-element bounds predicate guarded by `outer_idx` being in range of `outer_e`.
+mkElemInBoundsWith :: Position -> HExpr -> Integer -> HExpr ->
+                      (HExpr -> G (Either HExpr Bool)) -> HExpr -> G (Either HExpr Bool)
+mkElemInBoundsWith pos sel_ic outer_sz outer_idx elemFn outer_e = do
+    (_, P _ outer_whnf) <- evalUH outer_e
+    go outer_whnf
+  where
+    go (ICon arr_i (ICLazyArray arr_ty outer_arr _)) = do
+        let outer_bnds@(o_lo, o_hi) = Array.bounds outer_arr
+        if o_hi < o_lo
+          then return (Right False)
+          else case arr_ty of
+            ITAp _ elem_ty -> do
+              (_, P _ idx_w) <- evalUH outer_idx
+              case idx_w of
+                ICon _ (ICInt { iVal = IntLit { ilValue = k } }) ->
+                    if iArrayInRange outer_arr k
+                      then let (ArrayCell ptr ref) = outer_arr Array.! k
+                           in  elemFn (IRefT elem_ty ptr S.empty ref)
+                      else return (Right False)
+                _ -> do
+                  let cells = Array.elems outer_arr
+                      evalCell (ArrayCell ptr ref) = elemFn (IRefT elem_ty ptr S.empty ref)
+                  rs <- mapM evalCell cells
+                  let outer_in = checkDynBnds pos outer_sz outer_idx outer_bnds
+                  case rs of
+                    [] -> return (Right False)
+                    (r0 : rest)
+                      | all (== r0) rest -> return r0
+                      | otherwise -> do
+                          let mkCell r = do
+                                ref_e <- toHeapCon "arr-in-bnds" itBit1 (boundsToBoolE r) Nothing
+                                case ref_e of
+                                  IRefT _ ref_p _ ref_r -> return (ArrayCell ref_p ref_r)
+                                  _ -> internalError ("mkElemInBoundsWith: expected IRefT: " ++ ppReadable ref_e)
+                          cells' <- mapM mkCell rs
+                          let bnds_arr = ICon arr_i (ICLazyArray (ITAp itPrimArray itBit1)
+                                                                 (Array.listArray outer_bnds cells') Nothing)
+                              sel_e = IAps sel_ic [itBit1, ITNum outer_sz] [bnds_arr, outer_idx]
+                          return $ case outer_in of
+                            Right False -> Right False
+                            Right True  -> Left sel_e
+                            Left oib    -> Left (ieIf itBit1 oib sel_e iFalse)
+            _ -> return (Right True)
+    go (ICon _ (ICUndet {})) = return (Right False)
+    go (ICon _ (ICLazyPack { lzApplied = a })) =
+        mkElemInBoundsWith pos sel_ic outer_sz outer_idx elemFn a
+    go (ICon _ (ICLazyUnpack { lzApplied = a })) =
+        mkElemInBoundsWith pos sel_ic outer_sz outer_idx elemFn a
+    go (IAps (ICon _ (ICPrim _ PrimSetSelPosition)) _ [_, inner]) =
+        mkElemInBoundsWith pos sel_ic outer_sz outer_idx elemFn inner
+    go (IAps (ICon _ (ICPrim _ PrimIf)) _ [cnd, thn, els]) = do
+        rt <- mkElemInBoundsWith pos sel_ic outer_sz outer_idx elemFn thn
+        re <- mkElemInBoundsWith pos sel_ic outer_sz outer_idx elemFn els
+        return (combineBoundsIf cnd rt re)
+    go (IAps ic@(ICon _ (ICPrim _ PrimCase)) [sel_sz_t, _] (sel : dflt : ces)) = do
+        rd <- mkElemInBoundsWith pos sel_ic outer_sz outer_idx elemFn dflt
+        let pairs = makePairs ces
+        rs <- mapM (\(_, e) -> mkElemInBoundsWith pos sel_ic outer_sz outer_idx elemFn e) pairs
+        return (combineBoundsCase ic sel_sz_t sel rd (map fst pairs) rs)
+    go (IAps (ICon _ (ICPrim _ PrimArrayDynUpdate)) [_, ITNum u_sz] [inner_outer, u_idx, u_row]) = do
+        r_row <- elemFn u_row
+        r_old <- mkElemInBoundsWith pos sel_ic outer_sz outer_idx elemFn inner_outer
+        r_oin <- mkArrInBoundsWith pos (checkDynBnds pos outer_sz outer_idx) inner_outer
+        let mkExt in_sz out_sz e =
+                IAps icPrimZeroExt [ITNum (out_sz - in_sz), ITNum in_sz, ITNum out_sz] [e]
+            eq_e = let (max_sz, e1, e2)
+                         | outer_sz > u_sz = (outer_sz, outer_idx, mkExt u_sz outer_sz u_idx)
+                         | outer_sz < u_sz = (u_sz, mkExt outer_sz u_sz outer_idx, u_idx)
+                         | otherwise       = (u_sz, outer_idx, u_idx)
+                   in  iePrimEQ (ITNum max_sz) e1 e2
+        return $ case combineBoundsAnd r_oin (Left eq_e) of
+          Right False -> r_old
+          Right True  -> r_row
+          Left cnd    -> combineBoundsIf cnd r_row r_old
+    go (IAps sel2_ic@(ICon _ (ICPrim _ PrimArrayDynSelect)) [_, ITNum outer2_sz] [outer2_e, outer2_idx]) =
+        mkElemInBoundsWith pos sel2_ic outer2_sz outer2_idx
+            (mkElemInBoundsWith pos sel_ic outer_sz outer_idx elemFn) outer2_e
+    go _ = return (Right True)
+
+-- Build a Bit#(1) condition checking whether concrete-width dynamic index `idx_e`
+-- (of width `idx_sz`) is within the runtime bounds of `arr_e`.
+mkDynArrInBounds :: Position -> Integer -> HExpr -> HExpr -> G (Either HExpr Bool)
+mkDynArrInBounds pos idx_sz idx_e =
+    mkArrInBoundsWith pos (checkDynBnds pos idx_sz idx_e)
+
+-- Build a static or conditional in-bounds check for a concrete Integer index
+-- against an array expression (used when expanding static select over a
+-- suspended PrimArrayDynUpdate on a conditional or ragged variable-length array).
+mkStaticArrInBounds :: Position -> Integer -> HExpr -> G (Either HExpr Bool)
+mkStaticArrInBounds pos index =
+    mkArrInBoundsWith pos (\(lo_b, hi_b) -> Right (index >= lo_b && index <= hi_b))
+
+dynIdxPos :: HExpr -> HExpr -> Id -> Position
+dynIdxPos idx_e arr_e op_i =
+    case filter (/= noPosition) [getIExprPosition idx_e, getIExprPosition arr_e, getPosition op_i] of
+      (p:_) -> p
+      []    -> noPosition
+
+-- Saturate a symbolic-width Bit#(sz_t) index into concrete Bit#(k_sat)
+-- (k_sat = log2 (hi_b + 2) >= 1) by zero-extending via PrimConcat to
+-- Bit#(k_sat + sz_t), checking `idx_ext <= hi_b`, and clamping out-of-range
+-- indices to the sentinel value `hi_b + 1`.
+normalizeSymDynIdx :: String -> Position -> IType -> (Integer, Integer) -> HExpr -> G (Integer, HExpr)
+normalizeSymDynIdx tag pos sz_t (_, hi_b) idx_e' = do
+    let k_sat = log2 (hi_b + 2)
+        k_ty = ITNum k_sat
+        bit_k_ty = aitBit k_ty
+        ext_ty = iTAddT k_ty sz_t
+        zero_k = iMkLitAt pos bit_k_ty 0
+        idx_ext = IAps icPrimConcat [k_ty, sz_t, ext_ty] [zero_k, idx_e']
+    idx_ext_ref <- toHeap (tag ++ "-idx-ext") (aitBit ext_ty) idx_ext Nothing
+    let in_range = iePrimULE ext_ty idx_ext_ref (iMkLitAt pos (aitBit ext_ty) hi_b)
+        low_k = IAps (icSelect pos) [k_ty, ITNum 0, ext_ty] [idx_ext_ref]
+        sent = iMkLitAt pos bit_k_ty (hi_b + 1)
+        idx_sat_e = ieIf bit_k_ty in_range low_k sent
+    idx_sat_ref <- toHeap (tag ++ "-idx-sat") bit_k_ty idx_sat_e Nothing
+    return (k_sat, idx_sat_ref)
 
 -- Peek through heap references and ICValue wrappers without forcing evaluation
 -- or looping on HLoop cells, returning the updated visited pointer set.
