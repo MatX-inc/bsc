@@ -70,7 +70,9 @@ newName = do
 aCleanup :: ErrorHandle -> Flags -> APackage -> IO APackage
 aCleanup errh flags apkg = do
   let userDefs = apkg_local_defs apkg
-      state = apkg_state_instances apkg
+      genBlocks = apkg_gen_blocks apkg
+      state = apkg_state_instances apkg ++ mapMaybe genStateArrayVInst genBlocks
+      genOpaque = concatMap genBlockOpaqueDefs genBlocks
       userARules = apkg_rules apkg
       ifs = apkg_interface apkg
       -- definitions of the value methods in the interface
@@ -78,7 +80,7 @@ aCleanup errh flags apkg = do
                 [d | (AIActionValue { aif_value = d }) <- ifs]
   let str = "cleanup_" ++ ppString (apkg_name apkg)
       sd = mkReqDomain (apkg_size_params apkg) (apkg_size_reqs apkg)
-  dts <- initDisjointTestState str errh flags sd (userDefs ++ ifcDefs) state []
+  dts <- initDisjointTestState str errh flags sd (userDefs ++ ifcDefs ++ genOpaque) state []
   let initstate = initCState dts
   evalStateT (do
                 userARules' <- mapM (cleanupRule flags Nothing) userARules

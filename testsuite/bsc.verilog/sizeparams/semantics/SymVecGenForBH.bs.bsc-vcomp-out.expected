@@ -1,0 +1,15 @@
+checking package dependencies
+compiling SymVecGenForBH.bs
+code generation for mkSymVecGenForBH starts
+Warning: "SymVecGenForBH.bs", line 25, column 0: (G0010)
+  Rule "loadCnts" was treated as more urgent than "decLane". Conflicts:
+    "loadCnts" cannot fire before "decLane":
+      calls to
+	cnts.write vs. cnts.write
+	cnts.write vs. cnts.read
+    "decLane" cannot fire before "loadCnts":
+      calls to cnts.write vs. cnts.write
+Verilog file created: mkSymVecGenForBH.v
+code generation for sysSymVecGenForBH starts
+Verilog file created: sysSymVecGenForBH.v
+All packages are up to date.

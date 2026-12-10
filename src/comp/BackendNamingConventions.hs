@@ -42,6 +42,7 @@ import Flags(Flags, removeReg, removeCross)
 import Position(Position, getPosition, noPosition)
 
 import ASyntax
+import ASyntaxUtil(genStateArrayVInst)
 import VModInfo
 import SchedInfo(SchedInfo(..), MethodConflictInfo(..))
 
@@ -484,7 +485,10 @@ cregToReg old_avi =
 createVerilogNameMap :: Flags -> ASPackage -> M.Map FString FString
 createVerilogNameMap flags aspkg =
     let vinsts = aspkg_state_instances aspkg
-    in  M.fromList (concatMap (createVerilogNameMapForAVInst flags) vinsts)
+        genInsts = mapMaybe genStateArrayVInst (aspkg_gen_blocks aspkg)
+        genMap avi = concatMap (createMapForVMod (avi_vname avi)) (vFields (avi_vmi avi))
+    in  M.fromList (concatMap (createVerilogNameMapForAVInst flags) vinsts ++
+                    concatMap genMap genInsts)
 
 -- create a map for one instance
 createVerilogNameMapForAVInst :: Flags -> AVInst -> [(FString, FString)]

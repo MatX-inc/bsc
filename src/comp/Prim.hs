@@ -337,6 +337,14 @@ data PrimOp =
         | PrimRepeat
         | PrimArrayAll
         | PrimArrayAny
+        | PrimArrayFold1
+        | PrimArrayFoldl
+        | PrimArrayFoldr
+        | PrimArrayMapM
+        | PrimArrayJoinActions
+        | PrimArrayJoinRules
+        | PrimGenPack
+        | PrimGenReduce
         deriving (Eq, Ord, Show, Enum, Bounded, Generic.Data, Generic.Typeable)
 
 -- Just some size, have to be coordinated with Prelude.bs
@@ -582,6 +590,14 @@ toPrim i = tp (getIdBaseString i)                -- XXXXX
         tp "primArrayPack" = PrimArrayPack
         tp "primArrayAll" = PrimArrayAll
         tp "primArrayAny" = PrimArrayAny
+        tp "primArrayFold1" = PrimArrayFold1
+        tp "primArrayFoldl" = PrimArrayFoldl
+        tp "primArrayFoldr" = PrimArrayFoldr
+        tp "primArrayMapM" = PrimArrayMapM
+        tp "primArrayJoinActions" = PrimArrayJoinActions
+        tp "primArrayJoinRules" = PrimArrayJoinRules
+        tp "primGenPack" = PrimGenPack
+        tp "primGenReduce" = PrimGenReduce
         tp "primRepeat" = PrimRepeat
         tp "primBuildArray" = PrimBuildArray
 
@@ -908,6 +924,14 @@ instance NFData PrimOp where
     rnf PrimRepeat = ()
     rnf PrimArrayAll = ()
     rnf PrimArrayAny = ()
+    rnf PrimArrayFold1 = ()
+    rnf PrimArrayFoldl = ()
+    rnf PrimArrayFoldr = ()
+    rnf PrimArrayMapM = ()
+    rnf PrimArrayJoinActions = ()
+    rnf PrimArrayJoinRules = ()
+    rnf PrimGenPack = ()
+    rnf PrimGenReduce = ()
 
 -----
 

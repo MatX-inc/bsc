@@ -1,0 +1,142 @@
+package SymVecGenForReviewBH where
+
+import Vector
+import FIFO
+
+diamondStep :: Bit 8 -> Bit 8
+diamondStep x = (x << 1) ^ x ^ 0x03
+
+diamond12 :: Bit 8 -> Bit 8
+diamond12 x0 =
+  let x1  = diamondStep x0
+      x2  = diamondStep x1
+      x3  = diamondStep x2
+      x4  = diamondStep x3
+      x5  = diamondStep x4
+      x6  = diamondStep x5
+      x7  = diamondStep x6
+      x8  = diamondStep x7
+      x9  = diamondStep x8
+      x10 = diamondStep x9
+      x11 = diamondStep x10
+  in  diamondStep x11
+
+interface GenForReviewBHIfc n k =
+    packWithADef  :: Vector n (Bit 8) -> Bit 8 -> Bit 8 -> Vector n (Bit 8)
+    redWithADef   :: Vector n (Bit 8) -> Bit 8 -> Bit 8 -> Bit 8
+    diamondDag    :: Vector n (Bit 8) -> Vector n (Bit 8)
+    guardedShift  :: Vector n (Bit 8) -> Vector n (Bit 8)
+    splitUnproven :: Bit 8 -> Bit 8 -> Vector n (Bit 8)
+    getKp1        :: Bit (TAdd k 1)
+    setAll        :: Bit 8 -> Vector n (Bit 8) -> Action
+    stepScalar    :: Action
+    getScalar     :: Bit 8
+    getVec        :: Vector n (Bit 8)
+
+{-# verilog mkGenForReviewBH #-}
+mkGenForReviewBH :: Module (GenForReviewBHIfc n k)
+mkGenForReviewBH =
+  module
+    gi_0   :: Reg (Bit 8) <- mkReg 0x11
+    gi_1   :: Reg (Bit 8) <- mkReg 0x22
+    regs_0 :: Reg (Bit 8) <- mkReg 0xAA
+    regs   :: Vector n (Reg (Bit 8)) <- replicateM (mkReg 0x10)
+    phase  :: Reg (Bit 2) <- mkReg 0
+
+    let mkLane :: Integer -> Rules
+        mkLane i =
+          rules
+            "incLane": when phase == 1 ==>
+              (select regs i) := (select regs i)._read + 0x01
+        laneRules :: Vector n Rules
+        laneRules = genWith mkLane
+    addRules (joinRules laneRules)
+
+    rules
+      "finishInc": when phase == 1 ==>
+        phase := 2
+
+    interface
+      packWithADef v p0 p1 =
+        let bias :: Bit 8
+            bias = (p0 ^ p1) + (gi_0 ^ gi_1)
+        in  genWith (\i -> (select v i) + bias + fromInteger i)
+      redWithADef v p0 p1 =
+        let bias :: Bit 8
+            bias = (p0 + p1) ^ gi_0
+            ys :: Vector n (Bit 8)
+            ys = genWith (\i -> (select v i) ^ (bias + fromInteger i))
+        in  foldl (+) 0x05 ys
+      diamondDag v =
+        genWith (\i -> diamond12 ((select v i) + fromInteger i))
+      guardedShift v =
+        genWith (\i -> if i == 0 then 0xA5 else (select v (i - 1)) + fromInteger i)
+      splitUnproven a b =
+        genWith (\i -> if i < valueOf k then a else b)
+      getKp1 = 0
+      setAll v0 vecVal = action {
+        regs_0 := v0;
+        writeVReg regs vecVal;
+        phase := 1
+      } when (phase == 0)
+      stepScalar = action {
+        regs_0 := regs_0 + 0x10;
+        phase := 3
+      } when (phase == 2)
+      getScalar = regs_0
+      getVec = readVReg regs
+
+interface GenForBndBHIfc n =
+    enq      :: Bit 8 -> Action
+    foldFifo :: Bit 8 -> Bit 8
+    getNp1   :: Bit (TAdd n 1)
+
+{-# verilog mkGenForBndBH #-}
+mkGenForBndBH :: Module (GenForBndBHIfc n)
+mkGenForBndBH =
+  module
+    f :: FIFO (Bit 8) <- mkFIFO
+    interface
+      enq x = f.enq x
+      foldFifo z =
+        let v :: Vector n (Bit 8)
+            v = replicate f.first
+        in  foldl (+) z v
+      getNp1 = 0
+
+{-# verilog sysSymVecGenForReviewBH #-}
+sysSymVecGenForReviewBH :: Module Empty
+sysSymVecGenForReviewBH =
+  module
+    d42  :: GenForReviewBHIfc 4 2 <- mkGenForReviewBH
+    d25  :: GenForReviewBHIfc 2 5 <- mkGenForReviewBH
+    bnd0 :: GenForBndBHIfc 0      <- mkGenForBndBH
+    bnd3 :: GenForBndBHIfc 3      <- mkGenForBndBH
+    st   :: Reg (Bit 4) <- mkReg 0
+
+    rules
+      "r0": when st == 0 ==> do
+        let v4 :: Vector 4 (Bit 8)
+            v4 = 0x01 :> 0x02 :> 0x03 :> 0x04 :> nil
+            p4 = pack (d42.packWithADef v4 0x07 0x09)
+            r4 = d42.redWithADef v4 0x07 0x09
+            dm = pack (d42.diamondDag v4)
+            expD :: Vector 4 (Bit 8)
+            expD = (diamond12 0x01) :> (diamond12 0x03) :> (diamond12 0x05) :> (diamond12 0x07) :> nil
+            sh = pack (d42.guardedShift v4)
+            sp42 = pack (d42.splitUnproven 0xAA 0x55)
+            sp25 = pack (d25.splitUnproven 0xAA 0x55)
+        $display "bh_rev pack=%h red=%h diam_ok=%0d shift=%h sp42=%h sp25=%h"
+          p4 r4 (pack (dm == pack expD)) sh sp42 sp25
+        $display "bh_coll_init scalar=%h vec=%h" d42.getScalar (pack d42.getVec)
+        d42.setAll 0xCC (0x10 :> 0x20 :> 0x30 :> 0x40 :> nil)
+        $display "bh_bnd0=%h" (bnd0.foldFifo 0x42)
+        bnd3.enq 0x0A
+        st := 1
+      "r1": when st == 1 ==> do
+        d42.stepScalar
+        $display "bh_bnd3=%h" (bnd3.foldFifo 0x05)
+        st := 2
+      "r2": when st == 2 ==> do
+        $display "bh_coll_final scalar=%h vec=%h" d42.getScalar (pack d42.getVec)
+        $finish 0

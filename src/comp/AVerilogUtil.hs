@@ -84,7 +84,8 @@ data VConvtOpts = VConvtOpts {
                               vco_ffmap       :: ForeignFuncMap,
                               vco_def_widths  :: M.Map AId ASize,
                               vco_size_params :: S.Set AId,
-                              vco_const_defs  :: S.Set AId
+                              vco_const_defs  :: S.Set AId,
+                              vco_gen_vars    :: S.Set AId
                               }
 
 
@@ -97,7 +98,8 @@ flagsToVco flags = VConvtOpts {
                                vco_ffmap = M.empty,
                                vco_def_widths = M.empty,
                                vco_size_params = S.empty,
-                               vco_const_defs = S.empty
+                               vco_const_defs = S.empty,
+                               vco_gen_vars = S.empty
                               }
 
 -- This has been abolished from the compiler everywhere but the Verilog backend
@@ -510,9 +512,12 @@ vDefMpd vco  def@(ADef i t e_orig@(APrim _ _ PrimPriMux es) _) _ =
         arms [(c,e)] = [VDefault (VAssign (VLId vi) (vExpr vco e))]
         arms ((c,e) : ces) =
             (VCaseArm [vExpr vco c] (VAssign (VLId vi) (vExpr vco e)) : arms ces)
-        sensitivityList = nub (concatMap aIds es)
-        constVIds = S.map vId (S.union (vco_size_params vco) (vco_const_defs vco))
-        hasRuntime = any (\vid -> not (S.member vid constVIds)) sensitivityList
+        allIds = nub (concatMap aIds es)
+        genVIds = S.map vId (vco_gen_vars vco)
+        constVIds = S.map vId (S.unions [vco_size_params vco, vco_const_defs vco, vco_gen_vars vco])
+        hasRuntime = any (\vid -> not (S.member vid constVIds)) allIds
+        nonGenIds = filter (\vid -> not (S.member vid genVIds)) allIds
+        sensitivityList = if null nonGenIds then allIds else nonGenIds
         ev = if (null sensitivityList)
              then (internalError("AVerilogUtil:: null sensitivity list for PrimPriMux" ++ ppReadable def))
              else foldr1 VEEOr (map (VEE . VEVar) sensitivityList)
@@ -543,9 +548,12 @@ vDefMpd vco def@(ADef i t e_orig@(APrim _ _ PrimMux es) _) _ =
         armpairs = makePairs es
         arm (c,e) = VCaseArm [vExpr vco c] (VAssign (VLId vi) (vExpr vco e))
         defaultArm (c,e) = [VDefault (VAssign (VLId vi) (vExpr vco e))]
-        sensitivityList = nub (concatMap aIds es)
-        constVIds = S.map vId (S.union (vco_size_params vco) (vco_const_defs vco))
-        hasRuntime = any (\vid -> not (S.member vid constVIds)) sensitivityList
+        allIds = nub (concatMap aIds es)
+        genVIds = S.map vId (vco_gen_vars vco)
+        constVIds = S.map vId (S.unions [vco_size_params vco, vco_const_defs vco, vco_gen_vars vco])
+        hasRuntime = any (\vid -> not (S.member vid constVIds)) allIds
+        nonGenIds = filter (\vid -> not (S.member vid genVIds)) allIds
+        sensitivityList = if null nonGenIds then allIds else nonGenIds
         ev = if (null sensitivityList)
              then (internalError("AVerilogUtil:: null sensitivity list for PrimMux"  ++ ppReadable def))
              else foldr1 VEEOr (map (VEE . VEVar) sensitivityList)
@@ -623,9 +631,12 @@ vDefMpd vco defin@(ADef i t e_orig@(APrim _ _ PrimCase es@(x:defarm:ces_t)) _) _
               in  VCaseArm (map (vExpr vco) (c:map fst cs)) (VAssign (VLId vi) (vExpr vco e)) : arms ces'
           | otherwise =
               VCaseArm [vExpr vco c] (VAssign (VLId vi) (vExpr vco e)) : arms ces
-        sensitivityList = nub (concatMap aIds es)
-        constVIds = S.map vId (S.union (vco_size_params vco) (vco_const_defs vco))
-        hasRuntime = any (\vid -> not (S.member vid constVIds)) sensitivityList
+        allIds = nub (concatMap aIds es)
+        genVIds = S.map vId (vco_gen_vars vco)
+        constVIds = S.map vId (S.unions [vco_size_params vco, vco_const_defs vco, vco_gen_vars vco])
+        hasRuntime = any (\vid -> not (S.member vid constVIds)) allIds
+        nonGenIds = filter (\vid -> not (S.member vid genVIds)) allIds
+        sensitivityList = if null nonGenIds then allIds else nonGenIds
         ev = if (null sensitivityList)
              then (internalError("AVerilogUtil:: null sensitivity list for case" ++ ppReadable defin))
              else foldr1 VEEOr (map (VEE . VEVar) sensitivityList)
@@ -795,9 +806,17 @@ vExpr vco (APrim _ _ PrimStringConcat es) = VEConcat (map (vExpr vco) es)
 vExpr vco (APrim _ t PrimExtract [e1, e2, e3])
     | aSize (aType e1) == SizeConst 1
     , aSize t == SizeConst 1
-    , e2 == e3 || isExactPartSelectIn (vco_size_params vco) t e2 e3 = vExpr vco e1
-vExpr vco (APrim _ t PrimExtract [e1, e2, e3]) | e2 == e3 && aSize t == SizeConst 1 = VESelect1 (vExpr vco e1) (vExprC vco e2)
-vExpr vco (APrim _ t PrimExtract [e1, e2, e3]) | isExactPartSelectIn (vco_size_params vco) t e2 e3 = VESelect (vExpr vco e1) (vExprC vco e2) (vExprC vco e3)
+    , e2 == e3 || isExactPartSelectIn (S.union (vco_size_params vco) (vco_gen_vars vco)) t e2 e3 =
+        vExpr vco e1
+vExpr vco (APrim _ t PrimExtract [e1, e2, e3])
+    | e2 == e3 && aSize t == SizeConst 1 =
+        VESelect1 (vExpr vco e1) (vExprC vco e2)
+vExpr vco (APrim _ t PrimExtract [e1, e2, e3])
+    | isExactPartSelectIn (S.union (vco_size_params vco) (vco_gen_vars vco)) t e2 e3 =
+        let gvs = vco_gen_vars vco
+        in  if not (S.null gvs) && (hasSizeParamExpr gvs e2 || hasSizeParamExpr gvs e3)
+            then VEIndexedPartSelect (vExpr vco e1) (vExprC vco e3) (sizeToVExpr (aSize t))
+            else VESelect (vExpr vco e1) (vExprC vco e2) (vExprC vco e3)
 vExpr vco (APrim _ _ PrimIf [e1, e2, e3]) = VEIf (vExpr vco e1) (vExpr vco e2) (vExpr vco e3)
 vExpr vco (APrim _ _ PrimBNot [e]) = vNot (vExpr vco e)
 vExpr vco (APrim _ _ PrimRange [_,_,e]) = vExpr vco e
@@ -872,7 +891,7 @@ vXor e1 e2 = mkVEOp e1 VXor e2
 vExprC :: VConvtOpts -> AExpr -> VExpr
 vExprC _ (ASInt _ (ATBit _) (IntLit _ _ i)) = VEConst i
 vExprC vco e
-  | Just sz <- aExprToSizeExprIn (vco_size_params vco) e = sizeToVExpr sz
+  | Just sz <- aExprToSizeExprIn (S.union (vco_size_params vco) (vco_gen_vars vco)) e = sizeToVExpr sz
 vExprC vco e = dropLeadingZeroes (vExpr vco e)
 
 vNot :: VExpr -> VExpr

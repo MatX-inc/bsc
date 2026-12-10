@@ -123,7 +123,8 @@ aOpt errh flags pkg0 = do
         --
         pkg1B =
             let ds = aspkg_values pkg1A
-                dmap = M.fromList [ (i, e) | (ADef i _ e _) <- ds ]
+                genOpaque = concatMap genBlockOpaqueDefs (aspkg_gen_blocks pkg1A)
+                dmap = M.fromList [ (i, e) | (ADef i _ e _) <- ds ++ genOpaque ]
                 findFn = makeFindFn "AOpt.aInsertCase" dmap
                 ds' = map (aInsertCaseDef False findFn) ds
             in  pkg1A { aspkg_values = ds' }
@@ -148,13 +149,14 @@ aOpt errh flags pkg0 = do
         ds = aspkg_values pkg2
         fb = aspkg_foreign_calls pkg2
         ss = aspkg_state_instances pkg2
+        gbs = aspkg_gen_blocks pkg2
 
     when debug $
       traceM ("trace definitions, post expand (ds): " ++ ppReadable ds)
 
     -- optimize defs with "aOptDefs", then remove defs and expand again
     --
-    let (ds1, fb1, ss1) = aOptDefs bflags ds fb ss
+    let (ds1, fb1, ss1) = aOptDefs bflags ds fb ss gbs
     when debug $
       traceM ("trace defs, post aOptDefs (ds1): " ++ ppReadable ds1)
     let pkg3 = pkg2 { aspkg_values = ds1,
@@ -176,7 +178,7 @@ aOpt errh flags pkg0 = do
       traceM ("trace defs, pre aAndOrDefs: " ++ ppReadable (aspkg_values pkg5))
     let str = "aopt_" ++ ppString (aspkg_name pkg0)
         sd = mkReqDomain sizeParams (aspkg_size_reqs pkg0)
-    ds2 <- optAndOrDefs str errh flags sd ( aspkg_values pkg5 )
+    ds2 <- optAndOrDefs str errh flags sd (aspkg_values pkg5)
     when debug $
       traceM ("trace defs, post aAndOrDefs (ds2): " ++ ppReadable ds2)
 
@@ -348,15 +350,17 @@ makeFindFn str dmap v =
                              ppReadable (v, M.toList dmap))
 
 
--- Start the map off with the non-def uses
-setNonDefUses :: [AVInst] -> [AForeignBlock] -> O ()
-setNonDefUses ss fs = do
+-- Start the map off with the non-def uses (and seed opaque gen-block outputs)
+setNonDefUses :: [AVInst] -> [AForeignBlock] -> [AGenBlock] -> O ()
+setNonDefUses ss fs gbs = do
   let vuses = aVars ss
   let fuses = aVars fs
-  let uses = map (\i -> (i,1)) (vuses ++ fuses)
+  let guses = aVars gbs ++ concatMap genStateInputIds gbs
+  let uses = map (\i -> (i,1)) (vuses ++ fuses ++ guses)
   let newMap = M.fromListWith (+) uses
+  let genOpaqueMap = M.fromList [ (i, e) | ADef i _ e _ <- concatMap genBlockOpaqueDefs gbs ]
   s <- get
-  put s { o_usemap = newMap }
+  put s { o_usemap = newMap, o_defmap = M.union (o_defmap s) genOpaqueMap }
 
 findUse :: O (AId -> Bool)
 findUse = do
@@ -397,19 +401,19 @@ expandUniqueVarRef _ _ e = e
 
 -- Top-level optimization function over all local defs
 --   calls aOptDef and aMuxOptDef on each def
-aOptDefs :: BFlags -> [ADef] -> [AForeignBlock] -> [AVInst] -> ([ADef],[AForeignBlock],[AVInst])
-aOptDefs bflgs ds fblocks ss = (evalState optf initOState)
+aOptDefs :: BFlags -> [ADef] -> [AForeignBlock] -> [AVInst] -> [AGenBlock] -> ([ADef],[AForeignBlock],[AVInst])
+aOptDefs bflgs ds fblocks ss gbs = (evalState optf initOState)
   where optf :: O ( [ADef], [AForeignBlock], [AVInst] )
         optf = do
             --traceM ("FF " ++ ppReadable ds)
-            setNonDefUses ss fblocks
+            setNonDefUses ss fblocks gbs
             -- and various prim opt  aPrim (incld some flattening / joining of nested muxes
             mapM_ (aOptDef bflgs) ds
             fb1 <- mapM (aOptForeignBlock bflgs) fblocks
             ds' <- getDefs
             when debug2 $ traceM ("trace post aoptdef in aoptDefs : " ++ ppReadable ds' )
             clearDefs
-            setNonDefUses ss fb1
+            setNonDefUses ss fb1 gbs
             -- Do the mux optimization
             mapM_ (aMuxOptDef bflgs) ds'
             fb2 <- mapM (aMuxOptForeign bflgs) fb1
@@ -573,7 +577,8 @@ aMuxOpt bflgs e@(_) = return e
 aExpandDynSelASPkg :: ASPackage -> ASPackage
 aExpandDynSelASPkg pkg0 =
     let ds = aspkg_values pkg0
-        dmap = M.fromList [ (i, e) | (ADef i _ e _) <- ds ]
+        genOpaque = concatMap genBlockOpaqueDefs (aspkg_gen_blocks pkg0)
+        dmap = M.fromList [ (i, e) | (ADef i _ e _) <- ds ++ genOpaque ]
         findFn = makeFindFn "AOpt.aExpandDynSel" dmap
     in  aExpandDynSel False findFn pkg0
 
@@ -581,12 +586,12 @@ aExpandDynSelASPkg pkg0 =
 -- (or if-expressions, for Strings, which Verilog can't support as case)
 --
 aExpandDynSel :: (AExprs a) => Bool -> (AId -> AExpr) -> a -> a
-aExpandDynSel stringOK findFn = mapAExprs expDynSel
+aExpandDynSel stringOK findFn = mapAExprs (mapAExprWithType id expDynSel)
   where
         expDynSel (APrim sel_i sel_ty PrimArrayDynSelect [arr_e, idx_e]) =
            case arr_e of
              ASDef _ i ->
-                 let arr_e' = findFn i
+                 let arr_e' = mapAExprWithType id expDynSel (findFn i)
                  in  expDynSel
                          (APrim sel_i sel_ty PrimArrayDynSelect [arr_e', idx_e])
              APrim arr_i arr_ty PrimBuildArray elem_es ->

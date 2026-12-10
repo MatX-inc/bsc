@@ -41,10 +41,11 @@ import Pragma(PProp(..), isAlwaysEn, isEnWhenRdy, RulePragma(..),
               getDefaultClockArg, getDefaultResetArg)
 import APrims(evalPrim, getOpSizes)
 import ASyntax
-import ASyntaxUtil(aSubst, aType, findAExprs, mapAExprs, exprFold,
+import ASyntaxUtil(aSubst, aType, aVars, findAExprs, mapAExprs, exprFold,
                    findATypes, mapATypes, substATypeSizes,
-                   aExprSubExprs, mapAExprWithType,
-                   isCanonicalBitLit, maskToWidth, mkSizedLit)
+                   aExprSubExprs,
+                   isCanonicalBitLit, maskToWidth, mkSizedLit,
+                   mkConcreteRegVInst, tsortADefs)
 import AScheduleInfo
 import AUses(MethodId(..), UniqueUse(..), UseCond(..), RuleUses(..))
 import IType(IType(..))
@@ -2518,7 +2519,8 @@ instantiateTemplates ::
        )
 instantiateTemplates errh topname hiermap instmap filemap modinfos_used_by_name
   | all (null . apkg_size_params . abmi_apkg . fst . snd) modinfos_used_by_name
-    && all (all (null . avi_size_args) . apkg_state_instances . abmi_apkg . fst . snd) modinfos_used_by_name =
+    && all (all (null . avi_size_args) . apkg_state_instances . abmi_apkg . fst . snd) modinfos_used_by_name
+    && all (null . apkg_gen_blocks . abmi_apkg . fst . snd) modinfos_used_by_name =
       return (modinfos_used_by_name, hiermap, instmap, filemap, M.empty)
   | otherwise = do
       let orig_map = M.fromList modinfos_used_by_name
@@ -2584,10 +2586,13 @@ instantiateTemplates errh topname hiermap instmap filemap modinfos_used_by_name
 
                           orig_insts = apkg_state_instances orig_apkg
                           spec_insts = apkg_state_instances cur_apkg
+                          orig_inst_map = M.fromList [ (avi_vname avi, avi) | avi <- orig_insts ]
+                          stepSpecInst acc spec_avi =
+                              case M.lookup (avi_vname spec_avi) orig_inst_map of
+                                Just orig_avi -> stepInst acc (orig_avi, spec_avi)
+                                Nothing       -> (acc, spec_avi)
                           ((st1, work1), insts') =
-                              if length orig_insts == length spec_insts
-                              then L.mapAccumL stepInst (st, rest_work) (zip orig_insts spec_insts)
-                              else internalError ("instantiateTemplates: instance count mismatch in " ++ cur_name)
+                              L.mapAccumL stepSpecInst (st, rest_work) spec_insts
 
                           func_pairs =
                               [ (inst_name, mod_name)
@@ -2786,6 +2791,7 @@ classifyDefect instPos childName _ (SDNonPosLog defPos) =
 -- literals, or $clog2(0) calls reach Bluesim C++ code generation.
 validateSpecialized :: S.Set AId -> APackage -> [SpecDefect]
 validateSpecialized sizeParamSet apkg =
+    [ SDSymbolicSize (SizeVar (genBlockGenVar gb)) | gb <- apkg_gen_blocks apkg ] ++
     findATypes checkType apkg ++
     concat [ checkSize sz | AAI_Inout _ sz <- apkg_inputs apkg ] ++
     findAExprs walkExpr (apkg_interface apkg) ++
@@ -2857,29 +2863,73 @@ validateSpecialized sizeParamSet apkg =
 
 specializeABinModInfo :: String -> [AId] -> [Integer] -> ABinModInfo -> ABinModInfo
 specializeABinModInfo spec_name ps vals abi =
-    let (apkg', specExpr, specAction) = specializeAPackageWith spec_name ps vals (abmi_apkg abi)
+    let (apkg', specExpr, specActionList, genStateMap) =
+            specializeAPackageWith spec_name ps vals (abmi_apkg abi)
         specUseCond (UseCond te fe eqm neqm) =
             UseCond (S.map specExpr te)
                     (S.map specExpr fe)
                     (M.mapKeys specExpr eqm)
                     (M.mapKeys specExpr neqm)
-        specUniqueUse (UUAction act) = UUAction (specAction act)
-        specUniqueUse (UUExpr e uc)  = UUExpr (specExpr e) (specUseCond uc)
+        specUniqueUses (UUAction act, users) =
+            [ (UUAction act', users) | act' <- specActionList act ]
+        specUniqueUses (UUExpr e uc, users) =
+            [(UUExpr (specExpr e) (specUseCond uc), users)]
         specExprUseMap = M.map specUseCond . M.mapKeys specExpr
         specExprUses (mus, fus) =
-            ( M.map (M.map specExprUseMap) mus
-            , M.map specExprUseMap fus
-            )
+            let expandObj (objId, mMap) =
+                    case M.lookup objId genStateMap of
+                      Just (_, w, instNms) ->
+                          [ (instNm, M.map (M.mapKeys (const (AMethCall (ATBit (SizeConst w)) instNm (mkId noPosition (mkFString "read")) [])) . M.map specUseCond) mMap)
+                          | instNm <- instNms ]
+                      Nothing -> [(objId, M.map specExprUseMap mMap)]
+            in  ( M.fromList (concatMap expandObj (M.toList mus))
+                , M.map specExprUseMap fus
+                )
         specActionUses (mus, fus) =
-            ( M.map (M.map (map specAction)) mus
-            , M.map (map specAction) fus
-            )
+            let expandObj (objId, mMap) =
+                    case M.lookup objId genStateMap of
+                      Just (_, _, instNms) ->
+                          let groupByOid acts =
+                                  foldr (\a acc -> case a of
+                                                     ACall oid _ _ -> M.insertWith (++) oid [a] acc
+                                                     _             -> acc)
+                                        M.empty
+                                        (concatMap specActionList acts)
+                              mMapByInst = M.map groupByOid mMap
+                          in  [ (instNm, M.map (M.findWithDefault [] instNm) mMapByInst)
+                              | instNm <- instNms ]
+                      Nothing -> [(objId, M.map (concatMap specActionList) mMap)]
+            in  ( M.fromList (concatMap expandObj (M.toList mus))
+                , M.map (concatMap specActionList) fus
+                )
         specRuleUses (RuleUses pus rus wus) =
             RuleUses (specExprUses pus) (specExprUses rus) (specActionUses wus)
+        expandMethodUsesMap m =
+            let expandEntry (MethodId objId mId, ulist) =
+                    case M.lookup objId genStateMap of
+                      Just (_, w, instNms) ->
+                          let flat = concatMap specUniqueUses ulist
+                              -- Partition action uses by target lane in O(flat), while
+                              -- retaining expression uses (which apply to every lane).
+                              (exprUus, actByOid) =
+                                  foldr (\u@(uu, _) (es, am) ->
+                                           case uu of
+                                             UUAction (ACall oid _ _) ->
+                                                 (es, M.insertWith (++) oid [u] am)
+                                             UUExpr _ _ -> (u : es, am)
+                                             _ -> (es, am))
+                                        ([], M.empty) flat
+                              forLane instNm =
+                                  let exprRewritten =
+                                        [ (UUExpr (AMethCall (ATBit (SizeConst w)) instNm mId []) uc, users)
+                                        | (UUExpr _ uc, users) <- exprUus ]
+                                      actLane = M.findWithDefault [] instNm actByOid
+                                  in  (MethodId instNm mId, exprRewritten ++ actLane)
+                          in  map forLane instNms
+                      Nothing -> [(MethodId objId mId, concatMap specUniqueUses ulist)]
+            in  M.fromList (concatMap expandEntry (M.toList m))
         asi0 = abmi_aschedinfo abi
-        asi' = asi0 { asi_method_uses_map =
-                          M.map (map (\(uu, users) -> (specUniqueUse uu, users)))
-                                (asi_method_uses_map asi0)
+        asi' = asi0 { asi_method_uses_map = expandMethodUsesMap (asi_method_uses_map asi0)
                     , asi_rule_uses_map =
                           M.map (\(predE, ruses) -> (specExpr predE, specRuleUses ruses))
                                 (asi_rule_uses_map asi0)
@@ -2939,13 +2989,14 @@ pruneDeadSpecDefs extraRootExprs apkg =
 
 -- Specialize a template APackage at concrete values for its size parameters.
 -- Local definitions are specialized once via a knot-tied lazy map (O(defs)),
--- and constant primitive operations fold through APrims.evalPrim so sized
--- arithmetic semantics match concrete elaboration and Verilog exactly.
+-- generate-for blocks are concretely unrolled, and constant primitive
+-- operations fold through APrims.evalPrim so sized arithmetic semantics match
+-- concrete elaboration and Verilog exactly.
 specializeAPackageWith ::
     String -> [AId] -> [Integer] -> APackage ->
-    (APackage, AExpr -> AExpr, AAction -> AAction)
+    (APackage, AExpr -> AExpr, AAction -> [AAction], M.Map AId (Integer, Integer, [AId]))
 specializeAPackageWith spec_name ps vals apkg =
-    (apkg', specExpr, specAction)
+    (apkg', specExpr, specActionList, genStateMap)
   where
     size_pairs = concat [ [(p, SizeConst v), (unQualId p, SizeConst v)]
                         | (p, v) <- zip ps vals ]
@@ -2954,6 +3005,13 @@ specializeAPackageWith spec_name ps vals apkg =
     sizeMap = M.fromList size_pairs
     valMap  = M.fromList val_pairs
     nameEnv = M.fromList (zip (map getIdBaseString ps) vals)
+
+    evalConcreteSz :: ASize -> Integer
+    evalConcreteSz sz =
+        case concreteSize (substSizeExpr sizeMap sz) of
+          Just k  -> k
+          Nothing -> internalError ("SimExpand.specializeAPackageWith: non-concrete gen size: " ++
+                                    ppReadable sz)
 
     specType :: AType -> AType
     specType = substATypeSizes sizeMap
@@ -2970,13 +3028,217 @@ specializeAPackageWith spec_name ps vals apkg =
             ITForAll i k (specIType (M.delete (getIdBaseString i) env) body)
         go t = t
 
-    -- Knot-tied lazy map: each local def's RHS is specialized at most once.
-    spec_dmap :: M.Map AId AExpr
-    spec_dmap = M.fromList [ (i, specExpr e) | ADef i _ e _ <- apkg_local_defs apkg ]
+    -- Pre-unroll AGenStateArray blocks into concrete RegN/RegUN/RegA instance maps
+    -- with collision-free instance names against all existing state instances and
+    -- previously unrolled lanes, so AMethCall reads and ACall writes rewrite cleanly.
+    initUsedInstNames :: S.Set String
+    initUsedInstNames = S.fromList (
+        [ getIdBaseString (avi_vname avi) | avi <- apkg_state_instances apkg ] ++
+        [ getIdBaseString i | ADef i _ _ _ <- apkg_local_defs apkg ] ++
+        [ getIdBaseString i | AAI_Port (i, _) <- apkg_inputs apkg ] ++
+        [ getIdBaseString nm | AGenStateArray { ags_name = nm } <- apkg_gen_blocks apkg ])
+
+    allocLaneInstId :: S.Set String -> AId -> Integer -> (S.Set String, AId)
+    allocLaneInstId used baseNm k =
+        let base = getIdBaseString baseNm
+            cand0 = base ++ "_" ++ show k
+            pickAlt n =
+                let c = base ++ "__lane_" ++ show k ++ (if n == (0 :: Int) then "" else "_" ++ show n)
+                in  if S.member c used then pickAlt (n + 1) else c
+            chosen = if S.member cand0 used then pickAlt 0 else cand0
+        in  (S.insert chosen used, mkId (getPosition baseNm) (mkFString chosen))
+
+    genStateEntries :: [(AId, (Integer, Integer, [AId]), [AVInst])]
+    genStateEntries =
+        snd $ L.mapAccumL buildOne initUsedInstNames
+            [ gb | gb@(AGenStateArray {}) <- apkg_gen_blocks apkg ]
+      where
+        buildOne used (AGenStateArray { ags_name = nm, ags_kind = kind, ags_var = gv,
+                                        ags_len = len, ags_elem_w = ew, ags_init = mIni,
+                                        ags_clk = clk, ags_rst = mRst, ags_local_defs = lds }) =
+            let n = evalConcreteSz len
+                w = evalConcreteSz ew
+                clk' = specExpr clk
+                mRst' = fmap specExpr mRst
+                mkOne u k =
+                    let (u', instNm) = allocLaneInstId u nm k
+                        envK = M.insert gv k valMap
+                        mInitK = fmap (resolveConst . specWithLocal envK lds) mIni
+                    in  (u', mkConcreteRegVInst instNm kind w mInitK clk' mRst')
+                (used', avis) = L.mapAccumL mkOne used [0 .. n - 1]
+            in  (used', (nm, (n, w, map avi_vname avis), avis))
+        buildOne used _ = (used, (defaultAId, (0, 0, []), []))
+
+    genStateMap :: M.Map AId (Integer, Integer, [AId])
+    genStateMap = M.fromList [ (nm, info) | (nm, info, _) <- genStateEntries ]
+
+    genStateInsts :: [AVInst]
+    genStateInsts = concat [ avis | (_, _, avis) <- genStateEntries ]
+
+    -- Unroll AGenPack and AGenReduce blocks into concrete local ADefs.
+    -- Bind each lane / reduction step to its own ADef so Bluesim's C++
+    -- emitter (SimCCBlock) never embeds wide (>64-bit) APrim expressions
+    -- directly inside PrimConcat/PrimExtract/wide ops.
+    genExprDefs :: [ADef]
+    genExprDefs = concatMap unrollGenExpr (apkg_gen_blocks apkg)
+      where
+        mkAuxId outId suf =
+            mkId (getPosition outId) (mkFString (getIdString outId ++ suf))
+        -- Hoist any nested non-inlineable primitives (PrimArrayDynSelect,
+        -- PrimCase, PrimMux, PrimPriMux, or wide >64-bit APrim subexpressions)
+        -- out of unrolled noCSE generate-loop bodies into their own top-level
+        -- ADefs so SimPackageOpt and SimCCBlock never see nested case/wide ops.
+        mkHoistedDefs lid ty expr0 =
+            let needsHoist (APrim _ t op _)
+                  | op == PrimBuildArray = False
+                  | op `elem` [PrimArrayDynSelect, PrimCase, PrimMux, PrimPriMux] = True
+                  | ATBit (SizeConst sz) <- t, sz > 64 = True
+                  | otherwise = False
+                needsHoist _ = False
+                walkSub (cnt, acc) e = case e of
+                    APrim oid t op es ->
+                        let ((cnt1, acc1), es') = L.mapAccumL walkSub (cnt, acc) es
+                            e' = APrim oid t op es'
+                        in  if needsHoist e'
+                              then let sid = mkAuxId lid ("_sub_" ++ show cnt1)
+                                   in  ((cnt1 + (1 :: Int), ADef sid t e' [] : acc1), ASDef t sid)
+                              else ((cnt1, acc1), e')
+                    ATuple t es ->
+                        let ((cnt1, acc1), es') = L.mapAccumL walkSub (cnt, acc) es
+                        in  ((cnt1, acc1), ATuple t es')
+                    ATupleSel t e1 idx ->
+                        let ((cnt1, acc1), e1') = walkSub (cnt, acc) e1
+                        in  ((cnt1, acc1), ATupleSel t e1' idx)
+                    AFunCall t oid fn isC es ->
+                        let ((cnt1, acc1), es') = L.mapAccumL walkSub (cnt, acc) es
+                        in  ((cnt1, acc1), AFunCall t oid fn isC es')
+                    ANoInlineFunCall t oid fn es ->
+                        let ((cnt1, acc1), es') = L.mapAccumL walkSub (cnt, acc) es
+                        in  ((cnt1, acc1), ANoInlineFunCall t oid fn es')
+                    _ -> ((cnt, acc), e)
+                walkRoot e = case e of
+                    APrim oid t op es ->
+                        let ((_, acc1), es') = L.mapAccumL walkSub (0, []) es
+                        in  (reverse acc1, APrim oid t op es')
+                    ATuple t es ->
+                        let ((_, acc1), es') = L.mapAccumL walkSub (0, []) es
+                        in  (reverse acc1, ATuple t es')
+                    ATupleSel t e1 idx ->
+                        let ((_, acc1), e1') = walkSub (0, []) e1
+                        in  (reverse acc1, ATupleSel t e1' idx)
+                    AFunCall t oid fn isC es ->
+                        let ((_, acc1), es') = L.mapAccumL walkSub (0, []) es
+                        in  (reverse acc1, AFunCall t oid fn isC es')
+                    ANoInlineFunCall t oid fn es ->
+                        let ((_, acc1), es') = L.mapAccumL walkSub (0, []) es
+                        in  (reverse acc1, ANoInlineFunCall t oid fn es')
+                    _ -> ([], e)
+                (subDefs, expr') = walkRoot expr0
+            in  subDefs ++ [ADef lid ty expr' []]
+        -- Specialize a block's local defs and body for concrete lane `k` without
+        -- tree-inlining shared non-constant expressions (preventing exponential
+        -- blowup on diamond DAGs). Constant local defs fold inline so PrimIf
+        -- short-circuits dead branches; non-constant shared defs are emitted
+        -- once per lane only when referenced by the simplified lane body.
+        unrollLaneWithLocals outId k lds envK body =
+            let step (sMap, candDefs) (ADef lid ty rhs props) =
+                    let rhs' = specExprWith envK (aSubst sMap rhs)
+                        ty'  = specType ty
+                    in  case rhs' of
+                          ASInt {}   -> (M.insert lid rhs' sMap, candDefs)
+                          ASDef {}   -> (M.insert lid rhs' sMap, candDefs)
+                          ASPort {}  -> (M.insert lid rhs' sMap, candDefs)
+                          ASParam {} -> (M.insert lid rhs' sMap, candDefs)
+                          _ ->
+                              let lidK = mkAuxId outId ("_l" ++ show k ++ "_" ++ getIdBaseString lid)
+                              in  ( M.insert lid (ASDef ty' lidK) sMap
+                                  , (lidK, ty', rhs') : candDefs )
+                (substMap, revCands) = L.foldl' step (M.empty, []) lds
+                body' = specExprWith envK (aSubst substMap body)
+                candList = reverse revCands
+                -- Keep only candidate local defs reachable from body' (so dead
+                -- branch defs eliminated by PrimIf short-circuiting are dropped).
+                candRefMap = M.fromList [ (cid, aVars rhs) | (cid, _, rhs) <- candList ]
+                goLive vis [] = vis
+                goLive vis (x:xs)
+                  | S.member x vis = goLive vis xs
+                  | otherwise = goLive (S.insert x vis) (M.findWithDefault [] x candRefMap ++ xs)
+                liveCands = goLive S.empty (aVars body')
+                emittedDefs = concat [ mkHoistedDefs cid cty crhs
+                                     | (cid, cty, crhs) <- candList
+                                     , S.member cid liveCands ]
+            in  (emittedDefs, body')
+        unrollGenExpr (AGenPack { agp_out = outId, agp_var = gv, agp_len = len,
+                                  agp_elem_w = ew, agp_body = body, agp_local_defs = lds }) =
+            let n = evalConcreteSz len
+                w = evalConcreteSz ew
+                totW = n * w
+                ty = ATBit (SizeConst totW)
+                elemTy = ATBit (SizeConst w)
+            in  if n <= 0 || w <= 0
+                then [ADef outId ty (mkSizedLit outId 0 0) []]
+                else let lanes = [ unrollLaneWithLocals outId k lds (M.insert gv k valMap) body
+                                 | k <- [0 .. n - 1] ]
+                     in  case lanes of
+                           [(lDefs0, e0)] -> lDefs0 ++ mkHoistedDefs outId ty e0
+                           _    ->
+                               let lanePairs = [ (mkAuxId outId ("_lane_" ++ show k), ldsK, e)
+                                               | (k, (ldsK, e)) <- zip [(0 :: Integer)..] lanes ]
+                                   laneDefs  = concat [ ldsK ++ mkHoistedDefs lid elemTy e
+                                                      | (lid, ldsK, e) <- lanePairs ]
+                                   laneRefs  = [ ASDef elemTy lid | (lid, _, _) <- reverse lanePairs ]
+                                   concatE   = foldSpecPrim outId ty PrimConcat laneRefs
+                               in  laneDefs ++ [ADef outId ty concatE []]
+        unrollGenExpr (AGenReduce { agr_out = outId, agr_var = gv, agr_len = len,
+                                    agr_elem_w = ew, agr_op = rop, agr_init = mIni,
+                                    agr_body = body, agr_local_defs = lds }) =
+            let n = evalConcreteSz len
+                w = evalConcreteSz ew
+                ty = ATBit (SizeConst w)
+                pop = case rop of
+                        AGenRedAdd -> PrimAdd
+                        AGenRedOr  -> PrimOr
+                        AGenRedAnd -> PrimAnd
+                        AGenRedXor -> PrimXor
+                lanes = [ unrollLaneWithLocals outId k lds (M.insert gv k valMap) body
+                        | k <- [0 .. n - 1] ]
+                lanePairs = [ (mkAuxId outId ("_lane_" ++ show k), ldsK, e)
+                            | (k, (ldsK, e)) <- zip [(0 :: Integer)..] lanes ]
+                laneDefs  = concat [ ldsK ++ mkHoistedDefs lid ty e
+                                   | (lid, ldsK, e) <- lanePairs ]
+                laneRefs  = [ ASDef ty lid | (lid, _, _) <- lanePairs ]
+                buildChain acc0 [] = ([], acc0)
+                buildChain acc0 refs =
+                    let step (k, defsAcc, curRef) xRef =
+                            let aid = mkAuxId outId ("_acc_" ++ show k)
+                                e   = foldSpecPrim aid ty pop [curRef, xRef]
+                            in  (k + (1 :: Integer), ADef aid ty e [] : defsAcc, ASDef ty aid)
+                        (_, revAccDefs, finalRef) = L.foldl' step (0, [], acc0) refs
+                    in  (reverse revAccDefs, finalRef)
+                (accDefs, rhs) =
+                    case fmap specExpr mIni of
+                      Just z ->
+                          let zId = mkAuxId outId "_init"
+                              (ads, finalRef) = buildChain (ASDef ty zId) laneRefs
+                          in  (ADef zId ty z [] : ads, finalRef)
+                      Nothing ->
+                          case laneRefs of
+                            (r0 : rs) -> buildChain r0 rs
+                            []        -> ([], mkSizedLit outId w 0)
+            in  laneDefs ++ accDefs ++ [ADef outId ty rhs []]
+        unrollGenExpr (AGenStateArray {}) = []
+
+    -- Knot-tied lazy map over module-level apkg_local_defs ONLY (kept separate
+    -- from genExprDefs so resolveConst inside unrollGenExpr never creates a
+    -- <<loop>> dependency on genExprDefs's key set).
+    base_dmap :: M.Map AId AExpr
+    base_dmap = M.fromList [ (i, specExpr e) | ADef i _ e _ <- apkg_local_defs apkg ]
 
     spec_defs :: [ADef]
-    spec_defs = [ ADef i (specType ty) (M.findWithDefault (specExpr e) i spec_dmap) props
-                | ADef i ty e props <- apkg_local_defs apkg ]
+    spec_defs = tsortADefs (
+        [ ADef i (specType ty) (M.findWithDefault (specExpr e) i base_dmap) props
+        | ADef i ty e props <- apkg_local_defs apkg ] ++
+        genExprDefs)
 
     resolveConst :: AExpr -> AExpr
     resolveConst = go S.empty
@@ -2984,7 +3246,7 @@ specializeAPackageWith spec_name ps vals apkg =
         go vis e@(ASDef _ i)
           | S.member i vis = e
           | otherwise =
-              case M.lookup i spec_dmap of
+              case M.lookup i base_dmap of
                 Just rhs@(ASInt {}) -> rhs
                 Just rhs@(ASDef {}) -> go (S.insert i vis) rhs
                 _                   -> e
@@ -3174,37 +3436,117 @@ specializeAPackageWith spec_name ps vals apkg =
                                   Nothing -> expr'
               _ -> expr'
 
-    specExpr :: AExpr -> AExpr
-    specExpr = mapAExprWithType specType specNode
+    -- Extract a single concrete lane element directly when slicing an exact
+    -- element out of a PrimConcat (e.g., lane k of an unrolled Reg array read).
+    extractConcatLane :: Integer -> Integer -> [AExpr] -> Maybe AExpr
+    extractConcatLane vlo vhi = go 0 . reverse
       where
-        specNode (APrim oid ty' op args') = foldSpecPrim oid ty' op args'
-        specNode e@(AFunCall (ATBit (SizeConst w)) oid fname _ args')
-          | fname == clog2FunName
-          , [ASInt _ (ATBit (SizeConst w1)) l1] <- map resolveConst args'
-          , let u = maskToWidth w1 (ilValue l1)
-          , u > 0 = mkSizedLit oid w (log2 u)
-          | otherwise = e
-        specNode (ASParam ty' oid) =
-            case M.lookup oid valMap of
-              Just val ->
-                  case ty' of
-                    -- Leave any out-of-range narrowed size parameter unmasked
-                    -- so validateSpecialized catches it instead of silently truncating.
-                    ATBit (SizeConst w) -> ASInt defaultAId ty' (ilSizedDec w val)
-                    _                   -> ASInt defaultAId ty' (ilDec val)
-              Nothing -> ASParam ty' oid
-        specNode (ASInt oid ty'@(ATBit (SizeConst w)) lit)
-          | ilValue lit < 0 =
-              -- Compiler-generated modular constant (e.g. aAllOnes = -1);
-              -- canonicalize to unsigned [0, 2^w - 1].
-              ASInt oid ty' (ilSizedHex w (maskToWidth w (ilValue lit)))
-        specNode e@(ASAny ty'@(ATBit (SizeConst w)) Nothing) =
-            case apkg_unspec_to apkg of
-              Just "A" -> ASInt defaultAId ty' (ilSizedHex w (aaaa w))
-              Just "0" -> ASInt defaultAId ty' (ilSizedHex w 0)
-              Just "1" -> ASInt defaultAId ty' (ilSizedHex w ((2 ^ w) - 1))
-              _        -> e
-        specNode e = e
+        go _ [] = Nothing
+        go off (e:es) =
+            case aType e of
+              ATBit (SizeConst ew) ->
+                  if vlo == off && vhi == off + ew - 1
+                  then Just e
+                  else go (off + ew) es
+              _ -> Nothing
+
+    specWithLocal :: M.Map AId Integer -> [ADef] -> AExpr -> AExpr
+    specWithLocal env lds expr =
+        let substMap = L.foldl' (\acc (ADef lid _ rhs _) ->
+                                    let rhs' = specExprWith env (aSubst acc rhs)
+                                    in  M.insert lid rhs' acc)
+                                M.empty lds
+        in  specExprWith env (aSubst substMap expr)
+
+    specExpr :: AExpr -> AExpr
+    specExpr = specExprWith valMap
+
+    specExprWith :: M.Map AId Integer -> AExpr -> AExpr
+    specExprWith env = go
+      where
+        -- Short-circuit PrimIf before descending into the untaken branch so
+        -- genvar-guarded shifts (e.g. `if (gi == 0) din else rs[gi-1]`) never
+        -- evaluate out-of-range slices at gi == 0.
+        go (APrim oid ty PrimIf [c, thn, els]) =
+            let ty' = specType ty
+                c'  = go c
+            in  case resolveConst c' of
+                  rc | isTrue rc  -> go thn
+                     | isFalse rc -> go els
+                  _               -> foldSpecPrim oid ty' PrimIf [c', go thn, go els]
+        go (APrim oid ty PrimExtract [src, hi, lo]) =
+            let ty'  = specType ty
+                src' = go src
+                hi'  = go hi
+                lo'  = go lo
+            in  case (src', resolveConst hi', resolveConst lo') of
+                  (APrim _ _ PrimConcat es, ASInt _ _ lhi, ASInt _ _ llo)
+                    | Just laneE <- extractConcatLane (ilValue llo) (ilValue lhi) es -> laneE
+                  _ -> foldSpecPrim oid ty' PrimExtract [src', hi', lo']
+        go (APrim oid ty op args) =
+            foldSpecPrim oid (specType ty) op (map go args)
+        go (AMethCall ty oid mid args) =
+            let ty'   = specType ty
+                args' = map go args
+            in  case M.lookup oid genStateMap of
+                  Just (n, w, instNms) | getIdBaseString mid == "read" ->
+                      let calls = [ AMethCall (ATBit (SizeConst w)) instNm mid []
+                                  | instNm <- reverse instNms ]
+                      in  if n == 1
+                          then case calls of { (c:_) -> c; [] -> AMethCall ty' oid mid args' }
+                          else APrim defaultAId (ATBit (SizeConst (n * w))) PrimConcat calls
+                  _ -> AMethCall ty' oid mid args'
+        go (AMethValue ty oid mid) = AMethValue (specType ty) oid mid
+        go (ANoInlineFunCall ty oid f args) =
+            ANoInlineFunCall (specType ty) oid f (map go args)
+        go (AFunCall ty oid fname isC args) =
+            let ty'   = specType ty
+                args' = map go args
+                e     = AFunCall ty' oid fname isC args'
+            in  case (ty', fname == clog2FunName, map resolveConst args') of
+                  (ATBit (SizeConst w), True, [ASInt _ (ATBit (SizeConst w1)) l1])
+                    | let u = maskToWidth w1 (ilValue l1), u > 0 ->
+                        mkSizedLit oid w (log2 u)
+                  _ -> e
+        go (ATaskValue ty oid fname isC n) = ATaskValue (specType ty) oid fname isC n
+        go (ASPort ty oid) = ASPort (specType ty) oid
+        go (ASParam ty oid) =
+            let ty' = specType ty
+            in  case M.lookup oid env of
+                  Just val ->
+                      case ty' of
+                        -- Leave any out-of-range narrowed size parameter unmasked
+                        -- so validateSpecialized catches it instead of silently truncating.
+                        ATBit (SizeConst w) -> ASInt defaultAId ty' (ilSizedDec w val)
+                        _                   -> ASInt defaultAId ty' (ilDec val)
+                  Nothing -> ASParam ty' oid
+        go (ASDef ty oid) = ASDef (specType ty) oid
+        go (ASInt oid ty lit) =
+            let ty' = specType ty
+            in  case ty' of
+                  ATBit (SizeConst w) | ilValue lit < 0 ->
+                      -- Compiler-generated modular constant (e.g. aAllOnes = -1);
+                      -- canonicalize to unsigned [0, 2^w - 1].
+                      ASInt oid ty' (ilSizedHex w (maskToWidth w (ilValue lit)))
+                  _ -> ASInt oid ty' lit
+        go (ASReal oid ty r) = ASReal oid (specType ty) r
+        go (ASStr oid ty s) = ASStr oid (specType ty) s
+        go (ASAny ty mval) =
+            let ty' = specType ty
+            in  case (ty', fmap go mval) of
+                  (ATBit (SizeConst w), Nothing) ->
+                      case apkg_unspec_to apkg of
+                        Just "A" -> ASInt defaultAId ty' (ilSizedHex w (aaaa w))
+                        Just "0" -> ASInt defaultAId ty' (ilSizedHex w 0)
+                        Just "1" -> ASInt defaultAId ty' (ilSizedHex w ((2 ^ w) - 1))
+                        _        -> ASAny ty' Nothing
+                  (_, mval') -> ASAny ty' mval'
+        go (ASClock ty clk) = ASClock (specType ty) (specClock clk)
+        go (ASReset ty rst) = ASReset (specType ty) (specReset rst)
+        go (ASInout ty iot) = ASInout (specType ty) (specInout iot)
+        go (AMGate ty oid cid) = AMGate (specType ty) oid cid
+        go (ATuple ty es) = ATuple (specType ty) (map go es)
+        go (ATupleSel ty e idx) = ATupleSel (specType ty) (go e) idx
 
     specClock (AClock osc gate) = AClock (specExpr osc) (specExpr gate)
     specReset (AReset w)        = AReset (specExpr w)
@@ -3221,11 +3563,47 @@ specializeAPackageWith spec_name ps vals apkg =
                                | (vn, sz) <- avi_size_args avi ]
             }
 
-    specAction = mapATypes specType . mapAExprs specExpr
+    specActionList :: AAction -> [AAction]
+    specActionList (ACall oid mid (en : dIn : laneEn : _))
+      | Just (n, w, instNms) <- M.lookup oid genStateMap
+      , getIdBaseString mid == "write" =
+          let en'     = specExpr en
+              dIn'    = specExpr dIn
+              laneEn' = specExpr laneEn
+              mkLane (k, instNm) =
+                  let laneBit = if n == 1
+                                then laneEn'
+                                else foldSpecPrim defaultAId aTBool PrimExtract
+                                                  [laneEn', aNat k, aNat k]
+                      enK = foldSpecPrim defaultAId aTBool PrimBAnd [en', laneBit]
+                      dInK = if n == 1
+                             then dIn'
+                             else case dIn' of
+                                    APrim _ _ PrimConcat es
+                                      | Just laneE <- extractConcatLane (k * w) ((k + 1) * w - 1) es -> laneE
+                                    _ -> foldSpecPrim defaultAId (ATBit (SizeConst w)) PrimExtract
+                                                      [dIn', aNat ((k + 1) * w - 1), aNat (k * w)]
+                  in  if isFalse (resolveConst enK)
+                      then Nothing
+                      else Just (ACall instNm mid [enK, dInK])
+          in  mapMaybe mkLane (zip [0..] instNms)
+    specActionList act = [mapATypes specType (mapAExprs specExpr act)]
+
+    specRule :: ARule -> ARule
+    specRule r =
+        let r' = mapATypes specType (mapAExprs specExpr r)
+        in  r' { arule_actions = concatMap specActionList (arule_actions r) }
 
     specIFace ifc@(AIClock {}) = ifc { aif_clock = specClock (aif_clock ifc) }
     specIFace ifc@(AIReset {}) = ifc { aif_reset = specReset (aif_reset ifc) }
     specIFace ifc@(AIInout {}) = ifc { aif_inout = specInout (aif_inout ifc) }
+    specIFace (AIAction ins props pred nm body fi) =
+        let ins' = [ [ (i, specType t) | (i, t) <- mi ] | mi <- ins ]
+        in  AIAction ins' props (specExpr pred) nm (map specRule body) fi
+    specIFace (AIActionValue ins props pred nm body val fi) =
+        let ins' = [ [ (i, specType t) | (i, t) <- mi ] | mi <- ins ]
+            val' = mapATypes specType (mapAExprs specExpr val)
+        in  AIActionValue ins' props (specExpr pred) nm (map specRule body) val' fi
     specIFace ifc              = mapATypes specType (mapAExprs specExpr ifc)
 
     specProofObl (ProveEq e1 e2, mf)    = (ProveEq (specExpr e1) (specExpr e2), mf)
@@ -3242,11 +3620,12 @@ specializeAPackageWith spec_name ps vals apkg =
                  , apkg_external_wire_types = M.map (specIType nameEnv) (apkg_external_wire_types apkg)
                  , apkg_reset_list          = [ (rid, specReset r)
                                               | (rid, r) <- apkg_reset_list apkg ]
-                 , apkg_state_instances     = map specInst (apkg_state_instances apkg)
+                 , apkg_state_instances     = map specInst (apkg_state_instances apkg) ++ genStateInsts
                  , apkg_local_defs          = spec_defs
-                 , apkg_rules               = map (mapATypes specType . mapAExprs specExpr) (apkg_rules apkg)
+                 , apkg_rules               = map specRule (apkg_rules apkg)
                  , apkg_interface           = map specIFace (apkg_interface apkg)
                  , apkg_proof_obligations   = map specProofObl (apkg_proof_obligations apkg)
+                 , apkg_gen_blocks          = []
                  }
 
 -- ===============

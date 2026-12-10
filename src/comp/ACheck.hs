@@ -45,6 +45,7 @@ aMCheck apkg =
         && all (chkADef mrd) (apkg_local_defs apkg)
         && all (chkARule mrd) (apkg_rules apkg)
         && all (chkAIface mrd) (apkg_interface apkg)
+        && all (chkAGenBlock mrd) (apkg_gen_blocks apkg)
   where
     sizeParams = apkg_size_params apkg
     hasSizeParams = not (null sizeParams)
@@ -69,6 +70,7 @@ aSMCheck asp =
         && all (chkADef mrd) (aspkg_values asp)
         && all (chkADef mrd) (aspkg_inout_values asp)
         && all (chkAForeignBlock mrd) (aspkg_foreign_calls asp)
+        && all (chkAGenBlock mrd) (aspkg_gen_blocks asp)
         && chkDupWires asp
         -- XXX when module parameters carry an expr for default value,
         -- XXX check that here
@@ -79,6 +81,17 @@ aSMCheck asp =
           then Just (mkReqDomain sizeParams (aspkg_size_reqs asp))
           else Nothing
     defMap = M.fromList [ (i, d) | d@(ADef i _ _ _) <- aspkg_values asp ]
+
+chkAGenBlock :: Maybe ReqDomain -> AGenBlock -> Bool
+chkAGenBlock mrd gb =
+    let chkE e = eqAType mrd (chkAExpr mrd e) (aType e)
+    in  case gb of
+          AGenPack { agp_body = b, agp_local_defs = lds } ->
+              chkE b && all (chkADef mrd) lds
+          AGenReduce { agr_init = mIni, agr_body = b, agr_local_defs = lds } ->
+              maybe True chkE mIni && chkE b && all (chkADef mrd) lds
+          AGenStateArray { ags_init = mIni, ags_local_defs = lds } ->
+              maybe True chkE mIni && all (chkADef mrd) lds
 
 -- make sure a wire is never defined twice in an ASPackage
 chkDupWires :: ASPackage -> Bool
@@ -469,18 +482,18 @@ tracePP s x False = trace ("acheck:" ++ s ++ "\n" ++ show x) False
 -- Returns any names that are used but not defined.
 --
 aSignalCheck :: ASPackage -> [AId]
-aSignalCheck (ASPackage _ fmod ps _ _ is ios insts souts ds iods fs _ _ _) =
+aSignalCheck (ASPackage _ fmod ps _ _ is ios insts souts ds iods fs _ _ _ gbs) =
     let
         pnames = [ i | (i,_) <- ps ]
         inames = [ i | (i,_) <- is ]
         ionames= [ i | (i,_) <- ios ]
         dnames = [ i | ADef i _ _ _ <- ds ]
         snames = [ i | (i,_) <- souts ]
-
+        gbDefs = concatMap genBlockOutIds gbs
         -- used in ASDef
-        defs = dnames
+        defs = dnames ++ gbDefs
         -- used in ASPort
-        ports = inames ++ snames ++ ionames
+        ports = inames ++ snames ++ ionames ++ gbDefs
         -- used in ASParam
         params = pnames
 
@@ -499,8 +512,28 @@ aSignalCheck (ASPackage _ fmod ps _ _ is ios insts souts ds iods fs _ _ _) =
         portSet  = S.fromList ports
         paramSet = S.fromList params
 
+        checkGenBlock gb =
+            let gv = genBlockGenVar gb
+                pSet' = S.insert gv paramSet
+                (lDefs, gExprs) = case gb of
+                  AGenPack { agp_body = b, agp_local_defs = lds } ->
+                      (lds, b : [ e | ADef _ _ e _ <- lds ])
+                  AGenReduce { agr_init = ini, agr_body = b, agr_local_defs = lds } ->
+                      (lds, maybe [] (:[]) ini ++ b : [ e | ADef _ _ e _ <- lds ])
+                  AGenStateArray { ags_len = l, ags_elem_w = w,
+                                   ags_init = ini, ags_clk = c, ags_rst = mr,
+                                   ags_d_in = di, ags_lane_en = le, ags_en = en,
+                                   ags_local_defs = lds } ->
+                      (lds, maybe [] (:[]) ini ++ c : maybe [] (:[]) mr ++
+                            [ASDef (ATBit (normSizeExpr (l * w))) di,
+                             ASDef (ATBit l) le,
+                             ASDef aTBool en] ++
+                            [ e | ADef _ _ e _ <- lds ])
+                dSet' = S.union defSet (S.fromList [ i | ADef i _ _ _ <- lDefs ])
+            in  checkUses dSet' portSet pSet' gExprs
+
     in
-        checkUses defSet portSet paramSet exprs
+        checkUses defSet portSet paramSet exprs ++ concatMap checkGenBlock gbs
 
 
 -- return The list of all names not referenced in the given environments
@@ -544,11 +577,15 @@ checkUse ds is ps (AMGate _ i c) = []  -- XXX check i and c ?
 -- connections.
 
 aSMethCheck :: ASPackage -> Bool
-aSMethCheck (ASPackage _ _ _ _ _ _ _ ss _ ds iods fs _ _ _) =
+aSMethCheck (ASPackage _ _ _ _ _ _ _ ss _ ds iods fs _ _ _ gbs) =
     all chkMethAVInst ss  &&
     all chkMethADef ds    &&
     all chkMethADef iods  &&
-    all chkMethAForeignBlock fs
+    all chkMethAForeignBlock fs &&
+    all chkMethAGenBlock gbs
+
+chkMethAGenBlock :: AGenBlock -> Bool
+chkMethAGenBlock gb = all chkMethAExpr (findAExprs (:[]) gb)
 
 
 chkMethAExpr :: AExpr -> Bool

@@ -1,0 +1,15 @@
+checking package dependencies
+compiling SymVecGenForBSV.bsv
+code generation for mkSymVecGenFor starts
+Warning: "SymVecGenForBSV.bsv", line 56, column 8: (G0010)
+  Rule "loadCounters" was treated as more urgent than "decLane". Conflicts:
+    "loadCounters" cannot fire before "decLane":
+      calls to
+	cnts.write vs. cnts.write
+	cnts.write vs. cnts.read
+    "decLane" cannot fire before "loadCounters":
+      calls to cnts.write vs. cnts.write
+Verilog file created: mkSymVecGenFor.v
+code generation for sysSymVecGenForBSV starts
+Verilog file created: sysSymVecGenForBSV.v
+All packages are up to date.

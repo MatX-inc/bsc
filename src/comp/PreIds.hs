@@ -385,10 +385,12 @@ idPrimBOr = prelude_id_no fsPrimBOr
 idPrimBNot = prelude_id_no fsPrimBNot
 idPrimSL = prelude_id_no fsPrimSL
 idPrimSRL = prelude_id_no fsPrimSRL
-idPrimAnd, idPrimOr, idPrimRepeat :: Id
+idPrimAnd, idPrimOr, idPrimRepeat, idPrimGenPack, idPrimGenReduce :: Id
 idPrimAnd = prelude_id_no fsPrimAnd
 idPrimOr = prelude_id_no fsPrimOr
 idPrimRepeat = prelude_id_no fsPrimRepeat
+idPrimGenPack = prelude_id_no fsPrimGenPack
+idPrimGenReduce = prelude_id_no fsPrimGenReduce
 idPrimInv, idPrimIf, idPrimCase, idPrimArrayDynSelect, idPrimBuildArray :: Id
 idPrimInv = prelude_id_no fsPrimInv
 idPrimIf = prelude_id_no fsPrimIf

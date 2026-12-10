@@ -505,8 +505,11 @@ aSchedule_step1 errh flags prefix pps amod = do
 
   let nm = apkg_name amod
       gen_backend0 = apkg_backend amod
-      state = apkg_state_instances amod
+      genBlocks = apkg_gen_blocks amod
+      state = apkg_state_instances amod ++ mapMaybe genStateArrayVInst genBlocks
       userDefs = apkg_local_defs amod
+      genSynDefs = concatMap genBlockSyntheticDefs genBlocks
+      genOpaqueDefs = concatMap genBlockOpaqueDefs genBlocks
       rules_user = (apkg_rules amod)
       schedPragmas = apkg_schedule_pragmas amod
       ifs = apkg_interface amod
@@ -598,7 +601,7 @@ aSchedule_step1 errh flags prefix pps amod = do
   -- as well as the inverse map about how each method is used
   -- both maps are returned in the SchedInfo for use by later passes
   let (ruleUseMap, methodUseMap, new_defs) =
-          tr "let buildUseMaps" $ buildUseMaps defs rules state
+          tr "let buildUseMaps" $ buildUseMaps (defs ++ genSynDefs) rules state
 
   -- add in the new definitions (so we don't have to change code below)
   let defs' = tr "let defs" $ defs ++ new_defs
@@ -664,7 +667,7 @@ aSchedule_step1 errh flags prefix pps amod = do
   let str = "aschedule_" ++ ppString nm
       sd = mkReqDomain (apkg_size_params amod) (apkg_size_reqs amod)
   disjointState0
-      <- convIO $ initDisjointTestState str errh flags sd defs state ruletriple
+      <- convIO $ initDisjointTestState str errh flags sd (defs ++ genOpaqueDefs) state ruletriple
 
   -- dump ncSetCF when flagged
   when trace_ncsets $
@@ -1478,7 +1481,7 @@ aSchedule_step3 errh flags prefix pps amod ( scConflictMap0
   let tr s = tracep trace_sched_steps ("aSchedule: " ++ s)
       nm = apkg_name amod
       ifs = apkg_interface amod
-      state = apkg_state_instances amod
+      state = apkg_state_instances amod ++ mapMaybe genStateArrayVInst (apkg_gen_blocks amod)
       schedPragmas = apkg_schedule_pragmas amod
       -- convert (some) value and (all) action methods into rules
       interfaceRules = tr "let interfaceRules" $ concatMap cvtIfc ifs

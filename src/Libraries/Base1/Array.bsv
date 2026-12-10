@@ -32,12 +32,16 @@ endfunction
 function res_T foldr(function res_T f(any_T x, res_T y), res_T start, Array#(any_T) v);
 
   Integer ln = arrayLength(v);
-  res_T temp = start;
+  if (!isStaticInteger(ln))
+    return primArrayFoldr(f, start, v);
+  else begin
+    res_T temp = start;
 
-  for(Integer i = (ln - 1); i >= 0; i = i - 1)
-    temp = f(v[i], temp);
+    for(Integer i = (ln - 1); i >= 0; i = i - 1)
+      temp = f(v[i], temp);
 
-  return temp;
+    return temp;
+  end
 
 endfunction
 
@@ -59,13 +63,16 @@ endfunction
 function any_T foldr1(function any_T f(any_T x, any_T y), Array#(any_T) v);
 
   Integer ln = arrayLength(v);
+  if (!isStaticInteger(ln))
+    return primArrayFold1(f, v);
+  else begin
+    any_T temp = v[ln - 1];
 
-  any_T temp = v[ln - 1];
+    for(Integer i = (ln - 2); i >= 0; i = i - 1)
+      temp = f(v[i], temp);
 
-  for(Integer i = (ln - 2); i >= 0; i = i - 1)
-    temp = f(v[i], temp);
-
-  return temp;
+    return temp;
+  end
 
 endfunction
 
@@ -73,12 +80,16 @@ endfunction
 function res_T foldl(function res_T f(res_T x, any_T y), res_T start, Array#(any_T) v);
 
   Integer ln = arrayLength(v);
-  res_T temp = start;
+  if (!isStaticInteger(ln))
+    return primArrayFoldl(f, start, v);
+  else begin
+    res_T temp = start;
 
-  for(Integer i = 0; i < ln; i = i + 1)
-    temp = f(temp, v[i]);
+    for(Integer i = 0; i < ln; i = i + 1)
+      temp = f(temp, v[i]);
 
-  return temp;
+    return temp;
+  end
 
 endfunction
 
@@ -87,11 +98,9 @@ endfunction
 function any_T fold(function any_T f(any_T x, any_T y), Array#(any_T) v);
 
   Integer ln = arrayLength(v);
-
-/**/
-
-  // I suspect this is slower.
-  if(ln == 0)
+  if (!isStaticInteger(ln))
+    return primArrayFold1(f, v);
+  else if(ln == 0)
      return error("Vector.Fold: Zero length Vector");
   else if (ln == 1)
     return (v[0]);
@@ -139,13 +148,16 @@ endfunction
 function any_T foldl1(function any_T f(any_T x, any_T y), Array#(any_T) v);
 
   Integer ln = arrayLength(v);
+  if (!isStaticInteger(ln))
+    return primArrayFold1(f, v);
+  else begin
+    any_T temp = v[0];
 
-  any_T temp = v[0];
+    for(Integer i = 1; i < ln; i = i + 1)
+      temp = f(temp, v[i]);
 
-  for(Integer i = 1; i < ln; i = i + 1)
-    temp = f(temp, v[i]);
-
-  return temp;
+    return temp;
+  end
 
 endfunction
 

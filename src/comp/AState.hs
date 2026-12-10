@@ -38,7 +38,7 @@ import AUses(useDropCond)
 import AVerilogUtil(vNameToTask)
 import RSchedule(RAT, ratToNestedLists)
 import Wires(WireProps(..))
-import Data.Maybe (listToMaybe)
+import Data.Maybe (listToMaybe, mapMaybe)
 
 --import Debug.Trace
 --import Util(traces)
@@ -166,7 +166,9 @@ aState' flags pps schedule_info apkg = do
         mi = apkg_name apkg
         fmod = apkg_is_wrapped apkg
         size_ps = apkg_size_params apkg
-        vs = apkg_state_instances apkg
+        gen_state_insts = mapMaybe genStateArrayVInst (apkg_gen_blocks apkg)
+        gen_state_names = S.fromList (map avi_vname gen_state_insts)
+        vs = apkg_state_instances apkg ++ gen_state_insts
         ds = apkg_local_defs apkg
         ors = apkg_rules apkg
         ifc = apkg_interface apkg
@@ -578,13 +580,26 @@ aState' flags pps schedule_info apkg = do
 
     -- if there are no errors, this is the result to return
 
+        rewireGenBlock gb@(AGenStateArray { ags_clk = c, ags_rst = mr }) =
+            gb { ags_clk = case c of
+                             ASClock _ (AClock { aclock_osc = osc }) -> osc
+                             _ -> c
+               , ags_rst = fmap (\r -> case r of
+                                         ASReset _ (AReset { areset_wire = rw }) -> rw
+                                         _ -> r) mr }
+        rewireGenBlock gb = gb
+
+        gen_blocks' = mapAExprs (exprMap subst) (map rewireGenBlock (apkg_gen_blocks apkg))
+
+        real_vs'' = filter (\avi -> not (S.member (avi_vname avi) gen_state_names)) vs''
+
     let res =  ASPackage { aspkg_name            = mi,
                            aspkg_is_wrapped      = fmod,
                            aspkg_parameters      = param_inputs,
                            aspkg_outputs         = outputIds,
                            aspkg_inputs          = inputIds,
                            aspkg_inouts          = inoutIds,
-                           aspkg_state_instances =  vs'',
+                           aspkg_state_instances = real_vs'',
                            aspkg_state_outputs   = (svars ++ wvars) ,
                            aspkg_values          = defs'',
                            aspkg_inout_values    = iot_defs,
@@ -592,7 +607,8 @@ aState' flags pps schedule_info apkg = do
                            aspkg_inlined_ports   = [],
                            aspkg_size_reqs       = apkg_size_reqs apkg,
                            aspkg_signal_info     = signal_info,
-                           aspkg_comment_info    = comment_info }
+                           aspkg_comment_info    = comment_info,
+                           aspkg_gen_blocks      = gen_blocks' }
 
     -- does the number of uses (n) exceed the number of available ports (p)?
     let overused_ports = [ (o,m,k,n) | ((o,m),n) <- omns,

@@ -1,0 +1,5 @@
+bh0 add=44332211 revInc=11213141 any=1 all=1 eq=1
+bh0 red sum=a0 xor=40 fl=a5 bor=1 ramp=03020100
+bh1 allF=0 regs=40302010 sh=000000aa cnt=01000201 d1=55/77
+bh2 regs=4030ee10 sh=0000aabb cnt=00000100
+bh3 oob=4030ee10 cnt=00000000

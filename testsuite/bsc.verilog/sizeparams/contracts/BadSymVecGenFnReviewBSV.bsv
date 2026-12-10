@@ -3,7 +3,7 @@
 //   - 480.3:  sysBadMod1N3        -> G0140 (mod(2, 4) = 2 overflows UInt#(1))
 //   - 480.5:  sysBadEqBranch8     -> G0140 (i==7 reachable at n=8 overflows UInt#(2))
 //   - 480.12 / 480.30: sysBadPackDropDiv -> G0140 (d=0 divides by zero in pack cancellation)
-//   - 480.13 / 480.29: mkBadPackLeak     -> G0143 (ICLazyArray cell depends on __gen_idx_0)
+//   - 480.13 / 480.29: mkBadPackLeak     -> compiles via AGenPack without dropping (i == 0) ? a : b
 //   - 480.14: mkBadImpCondDep     -> G0143 (index-dependent implicit condition)
 //   - 480.15: mkBadPackShort      -> G0141 (Bit#(3) = primArrayPack(primArrayNew(1, 4'hA)))
 //   - 480.16: mkBadStaticIdxCheck -> G0143 (isStaticInteger on generator index)

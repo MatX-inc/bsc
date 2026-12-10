@@ -29,6 +29,9 @@ data SizePolyReason
     | SPRSymIdxCmpWidth
     | SPRSymVecImpCond
     | SPRSymIdxStaticCheck
+    | SPRSymVecState
+    | SPRSymVecFold
+    | SPRSymVecGenRule
     | SPRForeignVerilogFn
     | SPRDPIImport
     | SPRBitBlast
@@ -65,6 +68,18 @@ sizePolyReasonText reason =
           SPRSymIdxStaticCheck ->
               ( "Inspecting `isStaticInteger' on a symbolic Vector generator index"
               , "Avoid branching on `isStaticInteger' of a generator index (branch on `valueOf(n)' instead), or remove " ++
+                attrWord ++ " so the module is specialized per call site." )
+          SPRSymVecState ->
+              ( "Instantiating non-register modules in a symbolic-length Vector state array"
+              , "Symbolic-length state arrays currently support register primitives (mkReg, mkRegU, mkRegA), or remove " ++
+                attrWord ++ " so the module is specialized per call site." )
+          SPRSymVecFold ->
+              ( "Folding a symbolic-length Vector with an unsupported reduction operator"
+              , "Symbolic-length folds currently support associative additive/bitwise reductions ((+), (|), (&), (^), (||), (&&)), or remove " ++
+                attrWord ++ " so the module is specialized per call site." )
+          SPRSymVecGenRule ->
+              ( "Joining actions or rules over a symbolic-length Vector with unsupported or non-lane-local effects"
+              , "Symbolic-length joinActions/joinRules currently require lane-local writes to symbolic register arrays (and no cross-lane reads or scheduling pragmas in joinRules), or remove " ++
                 attrWord ++ " so the module is specialized per call site." )
           SPRForeignVerilogFn ->
               ( "Classic `foreign' Verilog function with a port list applied at a symbolic bit width"

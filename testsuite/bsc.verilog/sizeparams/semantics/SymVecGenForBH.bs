@@ -1,0 +1,123 @@
+package SymVecGenForBH where
+
+import Vector
+
+interface SymVecGenForBHIfc n w =
+    simdAdd      :: Vector n (Bit w) -> Vector n (Bit w) -> Vector n (Bit w)
+    revInc       :: Vector n (Bit w) -> Vector n (Bit w)
+    anyPos       :: Vector n (Bit w) -> Bool
+    allPos       :: Vector n (Bit w) -> Bool
+    eqInc        :: Vector n (Bit w) -> Vector n (Bit w) -> Bool
+    redSum       :: Vector n (Bit w) -> Bit w
+    redXor       :: Vector n (Bit w) -> Bit w
+    redFoldl     :: Bit w -> Vector n (Bit w) -> Bit w
+    redBoolOr    :: Vector n Bool -> Bool
+    writeAll     :: Vector n (Bit w) -> Action
+    writeLane    :: Bit 8 -> Bit w -> Action
+    readAll      :: Vector n (Bit w)
+    readInitRamp :: Vector n (Bit w)
+    shiftIn      :: Bit w -> Action
+    readShift    :: Vector n (Bit w)
+    loadCnts     :: Vector n (Bit w) -> Action
+    readCnts     :: Vector n (Bit w)
+
+{-# verilog mkSymVecGenForBH #-}
+mkSymVecGenForBH :: (Add 1 _n n, Add 1 _w w) => Module (SymVecGenForBHIfc n w)
+mkSymVecGenForBH =
+  module
+    regs  :: Vector n (Reg (Bit w)) <- replicateM (mkReg 0)
+    ramp  :: Vector n (Reg (Bit w)) <- genWithM (\i -> mkReg (fromInteger i))
+    shreg :: Vector n (Reg (Bit w)) <- replicateM (mkReg 0)
+    cnts  :: Vector n (Reg (Bit w)) <- replicateM (mkReg 0)
+
+    let mkLaneDec :: Integer -> Rules
+        mkLaneDec i =
+          rules
+            "decLane": when (select cnts i)._read > 0 ==>
+              (select cnts i) := (select cnts i)._read - 1
+        laneRules :: Vector n Rules
+        laneRules = genWith mkLaneDec
+    addRules (joinRules laneRules)
+
+    let inc1 :: Bit w -> Bit w
+        inc1 x = x + 1
+        nz :: Bit w -> Bool
+        nz x = x /= 0
+
+    interface
+      simdAdd a b = zipWith (+) a b
+      revInc a = reverse (map inc1 a)
+      anyPos a = Vector.any nz a
+      allPos a = Vector.all nz a
+      eqInc a b = (map inc1 a) == b
+      redSum a = fold (+) a
+      redXor a = fold (^) a
+      redFoldl z a = foldl (+) z a
+      redBoolOr a = fold (||) a
+      writeAll v = writeVReg regs v
+      writeLane idx v = (select regs idx) := v
+      readAll = readVReg regs
+      readInitRamp = readVReg ramp
+      shiftIn din =
+        let mkStage :: Integer -> Action
+            mkStage i = (select shreg i) := (if i == 0 then din else (select shreg (i - 1))._read)
+            stages :: Vector n Action
+            stages = genWith mkStage
+        in  joinActions stages
+      readShift = readVReg shreg
+      loadCnts v = writeVReg cnts v
+      readCnts = readVReg cnts
+
+{-# verilog sysSymVecGenForBH #-}
+sysSymVecGenForBH :: Module Empty
+sysSymVecGenForBH =
+  module
+    d1 :: SymVecGenForBHIfc 1 8 <- mkSymVecGenForBH
+    d4 :: SymVecGenForBHIfc 4 8 <- mkSymVecGenForBH
+    st :: Reg (Bit 4) <- mkReg 0
+
+    rules
+      "step0": when st == 0 ==> do
+        let a4 :: Vector 4 (Bit 8)
+            a4 = 0x10 :> 0x20 :> 0x30 :> 0x40 :> nil
+            b4 :: Vector 4 (Bit 8)
+            b4 = 0x01 :> 0x02 :> 0x03 :> 0x04 :> nil
+            e4 :: Vector 4 (Bit 8)
+            e4 = 0x11 :> 0x21 :> 0x31 :> 0x41 :> nil
+            bv4 :: Vector 4 Bool
+            bv4 = False :> True :> False :> False :> nil
+            a1 :: Vector 1 (Bit 8)
+            a1 = 0x55 :> nil
+        $display "bh0 add=%h revInc=%h any=%b all=%b eq=%b"
+          (pack (d4.simdAdd a4 b4)) (pack (d4.revInc a4))
+          (d4.anyPos a4) (d4.allPos a4) (d4.eqInc a4 e4)
+        $display "bh0 red sum=%h xor=%h fl=%h bor=%b ramp=%h"
+          (d4.redSum a4) (d4.redXor a4) (d4.redFoldl 0x05 a4)
+          (d4.redBoolOr bv4) (pack d4.readInitRamp)
+        d4.writeAll a4
+        d4.shiftIn 0xAA
+        d4.loadCnts (0x01 :> 0x02 :> 0x00 :> 0x01 :> nil)
+        d1.writeAll a1
+        d1.shiftIn 0x77
+        st := 1
+
+      "step1": when st == 1 ==> do
+        let z4 :: Vector 4 (Bit 8)
+            z4 = 0x10 :> 0x00 :> 0x30 :> 0x40 :> nil
+        $display "bh1 allF=%b regs=%h sh=%h cnt=%h d1=%h/%h"
+          (d4.allPos z4) (pack d4.readAll) (pack d4.readShift)
+          (pack d4.readCnts) (pack d1.readAll) (pack d1.readShift)
+        d4.writeLane 1 0xEE
+        d4.shiftIn 0xBB
+        st := 2
+
+      "step2": when st == 2 ==> do
+        $display "bh2 regs=%h sh=%h cnt=%h"
+          (pack d4.readAll) (pack d4.readShift) (pack d4.readCnts)
+        d4.writeLane 9 0x99
+        st := 3
+
+      "step3": when st == 3 ==> do
+        $display "bh3 oob=%h cnt=%h"
+          (pack d4.readAll) (pack d4.readCnts)
+        $finish 0

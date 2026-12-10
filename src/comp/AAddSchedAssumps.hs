@@ -9,6 +9,7 @@ import Flags(Flags, showElabProgress)
 import IConv(iConvExpr)
 import ASyntax
 import ASyntaxUtil
+import Data.Maybe(mapMaybe)
 import ISyntax
 import ISyntaxUtil hiding (noReset)
 import IExpandUtils(HExpr, HeapData)
@@ -83,7 +84,7 @@ aAddSchedAssumps apkg schedule schedinfo = (apkg'', schedinfo')
         instSchedMap = M.fromList
                          [(n, methodConflictInfo (vSched vmi))
                              | AVInst { avi_vname = n, avi_vmi = vmi }  <- insts ]
-        insts = apkg_state_instances apkg
+        insts = apkg_state_instances apkg ++ mapMaybe genStateArrayVInst (apkg_gen_blocks apkg)
         apkg' = apkg
         doCFAssumps = addCFAssumps pragmas ruleMethodMap instSchedMap cmpRule
         (rs', newUseInfos) = unzip (map doCFAssumps (apkg_rules apkg'))

@@ -1,0 +1,13 @@
+checking package dependencies
+compiling BadVecOfFifoBSV.bsv
+code generation for mkBadVecOfFifo starts
+Error: "BadVecOfFifoBSV.bsv", line 12, column 31: (G0143)
+  Instantiating non-register modules in a symbolic-length Vector state array
+  is currently not supported with synthesized size parameters `n', `w'.
+  
+  Symbolic-length state arrays currently support register primitives (mkReg,
+  mkRegU, mkRegA), or remove the synthesize attribute so the module is
+  specialized per call site.
+  During elaboration of `fs' at "BadVecOfFifoBSV.bsv", line 12, column 31.
+  During elaboration of `mkBadVecOfFifo' at "BadVecOfFifoBSV.bsv", line 10,
+  column 8.

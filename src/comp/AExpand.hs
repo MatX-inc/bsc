@@ -90,14 +90,17 @@ expandASPackage errh keepFires expnond expcheap pkg =
         os = aspkg_outputs pkg
         ios = aspkg_inouts pkg
         si = aspkg_signal_info pkg
+        gbs = aspkg_gen_blocks pkg
+        genPins = aVars gbs ++ concatMap genStateInputIds gbs
         -- ok to inline the submodule enables, just not mux inputs
         muxes = aspsi_mux_selectors si ++
-                aspsi_mux_values si
+                aspsi_mux_values si ++
+                genPins
 
         (ss', ws', ds', fs') =
             -- trace ("aExpand " ++ ppReadable ds) $
             aExpDefs errh keepFires expnond expcheap aoptExpandTest
-                     sigInfo os ios muxes (ss, ws, ds, fs)
+                     sigInfo os ios muxes genPins (ss, ws, ds, fs)
     in
         pkg { aspkg_state_instances = ss',
               aspkg_inlined_ports = ws',
@@ -146,10 +149,10 @@ expandASPackage errh keepFires expnond expcheap pkg =
 
 
 aExpDefs :: ErrorHandle -> Bool -> Bool -> Bool -> ExpandTest [AForeignBlock] ->
-            ASPSignalInfo -> [AOutput] -> [AInput] -> [AId] ->
+            ASPSignalInfo -> [AOutput] -> [AInput] -> [AId] -> [AId] ->
             ([AVInst], [AId], [ADef], [AForeignBlock]) ->
             ([AVInst], [AId], [ADef], [AForeignBlock])
-aExpDefs errh keepFires expnond expcheap expTest sigInfo os ios muxes (ss', ws', ds', fs') =
+aExpDefs errh keepFires expnond expcheap expTest sigInfo os ios muxes genPins (ss', ws', ds', fs') =
     let
         usemap = createUseMap muxes (ss', ws', ds', fs')
         sorted_defs = tsortDefs errh ds'
@@ -161,6 +164,7 @@ aExpDefs errh keepFires expnond expcheap expTest sigInfo os ios muxes (ss', ws',
         -- keep sched ids, defs for module outputs, and submodule inputs
         -- XXX the us of isMethId should be conditional with the keep-inlined-boundaries flag.
         keepIds = keepSchIds ++
+                  genPins ++
                   (map fst os) ++ (map fst ios) ++
                   [ i | ADef i _ _ _ <- ds', isMethId i || hasIdProp i IdP_keepEvenUnused ]
 
@@ -169,7 +173,7 @@ aExpDefs errh keepFires expnond expcheap expTest sigInfo os ios muxes (ss', ws',
                              sexpcheap = expcheap, suses = usemap,
                              skeeps = (S.fromList keepIds),
                              sss = ss',
-                             sinstVars = S.fromList (aVars ss'),
+                             sinstVars = S.fromList (aVars ss' ++ genPins),
                              sws = ws', sfs = fs',
                              sexpandTest = expTest}
     in
@@ -238,7 +242,8 @@ createUseMap  muxes (ss', ws', ds', fs') = usemap
 aSRemoveUnused :: Bool -> ASPackage -> ASPackage
 aSRemoveUnused keepfires pkg =
     let ds = aspkg_values pkg
-        vused = aVars (aspkg_state_instances pkg)
+        gbs = aspkg_gen_blocks pkg
+        vused = aVars (aspkg_state_instances pkg) ++ aVars gbs ++ concatMap genStateInputIds gbs
         fused = aVars (aspkg_foreign_calls pkg) ++
                 (concat [ afc_writes fc
                         | (_,fcs) <- aspkg_foreign_calls pkg
@@ -246,10 +251,6 @@ aSRemoveUnused keepfires pkg =
         fires = if keepfires then [i | (ADef i _t _e _) <- ds, isFire i] else []
         ds' = (collDefs (vused ++ fused ++ fires ) ds)
     in
-        -- trace ("aSRemoveUnused \nds = " ++ ppReadable ds ++
-        --        "\n ds' = " ++ ppReadable ds') $
-        --traces( "aSRemoveUnused : old defs: " ++ ppReadable ds ) $
-        --traces( "aSRemoveUnused : new defs: " ++ ppReadable ds' ) $
         pkg { aspkg_values = ds' }
 
 
@@ -265,14 +266,12 @@ aSRemoveUnused keepfires pkg =
 
 aRemoveUnused :: APackage -> APackage
 aRemoveUnused apkg =
---    trace ("aRemoveUnused:\n   vused " ++ ppReadable vused
---    ++ "\n   rused: " ++ ppReadable rused
---    ++ "\n   iused: " ++ ppReadable iused) $
         apkg { apkg_local_defs = ds' }
-  where ds' = collDefs (vused ++ rused ++ iused) (apkg_local_defs apkg)
+  where ds' = collDefs (vused ++ rused ++ iused ++ gused) (apkg_local_defs apkg)
         vused = aVars (apkg_state_instances apkg)
         rused = aVars (apkg_rules apkg)
         iused = aVars (apkg_interface apkg)
+        gused = aVars (apkg_gen_blocks apkg)
 
 
 -- ==============================
@@ -343,7 +342,8 @@ xaSRemoveUnused keepFires pkg =
   where
         ds = aspkg_values pkg
         ss = aspkg_state_instances pkg
-        vused = aVars ss ++ concatMap stArgs ss
+        gbs = aspkg_gen_blocks pkg
+        vused = aVars ss ++ concatMap stArgs ss ++ aVars gbs ++ concatMap genStateInputIds gbs
         -- XXX the us of isMethId should be conditional with the keep-inlined-boundaries flag.
         oused = map fst (aspkg_outputs pkg)
                 ++ map fst (aspkg_inouts pkg)

@@ -3,6 +3,17 @@
 {-# LANGUAGE DeriveDataTypeable #-}
 module ASyntax(
         APackage(..),
+        AGenReduceOp(..),
+        AGenRegKind(..),
+        AGenBlock(..),
+        genBlockOutTypes,
+        genBlockOutIds,
+        genBlockGenVar,
+        genRegKindModName,
+        genRegKindAggModName,
+        genReduceOpToInt,
+        intToGenReduceOp,
+        isGenStateArrayModName,
         getAPackageFieldInfos,
         getAPackageClocks,
         getAPackageInputs,
@@ -204,12 +215,162 @@ data APackage = APackage {
             -- instantiation tree of rules and methods
     apkg_inst_tree :: InstTree,
             -- proof obligations which have not yet been discharged
-    apkg_proof_obligations :: [(ProofObligation AExpr, MsgFn)]
+    apkg_proof_obligations :: [(ProofObligation AExpr, MsgFn)],
+            -- Verilog-2001 generate-for blocks (empty for non-generated modules)
+    apkg_gen_blocks :: [AGenBlock]
     } deriving (Eq, Show)
 
 instance NFData APackage where
-    rnf (APackage n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17 n18 n19) =
-        rnf18 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17 n18 `seq` rnf n19
+    rnf (APackage n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17 n18 n19 n20) =
+        rnf18 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17 n18 `seq` rnf2 n19 n20
+
+-- Associative reduction operator lowered to a Verilog-2001 generate-for
+-- prefix wire chain (and unrolled during Bluesim link-time specialization).
+data AGenReduceOp
+    = AGenRedAdd
+    | AGenRedOr
+    | AGenRedAnd
+    | AGenRedXor
+    deriving (Eq, Ord, Show)
+
+instance NFData AGenReduceOp where
+    rnf AGenRedAdd = ()
+    rnf AGenRedOr  = ()
+    rnf AGenRedAnd = ()
+    rnf AGenRedXor = ()
+
+instance PPrint AGenReduceOp where
+    pPrint _ _ AGenRedAdd = text "+"
+    pPrint _ _ AGenRedOr  = text "|"
+    pPrint _ _ AGenRedAnd = text "&"
+    pPrint _ _ AGenRedXor = text "^"
+
+genReduceOpToInt :: AGenReduceOp -> Integer
+genReduceOpToInt AGenRedAdd = 0
+genReduceOpToInt AGenRedOr  = 1
+genReduceOpToInt AGenRedAnd = 2
+genReduceOpToInt AGenRedXor = 3
+
+intToGenReduceOp :: Integer -> Maybe AGenReduceOp
+intToGenReduceOp 0 = Just AGenRedAdd
+intToGenReduceOp 1 = Just AGenRedOr
+intToGenReduceOp 2 = Just AGenRedAnd
+intToGenReduceOp 3 = Just AGenRedXor
+intToGenReduceOp _ = Nothing
+
+-- Register primitive instantiated inside an AGenStateArray generate loop.
+data AGenRegKind
+    = AGenRegN
+    | AGenRegUN
+    | AGenRegA
+    deriving (Eq, Ord, Show)
+
+instance NFData AGenRegKind where
+    rnf AGenRegN  = ()
+    rnf AGenRegUN = ()
+    rnf AGenRegA  = ()
+
+instance PPrint AGenRegKind where
+    pPrint _ _ AGenRegN  = text "RegN"
+    pPrint _ _ AGenRegUN = text "RegUN"
+    pPrint _ _ AGenRegA  = text "RegA"
+
+genRegKindModName :: AGenRegKind -> String
+genRegKindModName AGenRegN  = "RegN"
+genRegKindModName AGenRegUN = "RegUN"
+genRegKindModName AGenRegA  = "RegA"
+
+genRegKindAggModName :: AGenRegKind -> String
+genRegKindAggModName AGenRegN  = "__BSC_GEN_REG_N"
+genRegKindAggModName AGenRegUN = "__BSC_GEN_REG_UN"
+genRegKindAggModName AGenRegA  = "__BSC_GEN_REG_A"
+
+isGenStateArrayModName :: String -> Maybe AGenRegKind
+isGenStateArrayModName "__BSC_GEN_REG_N"  = Just AGenRegN
+isGenStateArrayModName "__BSC_GEN_REG_UN" = Just AGenRegUN
+isGenStateArrayModName "__BSC_GEN_REG_A"  = Just AGenRegA
+isGenStateArrayModName _                  = Nothing
+
+-- Parameterized Verilog-2001 generate-for blocks carried through the backend
+-- and unrolled in SimExpand during concrete Bluesim specialization.
+data AGenBlock
+    = AGenPack {
+        agp_out        :: AId,
+        agp_var        :: AId,
+        agp_len        :: ASize,
+        agp_elem_w     :: ASize,
+        agp_body       :: AExpr,
+        agp_local_defs :: [ADef]
+      }
+    | AGenReduce {
+        agr_out        :: AId,
+        agr_var        :: AId,
+        agr_len        :: ASize,
+        agr_elem_w     :: ASize,
+        agr_op         :: AGenReduceOp,
+        agr_init       :: Maybe AExpr,
+        agr_body       :: AExpr,
+        agr_local_defs :: [ADef]
+      }
+    | AGenStateArray {
+        ags_name       :: AId,
+        ags_kind       :: AGenRegKind,
+        ags_var        :: AId,
+        ags_len        :: ASize,
+        ags_elem_w     :: ASize,
+        ags_init       :: Maybe AExpr,
+        ags_clk        :: AExpr,
+        ags_rst        :: Maybe AExpr,
+        ags_q_out      :: AId,
+        ags_d_in       :: AId,
+        ags_lane_en    :: AId,
+        ags_en         :: AId,
+        ags_local_defs :: [ADef]
+      }
+    deriving (Eq, Ord, Show)
+
+instance NFData AGenBlock where
+    rnf (AGenPack o v l w b ds) = rnf6 o v l w b ds
+    rnf (AGenReduce o v l w op ini b ds) = rnf8 o v l w op ini b ds
+    rnf (AGenStateArray nm k v l w ini clk rst qo di le en ds) =
+        rnf8 nm k v l w ini clk rst `seq` rnf5 qo di le en ds
+
+genBlockOutTypes :: AGenBlock -> [(AId, AType)]
+genBlockOutTypes (AGenPack { agp_out = o, agp_len = l, agp_elem_w = w }) =
+    [(o, ATBit (normSizeExpr (l * w)))]
+genBlockOutTypes (AGenReduce { agr_out = o, agr_elem_w = w }) =
+    [(o, ATBit (normSizeExpr w))]
+genBlockOutTypes (AGenStateArray { ags_q_out = qo, ags_len = l, ags_elem_w = w }) =
+    [(qo, ATBit (normSizeExpr (l * w)))]
+
+genBlockOutIds :: AGenBlock -> [AId]
+genBlockOutIds = map fst . genBlockOutTypes
+
+genBlockGenVar :: AGenBlock -> AId
+genBlockGenVar (AGenPack { agp_var = v })       = v
+genBlockGenVar (AGenReduce { agr_var = v })     = v
+genBlockGenVar (AGenStateArray { ags_var = v }) = v
+
+instance PPrint AGenBlock where
+    pPrint d _ (AGenPack o v l w b ds) =
+        text "genpack" <+> pPrint d 0 o <+> text "for" <+> pPrint d 0 v <+>
+        text "<" <+> pPrint d 0 l <+> text "elemW=" <> pPrint d 0 w <+>
+        text "=" <+> pPrint d 0 b $+$
+        vcat (map (pPrint d 0) ds)
+    pPrint d _ (AGenReduce o v l w op ini b ds) =
+        text "genreduce" <+> pPrint d 0 o <+> pPrint d 0 op <+>
+        text "for" <+> pPrint d 0 v <+> text "<" <+> pPrint d 0 l <+>
+        text "elemW=" <> pPrint d 0 w <+> text "init=" <> pPrint d 0 ini <+>
+        text "=" <+> pPrint d 0 b $+$
+        vcat (map (pPrint d 0) ds)
+    pPrint d _ (AGenStateArray nm k v l w ini clk rst qo di le en ds) =
+        text "genstate" <+> pPrint d 0 nm <+> pPrint d 0 k <+>
+        text "for" <+> pPrint d 0 v <+> text "<" <+> pPrint d 0 l <+>
+        text "elemW=" <> pPrint d 0 w <+> text "init=" <> pPrint d 0 ini <+>
+        text "ports=(" <> pPrint d 0 qo <> comma <+> pPrint d 0 di <> comma <+>
+        pPrint d 0 le <> comma <+> pPrint d 0 en <> text ")" <+>
+        text "clk=" <> pPrint d 0 clk <+> text "rst=" <> pPrint d 0 rst $+$
+        vcat (map (pPrint d 0) ds)
 
 getAPackageFieldInfos :: APackage -> [VFieldInfo]
 getAPackageFieldInfos = map aif_fieldinfo . apkg_interface
@@ -303,13 +464,15 @@ data ASPackage = ASPackage {
         -- info about which Ids are for what purpose
         aspkg_signal_info :: ASPSignalInfo,
         -- user comments to be included in the output RTL
-        aspkg_comment_info :: ASPCommentInfo
+        aspkg_comment_info :: ASPCommentInfo,
+        -- Verilog-2001 generate-for blocks (empty for non-generated modules)
+        aspkg_gen_blocks :: [AGenBlock]
     }
         deriving (Eq, Show)
 
 instance NFData ASPackage where
-    rnf (ASPackage n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15) =
-        rnf15 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15
+    rnf (ASPackage n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16) =
+        rnf15 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 `seq` rnf n16
 
 isSizeParamEntry :: (AId, AType) -> Bool
 isSizeParamEntry (i, ATAbstract aid []) = i == aid
@@ -1537,7 +1700,10 @@ instance PPrint APackage where
         text "-- AP instance comments" $+$
         foldr (($+$) . ppInstComment d) empty (apkg_inst_comments apkg) $+$
         text "-- AP remaining proof obligations" $+$
-        pPrint d 0 (apkg_proof_obligations apkg)
+        pPrint d 0 (apkg_proof_obligations apkg) $+$
+        (if null (apkg_gen_blocks apkg) then empty
+         else text "-- AP generate blocks" $+$
+              foldr (($+$) . pPrint d 0) empty (apkg_gen_blocks apkg))
 
 ppInstComment :: PDetail -> (Id, [String]) -> Doc
 ppInstComment d (i, cs) =
@@ -1578,7 +1744,7 @@ ppVTI :: PDetail -> (VModInfo, [AExpr], [(AId, Integer)]) -> Doc
 ppVTI d (vi, es, ns) = sep [pPrint d 0 (vName vi), pPrint d 0 vi, pPrint d 0 es, pPrint d 0 ns]
 
 instance PPrint ASPackage where
-    pPrint d p pack@(ASPackage mi fmod ps _sreqs exps is ios ss sos ds iods fs ws ids cmap) =
+    pPrint d p pack@(ASPackage mi fmod ps _sreqs exps is ios ss sos ds iods fs ws ids cmap gbs) =
         (text "ASPackage" <+> ppId d mi <> if fmod then text " -- function" else text "") $+$
         text "-- ASPackage parameters" $+$
         (text "" <+> sep (map (pPrint d 0) ps) <> text ";") $+$
@@ -1600,6 +1766,9 @@ instance PPrint ASPackage where
         foldr (($+$) . pPrint d 0) (text "") iods $+$
         text "-- ASP foreign function calls" $+$
         foldr (($+$) . pPrint d 0) (text "") fs $+$
+        (if null gbs then empty
+         else text "-- ASP generate blocks" $+$
+              foldr (($+$) . pPrint d 0) (text "") gbs) $+$
         text "--ASP Signal Info" $+$ pPrint d 0 (aspkg_signal_info pack)
 
 instance PPrint ASchedule where
@@ -1870,8 +2039,9 @@ instance (PPrintExpand a) => PPrintExpand [a] where
                             in  text "[" <> commaSep xs' <> text "]"
 
 ppeAPackage :: Int -> PDetail -> APackage -> Doc
-ppeAPackage lim d apkg@(APackage { apkg_local_defs = ds }) =
-    let edef = PExpandDef { defmap = M.fromList [(id,expr) | (ADef id _ expr _) <- ds ]
+ppeAPackage lim d apkg@(APackage { apkg_local_defs = ds, apkg_gen_blocks = gbs }) =
+    let genMap = [ (i, ASPort t i) | gb <- gbs, (i, t) <- genBlockOutTypes gb ]
+        edef = PExpandDef { defmap = M.fromList ([(id,expr) | (ADef id _ expr _) <- ds ] ++ genMap)
                           ,lookupLimit = lim
                           ,lookupLevel = 0 }
      in
@@ -1904,7 +2074,10 @@ ppeAPackage lim d apkg@(APackage { apkg_local_defs = ds }) =
         text "-- AP instance comments" $+$
         foldr (($+$) . ppInstComment d) empty (apkg_inst_comments apkg) $+$
         text "-- AP remaining proof obligations" $+$
-        pPrint d 0 (apkg_proof_obligations apkg)
+        pPrint d 0 (apkg_proof_obligations apkg) $+$
+        (if null (apkg_gen_blocks apkg) then empty
+         else text "-- AP generate blocks" $+$
+              foldr (($+$) . pPrint d 0) empty (apkg_gen_blocks apkg))
 
 ppeVI :: PExpandDef -> PDetail -> AVInst -> Doc
 ppeVI m d (AVInst i t ui mts pts vi es _sargs ns) =

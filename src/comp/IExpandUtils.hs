@@ -59,9 +59,10 @@ module IExpandUtils(
         getSizeDomain, setSizeDomain, getBranchSizeDomain, getBranchFacts,
         getBranchHeapFloor, withBranchFacts, withSizeFacts, withDynIntsAndGuards, recordSizeReqG,
         getSymCmpIfs, setSymCmpIfs, getSymCmpVisits, setSymCmpVisits,
-        getDynInts, setDynInts, freshDynInt, withBoundedIdxVar, getBoundedVarMap,
+        getDynInts, setDynInts, allocFreshDynId, freshDynInt, withBoundedIdxVar, getBoundedVarMap,
         getScopedDynVars,
         getSymGenCache, setSymGenCache,
+        getGenLoopVars, withGenLoopVar, withExistingGenLoopVar, getGenModCtx, withGenModCtx,
         cleanupFinalRules,
         heapCellToHExpr,
         canLiftCond,
@@ -653,8 +654,14 @@ data GState = GState {
         g_scoped_dyn_vars :: !(S.Set Id),
         g_dyn_int_next :: !Int,
         -- memoization cache for ICSymArray generator applications, keyed by
-        -- (genFn heap ptr, index ASize, bounded-var intervals, branch facts)
-        g_sym_gen_cache :: !(M.Map (HeapPointer, ASize, [(Id, ASize, ASize)], [SizeFact]) HExpr)
+        -- (genFn heap ptr, index ASize, bounded-var intervals, branch/domain facts, active gen loop vars)
+        g_sym_gen_cache :: !(M.Map (HeapPointer, ASize, [(Id, ASize, ASize)], [SizeFact], [Id]) HExpr),
+        -- active Verilog-2001 generate-for loop genvars (lowered as hardware
+        -- ICSize SizeVar parameters instead of runtime dynamic indices)
+        g_gen_loop_vars :: !(S.Set Id),
+        -- active symbolic Vector mapM/replicateM/genWithM module-capture scope:
+        -- Just (gvId, lamVarId, len)
+        g_gen_mod_ctx :: !(Maybe (Id, Id, ASize))
         }
 
 initGState :: ErrorHandle -> Flags ->
@@ -725,7 +732,9 @@ initGState errh flags symt alldefs atf_cache defId is_noinlined_func pps =
                       g_dyn_ints = M.empty,
                       g_scoped_dyn_vars = S.empty,
                       g_dyn_int_next = 0,
-                      g_sym_gen_cache = M.empty
+                      g_sym_gen_cache = M.empty,
+                      g_gen_loop_vars = S.empty,
+                      g_gen_mod_ctx = Nothing
  }
     in  gs
 
@@ -751,10 +760,10 @@ getBranchFacts = gets g_branch_facts
 getBranchHeapFloor :: G (Maybe HeapPointer)
 getBranchHeapFloor = gets g_branch_heap_floor
 
-getSymGenCache :: G (M.Map (HeapPointer, ASize, [(Id, ASize, ASize)], [SizeFact]) HExpr)
+getSymGenCache :: G (M.Map (HeapPointer, ASize, [(Id, ASize, ASize)], [SizeFact], [Id]) HExpr)
 getSymGenCache = gets g_sym_gen_cache
 
-setSymGenCache :: M.Map (HeapPointer, ASize, [(Id, ASize, ASize)], [SizeFact]) HExpr -> G ()
+setSymGenCache :: M.Map (HeapPointer, ASize, [(Id, ASize, ASize)], [SizeFact], [Id]) HExpr -> G ()
 setSymGenCache m = modify (\s -> s { g_sym_gen_cache = m })
 
 withBranchFacts :: [SizeFact] -> G a -> G a
@@ -940,6 +949,75 @@ withBoundedIdxVar pos lo hi act = do
                                                 else Just (addSizeFacts oldFs (g_size_domain s1))
                       , g_branch_heap_floor = oldFloor
                       })
+    return res
+
+getGenLoopVars :: G (S.Set Id)
+getGenLoopVars = gets g_gen_loop_vars
+
+withGenLoopVar :: Position -> ASize -> ASize -> (Id -> G a) -> G a
+withGenLoopVar pos lo hi act = do
+    vid <- allocFreshDynId pos "gi_"
+    s0 <- get
+    let sd0       = g_size_domain s0
+        bsd0      = fromMaybe sd0 (g_branch_sd s0)
+        bmap0     = M.map (\(_, l, h) -> (l, h)) (g_dyn_ints s0)
+        oldScoped = g_scoped_dyn_vars s0
+        oldGuards = g_branch_guards s0
+        oldFs     = g_branch_facts s0
+        oldBsd    = g_branch_sd s0
+        oldFloor  = g_branch_heap_floor s0
+        curHp     = hp s0
+        newFloor  = Just (case oldFloor of { Just f -> max f curHp; Nothing -> curHp })
+        nonEmptyGuards =
+            case projectBoundedSize bsd0 bmap0 (normSizeExpr (hi - lo)) of
+              Just (_, maxDiff)
+                | S.disjoint (freeSizeVars maxDiff) (M.keysSet bmap0) ->
+                    [(normSizeExpr maxDiff, SizeConst 0)]
+              _ -> []
+        guardFs   = [ SFGe a b | (a, b) <- nonEmptyGuards ]
+        allFs     = guardFs ++ oldFs
+        allGuards = nonEmptyGuards ++ oldGuards
+        newBsd    = if null allFs
+                      then oldBsd
+                      else Just (addSizeFacts allFs sd0)
+    put s0 { g_dyn_ints          = M.insert vid (Nothing, lo, hi) (g_dyn_ints s0)
+           , g_scoped_dyn_vars   = S.insert vid oldScoped
+           , g_gen_loop_vars     = S.insert vid (g_gen_loop_vars s0)
+           , g_branch_guards     = allGuards
+           , g_branch_facts      = allFs
+           , g_branch_sd         = newBsd
+           , g_branch_heap_floor = newFloor
+           }
+    res <- act vid
+    modify (\s1 -> s1 { g_dyn_ints          = M.delete vid (g_dyn_ints s1)
+                      , g_scoped_dyn_vars   = oldScoped
+                      , g_gen_loop_vars     = S.delete vid (g_gen_loop_vars s1)
+                      , g_branch_guards     = oldGuards
+                      , g_branch_facts      = oldFs
+                      , g_branch_sd         = if null oldFs
+                                                then Nothing
+                                                else Just (addSizeFacts oldFs (g_size_domain s1))
+                      , g_branch_heap_floor = oldFloor
+                      })
+    return res
+
+withExistingGenLoopVar :: Id -> G a -> G a
+withExistingGenLoopVar vid act = do
+    oldGvs <- gets g_gen_loop_vars
+    modify (\s -> s { g_gen_loop_vars = S.insert vid oldGvs })
+    res <- act
+    modify (\s -> s { g_gen_loop_vars = oldGvs })
+    return res
+
+getGenModCtx :: G (Maybe (Id, Id, ASize))
+getGenModCtx = gets g_gen_mod_ctx
+
+withGenModCtx :: Maybe (Id, Id, ASize) -> G a -> G a
+withGenModCtx ctx act = do
+    old <- gets g_gen_mod_ctx
+    modify (\s -> s { g_gen_mod_ctx = ctx })
+    res <- act
+    modify (\s -> s { g_gen_mod_ctx = old })
     return res
 
 withSizeFacts :: [SizeFact] -> G a -> G a

@@ -1,0 +1,5 @@
+pack=48464442 red=05 diam_ok=1 shift=060402a5 sp42=5555aaaa sp25=aaaa wt8=0807ff050403ff01
+coll_init scalar=aa vec=101010
+bnd0=42 zw0=0
+bnd3=23 zw3=0
+coll_final scalar=dc vec=312111

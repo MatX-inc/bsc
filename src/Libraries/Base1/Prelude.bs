@@ -228,6 +228,12 @@ package Prelude(
         primArrayPack,
         primArrayAll,
         primArrayAny,
+        primArrayFold1,
+        primArrayFoldl,
+        primArrayFoldr,
+        primArrayMapM,
+        primArrayJoinActions,
+        primArrayJoinRules,
         arrayLength,
         primArrayInitialize,
         primArrayCheck,
@@ -3859,6 +3865,12 @@ primitive primArrayGen :: Integer -> (Integer -> a) -> Array a
 primitive primArrayPack :: Array (Bit sa) -> Bit vsz
 primitive primArrayAll :: Array Bool -> Bool
 primitive primArrayAny :: Array Bool -> Bool
+primitive primArrayFold1 :: (a -> a -> a) -> Array a -> a
+primitive primArrayFoldl :: (b -> a -> b) -> b -> Array a -> b
+primitive primArrayFoldr :: (a -> b -> b) -> b -> Array a -> b
+primitive primArrayMapM :: (a -> m b) -> Array a -> m (Array b)
+primitive primArrayJoinActions :: Array PrimAction -> PrimAction
+primitive primArrayJoinRules :: Array Rules -> Rules
 
 primitive primMarkArrayInitialized :: Array a -> Array a
 

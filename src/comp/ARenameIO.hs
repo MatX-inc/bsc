@@ -44,10 +44,32 @@ aRenameIO flags pkg =
         ws    = aspkg_inlined_ports pkg
         si    = aspkg_signal_info pkg
         cmap  = aspkg_comment_info pkg
+        gbs   = aspkg_gen_blocks pkg
 
         -- This is the submodule connection map
         -- (see comment on "createVerilogNameMap" for examples)
         vmap = createVerilogNameMap flags pkg
+
+        trGB gb@(AGenPack { agp_out = o, agp_body = b, agp_local_defs = lds }) =
+            gb { agp_out = tr vmap o
+               , agp_body = trE vmap b
+               , agp_local_defs = map (trD vmap) lds }
+        trGB gb@(AGenReduce { agr_out = o, agr_init = ini, agr_body = b, agr_local_defs = lds }) =
+            gb { agr_out = tr vmap o
+               , agr_init = fmap (trE vmap) ini
+               , agr_body = trE vmap b
+               , agr_local_defs = map (trD vmap) lds }
+        trGB gb@(AGenStateArray { ags_init = ini, ags_clk = c, ags_rst = mr,
+                                  ags_q_out = qo, ags_d_in = di, ags_lane_en = le, ags_en = en,
+                                  ags_local_defs = lds }) =
+            gb { ags_init = fmap (trE vmap) ini
+               , ags_clk = trE vmap c
+               , ags_rst = fmap (trE vmap) mr
+               , ags_q_out = tr vmap qo
+               , ags_d_in = tr vmap di
+               , ags_lane_en = tr vmap le
+               , ags_en = tr vmap en
+               , ags_local_defs = map (trD vmap) lds }
 
         new_pkg =
             ASPackage mi
@@ -67,6 +89,7 @@ aRenameIO flags pkg =
                       (map (tr vmap) ws)       -- inlined port names
                       (trSI vmap si)           -- names in signal info
                       cmap  -- instance names should not have changed
+                      (map trGB gbs)
 
     in
         new_pkg

@@ -1,7 +1,7 @@
 module VIOProps (VIOProps, getIOProps) where
 
 import Data.List(intersect)
-import Data.Maybe(catMaybes, isNothing)
+import Data.Maybe(catMaybes, isNothing, maybeToList)
 import qualified Data.Map as M
 import qualified Data.Set as S
 import Eval(NFData(..), rnf)
@@ -14,7 +14,7 @@ import VModInfo(vArgs, vFields, VName(..), VeriPortProp(..),
                 VArgInfo(..), VFieldInfo(..), VPort)
 import Prim
 import ASyntax
-import ASyntaxUtil( AVars(..) )
+import ASyntaxUtil( AVars(..), genStateInputIds )
 import BackendNamingConventions(createVerilogNameMapForAVInst,
                                 xLateIdUsingFStringMap)
 
@@ -54,7 +54,7 @@ instance PPrint VIOProps where
 
 -- assuming foreign functions do not affect the IO properties
 getIOProps :: Flags -> ASPackage -> (VIOProps, [VPort])
-getIOProps flags ppp@(ASPackage _ _ _ _ os is ios vs _ ds io_ds fs _ _ _) =
+getIOProps flags ppp@(ASPackage _ _ _ _ os is ios vs _ ds io_ds fs _ _ _ gbs) =
         -- returns the VIOProps structure
         -- and a mapping of Verilog port names to their port properties
         (VIOProps ais, [(VName (getIdString i), ps) | (i, _, _, ps) <- ais ])
@@ -92,6 +92,14 @@ getIOProps flags ppp@(ASPackage _ _ _ _ os is ios vs _ ds io_ds fs _ _ _) =
                          -- XXX do the two maps ever mix?  can we defined
                          -- XXX getIOProps to only work with the ioDefMap?
                          ioDefMap
+        genOutPropMap = M.fromList
+            [ (i, props)
+            | gb <- gbs
+            , let props = case gb of
+                            AGenStateArray {} -> [VPreg]
+                            _                 -> []
+            , i <- genBlockOutIds gb
+            ]
 
         ioDefMap = M.fromList [(i, d) | d@(ADef i _ _ _) <- io_ds ]
 
@@ -99,14 +107,17 @@ getIOProps flags ppp@(ASPackage _ _ _ _ os is ios vs _ ds io_ds fs _ _ _) =
         -- construct the VeriPortProp list for an output
 
         getOProp i =
-            case getDef i of
-            ADef _ _ e _ -> let deduced_props = getOEP e
-                            in  -- we could add any props known the ifc here
-                              -- (such as input clocks/resets)
-                              -- for now, we just derive this
-                              -- (but it means that "const" outputs don't
-                              -- also get props like "reset" or "gate")
-                              deduced_props
+            case M.lookup i genOutPropMap of
+              Just ps -> ps
+              Nothing ->
+                case getDef i of
+                  ADef _ _ e _ -> let deduced_props = getOEP e
+                                  in  -- we could add any props known the ifc here
+                                      -- (such as input clocks/resets)
+                                      -- for now, we just derive this
+                                      -- (but it means that "const" outputs don't
+                                      -- also get props like "reset" or "gate")
+                                      deduced_props
 
         -- given the props for multiple signals,
         -- compute the props that the concatenation should have
@@ -183,6 +194,7 @@ getIOProps flags ppp@(ASPackage _ _ _ _ os is ios vs _ ds io_ds fs _ _ _) =
                         isNothing (M.lookup i ioDefMap) ]
             in
                 M.unions [M.fromList submod_pairs,
+                          genOutPropMap,
                           M.fromList input_pairs,
                           M.fromList inout_pairs]
 
@@ -290,8 +302,21 @@ getIOProps flags ppp@(ASPackage _ _ _ _ os is ios vs _ ds io_ds fs _ _ _) =
                 -- XXX this should be OK?
                 output_pairs =
                     [ (o, []) | (o,_) <- os ]
+                -- generate-for blocks also consume top-level ports/defs
+                gen_in_pairs = concatMap genInPairs gbs
+                  where
+                    genInPairs gb@(AGenStateArray { ags_clk = clk, ags_rst = mRst,
+                                                    ags_init = mInit }) =
+                        [ (d, [VPclock]) | d <- aVars clk, okUse d clk ] ++
+                        [ (d, [VPreset]) | r <- maybeToList mRst,
+                                           d <- aVars r, okUse d r ] ++
+                        [ (d, []) | e <- maybeToList mInit, d <- aVars e ] ++
+                        [ (i, []) | i <- genStateInputIds gb ]
+                    genInPairs gb =
+                        [ (d, []) | d <- aVars gb ]
             in
-                M.fromList (submod_pairs ++ output_pairs)
+                M.fromListWith (\a b -> joinInProps [a, b])
+                               (submod_pairs ++ gen_in_pairs ++ output_pairs)
 
         -- use a map to limit search over all definition
         -- key is AId data is list of defs where key is used.

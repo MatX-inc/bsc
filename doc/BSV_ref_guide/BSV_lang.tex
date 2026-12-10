@@ -3352,8 +3352,16 @@ The following can be used in a size-parameterized synthesized module:
   \te{replicate}, masked bit-vector \te{update} (including in-place
   \te{r[idx] <= val} on \te{Reg\#(Vector\#(n, Bit\#(w)))}), \te{append},
   \te{cons}, \te{shiftInAt0}/\te{shiftInAtN}, and \te{rotate}/\te{rotateR},
-  as well as symbolic \te{Vector.or}/\te{and}/\te{any}/\te{all}/\te{elem}
-  and \te{Eq} on packable or structurally equal vectors;
+  IEEE 1364-2001 {\veri} \te{generate for} lowering (and matching Bluesim
+  unrolling) for packing arbitrary pure generating functions, symbolic
+  \te{Vector.or}/\te{and}/\te{any}/\te{all}/\te{elem} and \te{Eq},
+  associative reductions (\te{fold}, \te{foldl}, \te{foldr}, \te{foldl1},
+  \te{foldr1} with \te{(+)}, \te{(|)}, \te{(\&)}, \te{(\^)}, \te{(||)}, and
+  \te{(\&\&)}), symbolic register arrays \te{Vector\#(n, Reg\#(a))} created
+  via \te{replicateM}/\te{genWithM}/\te{mapM}/\te{zipWithM} of
+  \te{mkReg}/\te{mkRegU}/\te{mkRegA} (with \te{readVReg}, \te{writeVReg},
+  dynamic indexing/update, and lane-local \te{joinActions}), and lane-local
+  per-lane \te{joinRules};
 \item instantiating other size-parameterized synthesized modules at sizes
   that are expressions over the size parameters.
 \end{itemize}
@@ -3391,23 +3399,24 @@ size-parameterized modules:
 \item elaboration-time expressions and decisions that depend on the value
   of a size parameter unless determined by the module's provisos (error
   G0142): \te{String} formatting of \te{valueOf(w)}, compile-time lists or
-  strings (such as \te{messageM}), conditional module instantiation, a
-  static \te{for} loop whose bound depends on \te{valueOf(w)}, or a
-  \te{Vector\#(w, Reg\#(t))} of state.  As with the \te{parameter}
-  keyword (Section \ref{sec-module-decl}), such structural decisions are
-  currently taken by {\bsc} during elaboration and cannot be postponed
-  into the {\veri};
+  strings (such as \te{messageM}), conditional module instantiation, or a
+  static \te{for} loop whose bound depends on \te{valueOf(w)}.  As with the
+  \te{parameter} keyword (Section \ref{sec-module-decl}), such structural
+  decisions are currently taken by {\bsc} during elaboration and cannot be
+  postponed into the {\veri};
 \item linking a size-parameterized module directly as the top-level module
   of a Bluesim simulation (error G0143).  Instantiate it inside a
   top-level wrapper module that fixes its sizes;
 \item calling a polymorphic \te{import "BDPI"} function at a symbolic
   width with \te{-use-dpi} (omit \te{-use-dpi} or wrap with fixed widths),
   classic \te{foreign} {\veri} functions with a port list at symbolic
-  widths, packing a transformed symbolic-length \te{Vector} whose elements
-  cannot cancel to a slice of an existing bit vector, inspecting
-  \te{isStaticInteger} or index-dependent implicit conditions on a
-  symbolic-length \te{Vector} generator index, the \te{bit\_blast}
-  attribute, and the
+  widths, inspecting \te{isStaticInteger} or index-dependent implicit
+  conditions on a symbolic-length \te{Vector} generator index,
+  instantiating non-register modules (such as \te{FIFO}) in a
+  symbolic-length \te{Vector} state array, folding a symbolic-length
+  \te{Vector} with an unsupported or non-associative operator, joining
+  replicated symbolic-length \te{Rules} whose body performs non-lane-local
+  state actions, the \te{bit\_blast} attribute, and the
   \te{-synthesize} pass (error G0143); the \te{-ddumpLambdaCalculus} and
   \te{-ddumpSAL} dumps emit warning G0144 and are skipped;
 \item name clashes between a size parameter and a module parameter, port,

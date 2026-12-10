@@ -707,6 +707,25 @@ icPrimRepeat = ICon idPrimRepeat (ICPrim t PrimRepeat)
               (aitBit (ITVar w) `itFun` aitBit (ITVar nw))))
         (n, w, nw) = take3tmpVarIds
 
+icPrimGenPack :: IExpr a
+icPrimGenPack = ICon idPrimGenPack (ICPrim t PrimGenPack)
+  where t = ITForAll n IKNum (ITForAll w IKNum (ITForAll nw IKNum
+              (itInteger `itFun` aitBit (ITVar w) `itFun` aitBit (ITVar nw))))
+        (n, w, nw) = take3tmpVarIds
+
+icPrimGenReduce :: IExpr a
+icPrimGenReduce = ICon idPrimGenReduce (ICPrim t PrimGenReduce)
+  where t = ITForAll n IKNum (ITForAll w IKNum
+              (itInteger `itFun` itInteger `itFun` aitBit (ITVar w) `itFun` aitBit (ITVar w)))
+        (n, w) = take2tmpVarIds
+
+icPrimGenReduceInit :: IExpr a
+icPrimGenReduceInit = ICon idPrimGenReduce (ICPrim t PrimGenReduce)
+  where t = ITForAll n IKNum (ITForAll w IKNum
+              (itInteger `itFun` itInteger `itFun` aitBit (ITVar w) `itFun`
+               aitBit (ITVar w) `itFun` aitBit (ITVar w)))
+        (n, w) = take2tmpVarIds
+
 icPrimInv :: IExpr a
 icPrimInv = ICon idPrimSL (ICPrim t PrimInv)
   where t = ITForAll i IKNum (ty `itFun` ty)
@@ -1042,6 +1061,8 @@ iGetTypeNorm norm e0 =
         iGetTypePrim _ PrimQuot [_,_,ITNum n] [_,_] = itBitN n
         iGetTypePrim _ PrimRem [_,_,ITNum n] [_,_] = itBitN n
         iGetTypePrim _ PrimSelect [ITNum n,_,_] [_] = itBitN n
+        iGetTypePrim _ PrimGenPack [_,_,nw] [_,_] = aitBit nw
+        iGetTypePrim _ PrimGenReduce [_,w] _ = aitBit w
         iGetTypePrim _ PrimJoinActions [] [_,_] = itAction
         iGetTypePrim _ p          _  [_,_] | isBoolRes p = itBit1
           where isBoolRes PrimEQ  = True

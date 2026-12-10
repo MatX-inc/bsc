@@ -36,6 +36,8 @@ import FStringCompat(mkFString)
 import Id
 import Prim
 import DefProp(DefProp, defPropsHasNoCSE)
+import ASyntax(isGenStateArrayModName)
+import VModInfo(vName, getVNameString)
 import ISyntax
 import IType(iTypePos)
 import ISyntaxUtil
@@ -103,9 +105,13 @@ iTransform1 no errh flags prefix imod@(IModule { imod_state_insts = itvs,
             iTransFixupDefNames flags
             rs' <- iTrRules rs
             ifc' <- mapM iTrIfc ifc
-            -- clock and reset expressions (in nc and nr) are just wires - do not simplify
-            itvs' <- mapM (\ (i, sv@(IStateVar { isv_iargs = es })) ->
-                             do es' <- mapM (iTrExprL emptyCtx []) es
+            -- clock and reset expressions (in nc and nr) are just wires - do not simplify.
+            -- Also skip CSE inside generate-for state-array arguments (e.g. per-lane init)
+            -- so genvar references never escape into module-level IDefs.
+            itvs' <- mapM (\ (i, sv@(IStateVar { isv_iargs = es, isv_vmi = vmi })) ->
+                             do es' <- case isGenStateArrayModName (getVNameString (vName vmi)) of
+                                         Just _  -> mapM expandHRef es
+                                         Nothing -> mapM (iTrExprL emptyCtx []) es
                                 return (i, sv { isv_iargs = es' }))
                           itvs
             return (itvs', rs', ifc')
@@ -199,6 +205,10 @@ iTrExpr ctx idxs (IAps por@(ICon _ (ICPrim _ PrimBOr)) ts [e1, e2]) = do
         e2'' <- iTrExpr (addF e1'  ctx) [] (expValShallow e2)
         e1'' <- iTrExpr (addF e2'' ctx) [] (expValShallow e1')
         iTrExpr' ctx idxs por ts [e1'', e2'']
+-- Do not CSE subexpressions inside PrimGenPack/PrimGenReduce bodies so
+-- loop genvar references never escape their enclosing generate block.
+iTrExpr _ _ e@(IAps (ICon _ (ICPrim _ PrimGenPack)) _ _) = return e
+iTrExpr _ _ e@(IAps (ICon _ (ICPrim _ PrimGenReduce)) _ _) = return e
 iTrExpr ctx idxs (IAps f ts es) = do
         es' <- mapM (iTrExpr ctx []) es
         iTrExpr' ctx idxs f ts es'
@@ -210,6 +220,7 @@ iTrExpr ctx idxs (ICon i (ICUndet t k (Just e))) = do
 iTrExpr ctx idxs e = return e
 
 expandHRef :: IExpr a -> T (IExpr a) a
+expandHRef (ILam i t e) = ILam i t <$> expandHRef e
 expandHRef (IAps f ts es) = do
         f' <- expandHRef f
         es' <- mapM expandHRef es

@@ -24,19 +24,25 @@ import ISyntax
 import ISyntaxUtil
 import ITransform(iTransExpr, iTransBoolExpr)
 import Data.Bits(shiftL)
+import qualified Data.List as L
 import Data.List(genericLength, nub)
-import Data.Maybe(fromMaybe)
+import Data.Maybe(fromMaybe, listToMaybe)
 import IntLit(IntLit(..), ilDec, ilSizedDec, ilBin)
 import ASyntax
 import ASyntaxUtil
 import GenWrapUtils(isGenId, dropGenSuffixId)
 import Prim
 import VModInfo(lookupOutputClockWires, lookupOutputResetWire,
-                lookupIfcInoutWire, vArgs, VArgInfo(..))
+                lookupIfcInoutWire, vArgs, VArgInfo(..),
+                vName, vFields, VFieldInfo(..), VName(..), getVNameString)
 import SignalNaming
 import InstNodes(mkInstTree)
+import LinForm(termsLF)
 import SizeDomain(SizeDomain, ReqDomain, CmpOp(..), Itv(..), SatResult(..),
+                  sdParams, sdParamSet, addSizeFacts, isDomainEmpty,
                   mkSizeDomainFromFacts, mkReqDomain, evalItv, decideCmp,
+                  decideCmpBounded, projectBoundedSize,
+                  ProjReqResult(..), projectBoundedReqEx, expandMul,
                   sizeLowerBound, reqLowerBound, reqMayBeZero,
                   recordReq, getSizeReqs, solveSizeDomain,
                   iTypeOpReqs, aSizeOpReqs, aSizeIntermReqs, aSizeVerilogWidthReqs)
@@ -77,6 +83,7 @@ data AState = AState {
         varNo :: !Int, -- for new variable names
         cseMap :: CSEMap, -- for CSE
         lpCseMap :: CSEMap, -- for localparam CSE in parameter/$clog2 positions
+        lpDefList :: [ADef], -- localparam defs in creation (dependency) order
         stVarMap :: IdMap, -- I-expr names to A-expr names
         ieDefMap :: IEDefMap, -- accumulated definitions
         flags :: Flags, -- to hold the flags on the Monad
@@ -85,6 +92,10 @@ data AState = AState {
         acSizeDomain :: SizeDomain, -- module numeric proviso/requirement domain
         acReqDomain :: ReqDomain, -- module requirement-derived domain (for unconditional non-zero guards)
         sizeReqs :: [SizeReq], -- size requirements collected during AConv
+        acGenBlocks :: [AGenBlock], -- parameterized generate-for blocks
+        acGenVars :: M.Map Id (ASize, ASize), -- active generate-for loop genvars with [lo, hi] bounds
+        acBranchGuards :: [(ASize, ASize)], -- active PrimIf reachability guards (a >= b) over genvars
+        acLocalVars :: M.Map Id AExpr, -- local let-bound gen-block variables
         wmsgs :: [WMsg] -- to hold accumulated warnings
         }
 
@@ -99,6 +110,7 @@ aInitState errh svm flags splist sd rd =
              varNo = 1,
              cseMap = M.empty,
              lpCseMap = M.empty,
+             lpDefList = [],
              stVarMap = svm,
              ieDefMap = M.empty,
              flags = flags,
@@ -107,6 +119,10 @@ aInitState errh svm flags splist sd rd =
              acSizeDomain = sd,
              acReqDomain = rd,
              sizeReqs = [],
+             acGenBlocks = [],
+             acGenVars = M.empty,
+             acBranchGuards = [],
+             acLocalVars = M.empty,
              wmsgs = []
            }
 
@@ -142,7 +158,8 @@ findLocalParam e t pos = do
          Nothing -> do
                 i <- newAIdFromAExpr pos e
                 s <- get
-                put (s { lpCseMap = M.insert e (i, t, e) (lpCseMap s) })
+                put (s { lpCseMap = M.insert e (i, t, e) (lpCseMap s)
+                       , lpDefList = ADef i t e [DefP_LocalParam] : lpDefList s })
                 return (i, t, e)
 
 transId :: Id -> M Id
@@ -161,9 +178,239 @@ addWarning :: WMsg -> M ()
 addWarning w = do s <- get
                   put (s {wmsgs = w:(wmsgs s)})
 
+-- Universally project a SizeReq over active generate-for loop genvars (with
+-- any branch reachability guards `a >= b`), returning module-parameter-only
+-- requirements or a clean unsupported error if projection is non-exact or leaks
+-- a genvar.
+projectGenSizeReq :: SizeDomain
+                  -> M.Map Id (ASize, ASize)
+                  -> [(ASize, ASize)]
+                  -> SizeReq
+                  -> Either EMsg [SizeReq]
+projectGenSizeReq sd bmap branchGuards req0
+    | M.null bmap && null branchGuards = Right [req0]
+    | S.disjoint reqVars bkeys && null branchGuards = Right [req0]
+    | isDomainEmpty bsd ||
+      decideCmpBounded bsd bmap CmpLE (sr_rhs req0) (sr_lhs req0) == Just True = Right []
+    | otherwise =
+        case projectBoundedReqEx bsd bmap req0 of
+          ProjExact req  -> finalize True req
+          ProjApprox req -> finalize False req
+          ProjUnprojectable ->
+              Left (sizePolyUnsupported (sr_pos req0) SPRSymIdxReq (sdParams sd))
+  where
+    bkeys = M.keysSet bmap
+    pSet  = sdParamSet sd
+    reqVars = S.union (freeSizeVars (sr_lhs req0)) (freeSizeVars (sr_rhs req0))
+    varGuards =
+        [ (normSizeExpr maxDiff, SizeConst 0)
+        | v <- S.toList (S.intersection reqVars bkeys)
+        , Just (lo, hi) <- [M.lookup v bmap]
+        , let restMap = M.delete v bmap
+        , Just (_, maxDiff) <- [projectBoundedSize sd restMap (normSizeExpr (hi - lo))]
+        , S.disjoint (freeSizeVars maxDiff) bkeys
+        ]
+    allGuards = branchGuards ++ varGuards
+    bsd = if null allGuards
+          then sd
+          else addSizeFacts [ SFGe a b | (a, b) <- allGuards ] sd
+    finalize isExact req =
+        let fvs = S.union (freeSizeVars (sr_lhs req)) (freeSizeVars (sr_rhs req))
+            hasLeakedVar =
+                not (S.disjoint fvs bkeys) ||
+                (not (null (sdParams sd)) && not (S.isSubsetOf fvs pSet))
+        in  if hasLeakedVar
+              then Left (sizePolyUnsupported (sr_pos req0) SPRSymIdxReq (sdParams sd))
+            else if isDomainEmpty bsd ||
+                    decideCmp bsd CmpLE (sr_rhs req) (sr_lhs req) == Just True
+              then Right []
+            else if not isExact
+              then Left (sizePolyUnsupported (sr_pos req0) SPRSymIdxReq (sdParams sd))
+            else
+              let anyGuardFalse =
+                      any (\(a, b) -> decideCmp sd CmpLT a b == Just True) allGuards
+                  guardActive (a, b) =
+                      decideCmp sd CmpLE b a /= Just True &&
+                      decideCmp (addSizeFacts [SFGe (normSizeExpr (b - SizeConst 1)) a] sd)
+                                CmpLE (sr_rhs req) (sr_lhs req) /= Just True
+                  activeGuards = filter guardActive allGuards
+              in  if anyGuardFalse
+                    then Right []
+                  else if null activeGuards
+                    then Right [req]
+                  else
+                    let l  = sr_lhs req
+                        r  = sr_rhs req
+                        y  = normSizeExpr (r - l)
+                        xs = [ normSizeExpr (a - b + SizeConst 1) | (a, b) <- activeGuards ]
+                        reqCond =
+                          if decideCmp bsd CmpLE (SizeConst 1) y == Just True
+                            then case activeGuards of
+                                   [(a, b)] ->
+                                       req { sr_lhs = normSizeExpr (b - SizeConst 1)
+                                           , sr_rhs = a }
+                                   _ ->
+                                       case xs of
+                                         (x0:xrest) ->
+                                             req { sr_lhs = SizeConst 0
+                                                 , sr_rhs = L.foldl' sizeMin x0 xrest }
+                                         [] -> req
+                            else req { sr_lhs = SizeConst 0
+                                     , sr_rhs = L.foldl' sizeMin y xs }
+                    in  Right [reqCond]
+
+-- Refine active genvar bounds across a symbolic Integer comparison condition
+-- (including PrimBNot/PrimBAnd/PrimBOr) so guarded slices like
+-- `if (gi == 0) 0 else x[gi*8-1:(gi-1)*8]` verify cleanly in AConv.
+refineACGenVars :: SizeDomain
+                -> M.Map Id (ASize, ASize)
+                -> IExpr a
+                -> (Maybe (M.Map Id (ASize, ASize), [(ASize, ASize)]),
+                    Maybe (M.Map Id (ASize, ASize), [(ASize, ASize)]))
+refineACGenVars sd bmap0 cnd0
+    | M.null bmap0 = (Nothing, Nothing)
+    | otherwise = go cnd0
+  where
+    mergeRef Nothing m2 = m2
+    mergeRef m1 Nothing = m1
+    mergeRef (Just (m1, g1)) (Just (m2, g2)) =
+        Just (M.unionWith (\(lo1, hi1) (lo2, hi2) -> (sizeMax lo1 lo2, sizeMin hi1 hi2)) m1 m2,
+              g1 ++ g2)
+
+    projectGuard exclV a b =
+        let restMap = M.delete exclV bmap0
+            diff = normSizeExpr (a - b)
+        in  if M.null restMap || S.disjoint (freeSizeVars diff) (M.keysSet restMap)
+              then if S.notMember exclV (freeSizeVars diff)
+                     then [(a, b)]
+                     else []
+              else case projectBoundedSize sd restMap diff of
+                     Just (_, maxDiff)
+                       | S.disjoint (freeSizeVars maxDiff) (M.keysSet bmap0) ->
+                           [(normSizeExpr maxDiff, SizeConst 0)]
+                     _ -> []
+
+    finalizeGuards Nothing = Nothing
+    finalizeGuards (Just (m', gs)) =
+        let intervalGs =
+                concat [ projectGuard v hi' lo'
+                       | (v, (lo', hi')) <- M.toList m'
+                       , case M.lookup v bmap0 of
+                           Just (lo0, hi0) -> lo' /= lo0 || hi' /= hi0
+                           Nothing         -> False ]
+        in  Just (m', gs ++ intervalGs)
+
+    go (ICon _ (ICValue { iValDef = d })) = go d
+    go (IAps (ICon _ (ICPrim _ PrimBNot)) _ [inner]) =
+        let (t, f) = go inner in (f, t)
+    go (IAps (ICon _ (ICPrim _ PrimBAnd)) _ [x, y]) =
+        let (tX, _) = go x
+            (tY, _) = go y
+        in  (finalizeGuards (mergeRef tX tY), Nothing)
+    go (IAps (ICon _ (ICPrim _ PrimBOr)) _ [x, y]) =
+        let (_, eX) = go x
+            (_, eY) = go y
+        in  (Nothing, finalizeGuards (mergeRef eX eY))
+    go (IAps (ICon _ (ICPrim _ op)) _ [e1, e2])
+      | op `elem` [PrimIntegerEQ, PrimIntegerLE, PrimIntegerLT]
+      , Just s1 <- iExprToIntSize e1
+      , Just s2 <- iExprToIntSize e2 =
+        let diff = expandMul (normSizeExpr (SizeSub s1 s2))
+            lf   = toSizeLin diff
+            gvTerms = [ (v, c) | (SizeVar v, c) <- termsLF lf, M.member v bmap0 ]
+        in  case gvTerms of
+              [(v, coeff)]
+                | coeff == 1 || coeff == (-1)
+                , Just (lo, hi) <- M.lookup v bmap0 ->
+                  let rhs = if coeff == 1
+                              then normSizeExpr (SizeSub (SizeVar v) diff)
+                              else normSizeExpr (SizeAdd (SizeVar v) diff)
+                      mkRes lo' hi' =
+                          let m' = M.insert v (lo', hi') bmap0
+                              gs = projectGuard v hi' lo'
+                          in  Just (m', gs)
+                  in  if S.member v (freeSizeVars rhs)
+                        then (Nothing, Nothing)
+                        else case (op, coeff == 1) of
+                          (PrimIntegerEQ, _) ->
+                              let tRes = mkRes (sizeMax lo rhs) (sizeMin hi rhs)
+                                  eRes
+                                    | decideCmp sd CmpEQ rhs lo == Just True =
+                                        mkRes (normSizeExpr (lo + SizeConst 1)) hi
+                                    | decideCmp sd CmpEQ rhs hi == Just True =
+                                        mkRes lo (normSizeExpr (hi - SizeConst 1))
+                                    | otherwise = Nothing
+                              in  (tRes, eRes)
+                          (PrimIntegerLE, True) ->
+                              (mkRes lo (sizeMin hi rhs),
+                               mkRes (sizeMax lo (normSizeExpr (rhs + SizeConst 1))) hi)
+                          (PrimIntegerLE, False) ->
+                              (mkRes (sizeMax lo rhs) hi,
+                               mkRes lo (sizeMin hi (normSizeExpr (rhs - SizeConst 1))))
+                          (PrimIntegerLT, True) ->
+                              (mkRes lo (sizeMin hi (normSizeExpr (rhs - SizeConst 1))),
+                               mkRes (sizeMax lo rhs) hi)
+                          (PrimIntegerLT, False) ->
+                              (mkRes (sizeMax lo (normSizeExpr (rhs + SizeConst 1))) hi,
+                               mkRes lo (sizeMin hi rhs))
+                          _ -> (Nothing, Nothing)
+              _ -> (Nothing, Nothing)
+    go _ = (Nothing, Nothing)
+
 addSizeReq :: SizeReq -> M ()
-addSizeReq r = do s <- get
-                  put (s { sizeReqs = r : sizeReqs s })
+addSizeReq r = do
+    s <- get
+    case projectGenSizeReq (acSizeDomain s) (acGenVars s) (acBranchGuards s) r of
+      Left emsg -> throwError emsg
+      Right rs  -> put (s { sizeReqs = rs ++ sizeReqs s })
+
+addGenBlock :: AGenBlock -> M ()
+addGenBlock gb = do
+    s <- get
+    put (s { acGenBlocks = gb : acGenBlocks s })
+
+withACGenVar :: Id -> ASize -> ASize -> M a -> M (a, [ADef])
+withACGenVar gvId lo hi act = do
+    s0 <- get
+    put (s0 { sizeParamSet   = S.insert gvId (sizeParamSet s0)
+            , acGenVars      = M.insert gvId (lo, hi) (acGenVars s0)
+            , acBranchGuards = []
+            , acLocalVars    = M.empty
+            , lpCseMap       = M.empty
+            , lpDefList      = [] })
+    res <- act
+    s1 <- get
+    let localLps = reverse (lpDefList s1)
+    put (s1 { sizeParamSet   = sizeParamSet s0
+            , acGenVars      = acGenVars s0
+            , acBranchGuards = acBranchGuards s0
+            , acLocalVars    = acLocalVars s0
+            , lpCseMap       = lpCseMap s0
+            , lpDefList      = lpDefList s0 })
+    return (res, localLps)
+
+-- Lower a generate-for expression body whose shared genvar-dependent DAG nodes
+-- were hoisted by `inlineGenVarRefs` into a linear `ILam` let-chain.
+aGenExpr :: Bool -> IExpr a -> M AExpr
+aGenExpr isConstParam (ICon _ (ICValue { iValDef = d })) = aGenExpr isConstParam d
+aGenExpr isConstParam (IAps (ILam lid ty inner) [] [rhs]) = do
+    rhs' <- aExpr rhs
+    let ty' = aTypeConv lid ty
+        props = if isConstParam then [DefP_LocalParam] else []
+    aid <- newGenOutId (getIdPosition lid) "gen_let"
+    s0 <- get
+    put (s0 { lpDefList   = ADef aid ty' rhs' props : lpDefList s0
+            , acLocalVars = M.insert lid (ASDef ty' aid) (acLocalVars s0) })
+    aGenExpr isConstParam inner
+aGenExpr _ e = aExpr e
+
+newGenOutId :: Position -> String -> M AId
+newGenOutId pos prefix = do
+    s <- get
+    let n = varNo s
+        new_id = setFromRHSId $ mkId pos (mkFString (prefix ++ aconvPref ++ itos n))
+    put (s { varNo = n + 1 })
+    return new_id
 
 
 getFlags :: M Flags
@@ -244,23 +491,75 @@ aDo imod@(IModule mi fmod be wi ps iks its clks rsts itvs pts idefs rs ifc ffcal
         --trace ("aDo rules extracted") $ return ()
 
         let lookupInstPorts  i = fromMaybe (M.empty) (M.lookup i pts)
-        aitvs <- mapM (\ (i0, IStateVar b ui _ v es sargs t tss _ _ hnames) ->
-                        do i <- transId i0
-                           let portTypes = lookupInstPorts (Just i0)
-                           es' <- zipWithM aExprArg (vArgs v) es
-                           -- XXX Lennart put a comment here to say "add ifc args in the AVInst list"
-                           -- XXX because I think AVerilog filters out fake entries in the AVInst list as ifc args:
-                           -- XXX patch in args here
-                           return (AVInst (addIdProp i IdPProbe)
-                                          (aTypeConv i t)
-                                          ui
-                                          (map (tsConv i) tss)
-                                          portTypes
-                                          v
-                                          es'
-                                          sargs
-                                          []))
-                      itvs
+            convStateInst (i0, IStateVar _b ui _ v es sargs t tss _ _ _hnames) = do
+                i <- transId i0
+                case isGenStateArrayModName (getVNameString (vName v)) of
+                  Just regKind -> do
+                      let i' = addIdProp i IdPProbe
+                          lenSz = fromMaybe (internalError "AConv.aDo: missing gen state array len")
+                                            (lookup (VName "len") sargs)
+                          elemSz = fromMaybe (internalError "AConv.aDo: missing gen state array width")
+                                             (lookup (VName "width") sargs)
+                          argPairs = zip (vArgs v) es
+                          gvId = case [ vid | (Param (VName "genvar"), ICon vid (ICSize _ (SizeVar _))) <- argPairs ] of
+                                   (vid:_) -> vid
+                                   [] -> internalError ("AConv.aDo: missing genvar for " ++ ppReadable i0)
+                          mInitExpr = listToMaybe [ e | (Param (VName "init"), e) <- argPairs ]
+                          clkExpr = case [ e | (ClockArg _, e) <- argPairs ] of
+                                      (e:_) -> e
+                                      [] -> internalError ("AConv.aDo: missing CLK for " ++ ppReadable i0)
+                          mRstExpr = listToMaybe [ e | (ResetArg _, e) <- argPairs ]
+                      (mInitA, initLps) <- case mInitExpr of
+                                             Just e -> do
+                                               let len' = normSizeExpr lenSz
+                                               (e', lps) <- withACGenVar gvId (SizeConst 0) (normSizeExpr (len' - SizeConst 1))
+                                                                         (withReaderT (const True) (aGenExpr True e))
+                                               return (Just e', lps)
+                                             Nothing -> return (Nothing, [])
+                      clkA <- aExpr clkExpr
+                      mRstA <- forM mRstExpr aExpr
+                      let findMeth nm =
+                              case [ vf_name fld | fld@(Method {}) <- vFields v
+                                                 , getIdBaseString (vf_name fld) == nm ] of
+                                (mid:_) -> mid
+                                [] -> internalError ("AConv.aDo: missing method " ++ nm ++ " on " ++ ppReadable i0)
+                          readId  = findMeth "read"
+                          writeId = findMeth "write"
+                          qOutId   = mkMethId i' readId  Nothing (MethodResult Nothing)
+                          dInId    = mkMethId i' writeId Nothing (MethodArg 1 Nothing)
+                          laneEnId = mkMethId i' writeId Nothing (MethodArg 2 Nothing)
+                          enId     = mkMethId i' writeId Nothing MethodEnable
+                          gb = AGenStateArray {
+                                   ags_name       = i',
+                                   ags_kind       = regKind,
+                                   ags_var        = gvId,
+                                   ags_len        = normSizeExpr lenSz,
+                                   ags_elem_w     = normSizeExpr elemSz,
+                                   ags_init       = mInitA,
+                                   ags_clk        = clkA,
+                                   ags_rst        = mRstA,
+                                   ags_q_out      = qOutId,
+                                   ags_d_in       = dInId,
+                                   ags_lane_en    = laneEnId,
+                                   ags_en         = enId,
+                                   ags_local_defs = initLps
+                               }
+                      return (Left gb)
+                  Nothing -> do
+                      let portTypes = lookupInstPorts (Just i0)
+                      es' <- zipWithM aExprArg (vArgs v) es
+                      return (Right (AVInst (addIdProp i IdPProbe)
+                                            (aTypeConv i t)
+                                            ui
+                                            (map (tsConv i) tss)
+                                            portTypes
+                                            v
+                                            es'
+                                            sargs
+                                            []))
+        instResults <- mapM convStateInst itvs
+        let stateGenBlocks = [ gb | Left gb <- instResults ]
+            aitvs          = [ avi | Right avi <- instResults ]
 
         aifc <- mapM (aIface flags) ifc
 
@@ -282,7 +581,7 @@ aDo imod@(IModule mi fmod be wi ps iks its clks rsts itvs pts idefs rs ifc ffcal
 
         defMap <- getDA
         cseMap <- getMap
-        lpMap  <- gets lpCseMap
+        lpList <- gets lpDefList
         -- traceM $ "defMap = " ++ ppReadable defMap
         -- traceM $ "cseMap = " ++ ppReadable cseMap
 
@@ -340,9 +639,7 @@ aDo imod@(IModule mi fmod be wi ps iks its clks rsts itvs pts idefs rs ifc ffcal
                         [ ADef i (ae_type e) (aSubst subst_map e) props
                           | (i, (e, props)) <- M.toList defMap,
                             defPropsHasNoCSE props ]
-                    lp_defs =
-                        [ ADef i t e [DefP_LocalParam]
-                          | (_, (i, t, e)) <- M.toList lpMap ]
+                    lp_defs = reverse lpList
                 in  lp_defs ++ defs_from_cse ++ non_cse_defs
 
         reset_list <- mapM (\ir -> do ar <- aReset ir
@@ -353,11 +650,13 @@ aDo imod@(IModule mi fmod be wi ps iks its clks rsts itvs pts idefs rs ifc ffcal
                                                return (d, acs))
                               clks
 
+        exprGenBlocks <- gets (reverse . acGenBlocks)
         let modName = unQualId (dropGenSuffixId mi)
             apkg_inps = map aAbstractInput its
             apkg_insts = aSubst subst_map aitvs
             apkg_ifcs = aSubst subst_map aifc
             apkg_rules' = aSubst subst_map arule_list
+            apkg_gblocks = aSubst subst_map (stateGenBlocks ++ exprGenBlocks)
             paramIds = [ i | (i, _) <- iks ]
 
         aconv_reqs <- gets sizeReqs
@@ -365,27 +664,30 @@ aDo imod@(IModule mi fmod be wi ps iks its clks rsts itvs pts idefs rs ifc ffcal
         final_reqs <-
             if null paramIds
             then return []
-            else let itype_op_reqs = collectIModuleTypeOpReqs its itvs idefs rs ifc
-                     sweep_reqs = collectAPackageSizeReqs apkg_inps apkg_ifcs apkg_insts local_defs apkg_rules'
-                     allRawReqs = imod_reqs ++ itype_op_reqs ++ reverse aconv_reqs ++ sweep_reqs
-                     addReq r sd =
-                         case recordReq r sd of
-                           Right sd' -> Right sd'
-                           Left bad  -> Left [bad]
-                     res = do sd <- foldM (flip addReq) sd0 allRawReqs
-                              case solveSizeDomain sd of
-                                UnsatProven bads -> Left bads
-                                SatWitness _     -> Right (getSizeReqs sd)
-                                SatUnknown       -> Right (getSizeReqs sd)
-                 in  case res of
-                       Right reqs -> return reqs
-                       Left bads  ->
-                           let fmtReq r = showSizeReqCond r ++ " (" ++ ppSizeReason (sr_reason r) ++ ")"
-                               msgs = if null bads
-                                      then ["contradictory module size constraints"]
-                                      else map fmtReq bads
-                           in  throwError (getPosition mi,
-                                           ESizeRequirementImpossible (getIdBaseString modName) msgs)
+            else do
+              sweep_reqs <- case collectAPackageSizeReqs sd0 apkg_inps apkg_ifcs apkg_insts local_defs apkg_rules' apkg_gblocks of
+                              Left emsg -> throwError emsg
+                              Right rs' -> return rs'
+              let itype_op_reqs = collectIModuleTypeOpReqs its itvs idefs rs ifc
+                  allRawReqs = imod_reqs ++ itype_op_reqs ++ reverse aconv_reqs ++ sweep_reqs
+                  addReq r sd =
+                      case recordReq r sd of
+                        Right sd' -> Right sd'
+                        Left bad  -> Left [bad]
+                  res = do sd <- foldM (flip addReq) sd0 allRawReqs
+                           case solveSizeDomain sd of
+                             UnsatProven bads -> Left bads
+                             SatWitness _     -> Right (getSizeReqs sd)
+                             SatUnknown       -> Right (getSizeReqs sd)
+              case res of
+                Right reqs -> return reqs
+                Left bads  ->
+                    let fmtReq r = showSizeReqCond r ++ " (" ++ ppSizeReason (sr_reason r) ++ ")"
+                        msgs = if null bads
+                               then ["contradictory module size constraints"]
+                               else map fmtReq bads
+                    in  throwError (getPosition mi,
+                                    ESizeRequirementImpossible (getIdBaseString modName) msgs)
 
         return  (APackage { apkg_name = modName,
                             apkg_is_wrapped = fmod,
@@ -405,7 +707,8 @@ aDo imod@(IModule mi fmod be wi ps iks its clks rsts itvs pts idefs rs ifc ffcal
                             apkg_interface = apkg_ifcs,
                             apkg_inst_comments = cmap,
                             apkg_inst_tree = mkInstTree imod,
-                            apkg_proof_obligations = [] })
+                            apkg_proof_obligations = [],
+                            apkg_gen_blocks = apkg_gblocks })
 
 aAbstractInput :: IAbstractInput -> AAbstractInput
 aAbstractInput (IAI_Port (i,t)) = (AAI_Port (i, aTypeConv i t))
@@ -763,6 +1066,58 @@ aExpr (IAps (ICon i (ICPrim _ PrimRepeat)) [n_t, _w_t, vsz_t] [e])
             when (not (isConcreteSize n')) $
                 addSizeReq (SizeReq n' (SizeConst 1) (getIdPosition i) (SRNonZeroWidth "repeat count"))
             return $ APrim i (ATBit vsz') PrimRepeat [sizeToAExpr n', e']
+-- Parameterized generate-for bit-vector pack: lower body under noCSE with gvId
+-- active, emit an AGenPack block, and return its packed output ASDef.
+aExpr (IAps (ICon ci (ICPrim _ PrimGenPack)) [len_t, sa_t, vsz_t]
+            [ICon gvId (ICSize _ (SizeVar _)), body])
+    | Just lenSz <- iTypeToSizeExpr len_t
+    , Just elemSz <- iTypeToSizeExpr sa_t
+    , Just totSz <- iTypeToSizeExpr vsz_t = do
+        let len'  = normSizeExpr lenSz
+            elem' = normSizeExpr elemSz
+            tot'  = normSizeExpr totSz
+            pos   = getIdPosition ci
+        (body', bodyLps) <- withACGenVar gvId (SizeConst 0) (normSizeExpr (len' - SizeConst 1))
+                                         (withReaderT (const True) (aGenExpr False body))
+        outId <- newGenOutId pos "gen_pack"
+        addGenBlock (AGenPack {
+            agp_out        = outId,
+            agp_var        = gvId,
+            agp_len        = len',
+            agp_elem_w     = elem',
+            agp_body       = body',
+            agp_local_defs = bodyLps
+        })
+        return (ASDef (ATBit tot') outId)
+-- Parameterized generate-for associative reduction: lower body under noCSE with
+-- gvId active, emit an AGenReduce block, and return its result ASDef.
+aExpr (IAps (ICon ci (ICPrim _ PrimGenReduce)) [len_t, w_t]
+            (ICon _ (ICInt { iVal = IntLit _ _ opCode }) :
+             ICon gvId (ICSize _ (SizeVar _)) : body : rest))
+    | Just redOp <- intToGenReduceOp opCode
+    , Just lenSz <- iTypeToSizeExpr len_t
+    , Just elemSz <- iTypeToSizeExpr w_t = do
+        let len'  = normSizeExpr lenSz
+            elem' = normSizeExpr elemSz
+            pos   = getIdPosition ci
+        (body', bodyLps) <- withACGenVar gvId (SizeConst 0) (normSizeExpr (len' - SizeConst 1))
+                                         (withReaderT (const True) (aGenExpr False body))
+        mInit' <- case rest of
+                    [initE] -> Just <$> aSExpr initE
+                    []      -> return Nothing
+                    _       -> internalError ("AConv.aExpr PrimGenReduce: unexpected args")
+        outId <- newGenOutId pos "gen_red"
+        addGenBlock (AGenReduce {
+            agr_out        = outId,
+            agr_var        = gvId,
+            agr_len        = len',
+            agr_elem_w     = elem',
+            agr_op         = redOp,
+            agr_init       = mInit',
+            agr_body       = body',
+            agr_local_defs = bodyLps
+        })
+        return (ASDef (ATBit elem') outId)
 -- Lower undecided symbolic Integer comparisons (==, <=, <) over ICSize values
 -- to 64-bit hardware Bit 1 comparisons, recording 64-bit intermediate width
 -- requirements on both operands.
@@ -771,8 +1126,16 @@ aExpr (IAps (ICon i (ICPrim _ op)) _ [e1, e2])
     , Just s1 <- iExprToIntSize e1
     , Just s2 <- iExprToIntSize e2 = do
         sd <- gets acSizeDomain
+        gvMap <- gets acGenVars
         let pos = getIdPosition i
-            isNonNeg x = case evalItv sd x of { Itv (Just lo) _ -> lo >= 0; _ -> False }
+            isNonNeg x =
+                case projectBoundedSize sd gvMap x of
+                  Just (lo, _) ->
+                      decideCmp sd CmpLE (SizeConst 0) lo == Just True ||
+                      case evalItv sd lo of
+                        Itv (Just v) _ -> v >= 0
+                        _              -> False
+                  Nothing -> False
             needSigned = not (isNonNeg s1 && isNonNeg s2)
             minVal = if needSigned then -(1 `shiftL` 63) else 0
             maxVal = if needSigned then (1 `shiftL` 63) - 1 else (1 `shiftL` 64) - 1
@@ -806,6 +1169,28 @@ aExpr (IAps (ICon i (ICPrim _ op)) _ [e1, e2])
                     (PrimIntegerLE, False) -> PrimULE
                     _                      -> internalError ("AConv.aExpr: unexpected Integer cmp: " ++ show op)
         return (APrim i aTBool aop [ea, eb])
+aExpr (IAps (ICon i (ICPrim _ PrimIf)) ts [c, thn, els]) = do
+        gvMap <- gets acGenVars
+        if M.null gvMap
+          then do
+            es' <- mapM aSExpr [c, thn, els]
+            return $ APrim i (primType PrimIf ts es') PrimIf es'
+          else do
+            sd <- gets acSizeDomain
+            c' <- aSExpr c
+            let (mThn, mEls) = refineACGenVars sd gvMap c
+                withRef Nothing act = act
+                withRef (Just (m', gs')) act = do
+                    s0 <- get
+                    put (s0 { acGenVars = m', acBranchGuards = gs' ++ acBranchGuards s0 })
+                    r <- act
+                    s1 <- get
+                    put (s1 { acGenVars = acGenVars s0, acBranchGuards = acBranchGuards s0 })
+                    return r
+            thn' <- withRef mThn (aSExpr thn)
+            els' <- withRef mEls (aSExpr els)
+            let es' = [c', thn', els']
+            return $ APrim i (primType PrimIf ts es') PrimIf es'
 aExpr e@(IAps (ICon i (ICPrim _ p)) ts es) | realPrim p = do
         es' <- mapM aSExpr (if p `elem` assocPrims then concatMap (joinOp p) es else es)
         --traceM (ppReadable (es, es'))
@@ -875,7 +1260,9 @@ aExpr e@(IAps (ICon i _) _ _) | i == idPrimPair = do
         return (ATuple at aes)
 
 aExpr e@(ICon v (ICModPort { iConType = t })) = return (ASPort (aTypeConvE e t) v)
-aExpr e@(ICon v (ICModParam { iConType = t })) = return (ASParam (aTypeConvE e t) v)
+aExpr e@(ICon v (ICModParam { iConType = t })) = do
+        mLocal <- gets (M.lookup v . acLocalVars)
+        return (fromMaybe (ASParam (aTypeConvE e t) v) mLocal)
 aExpr e@(ICon v (ICMethArg { iConType = t })) = return (ASPort (aTypeConvE e t) v)
 aExpr (ICon i (ICValue { iValDef = e })) = aEDef i e []
 -- ^this destroys defprops, add them back with "union" in aEDef.
@@ -1671,13 +2058,15 @@ collectIModuleTypeOpReqs inps itvs defs (IRules _ rules) ifcs =
 -- port, wire, array, inout, submodule size argument, or subexpression in the
 -- converted APackage, plus operator domain requirements (TLog >= 1, TDiv
 -- divisor >= 1, TExp >= 0) from all ASize trees.
-collectAPackageSizeReqs :: [AAbstractInput] -> [AIFace] -> [AVInst] -> [ADef] -> [ARule] -> [SizeReq]
-collectAPackageSizeReqs inps ifcs insts defs rules =
-    concatMap inpReqs inps ++
-    concatMap ifcReqs ifcs ++
-    concatMap instReqs insts ++
-    concatMap defReqs defs ++
-    concatMap ruleReqs rules
+collectAPackageSizeReqs :: SizeDomain -> [AAbstractInput] -> [AIFace] -> [AVInst] -> [ADef] -> [ARule] -> [AGenBlock] -> Either EMsg [SizeReq]
+collectAPackageSizeReqs sd inps ifcs insts defs rules gbs = do
+    gbReqs <- concat <$> mapM genBlockReqs gbs
+    return (concatMap inpReqs inps ++
+            concatMap ifcReqs ifcs ++
+            concatMap instReqs insts ++
+            concatMap defReqs defs ++
+            concatMap ruleReqs rules ++
+            gbReqs)
   where
     sizeExprReqs pos sz = aSizeOpReqs pos sz ++ aSizeVerilogWidthReqs pos sz
 
@@ -1777,3 +2166,29 @@ collectAPackageSizeReqs inps ifcs insts defs rules =
     defReqs (ADef i t e _) =
         typeBitReqs (getPosition i) "signal width" t ++
         exprReqs (getPosition i) False e
+
+    genBlockReqs gb =
+        let gv = genBlockGenVar gb
+            pos = case genBlockOutIds gb of
+                    (oid:_) -> getPosition oid
+                    []      -> noPosition
+            szReqs s what =
+                [ SizeReq s (SizeConst 1) pos (SRNonZeroWidth what) | not (isConcreteSize s) ] ++
+                aSizeOpReqs pos s
+            lenReqs s opName =
+                [ SizeReq s (SizeConst 1) pos (SRTypeOp opName) | not (isConcreteSize s) ] ++
+                aSizeOpReqs pos s
+            (gbLen, rawReqs) = case gb of
+              AGenPack { agp_len = l, agp_elem_w = w, agp_body = b, agp_local_defs = lds } ->
+                  (l, lenReqs l "pack" ++ szReqs w "element width" ++
+                      exprReqs pos False b ++ concatMap defReqs lds)
+              AGenReduce { agr_len = l, agr_elem_w = w, agr_init = ini, agr_body = b, agr_local_defs = lds } ->
+                  (l, (case ini of
+                         Just ie -> aSizeOpReqs pos l ++ exprReqs pos False ie
+                         Nothing -> lenReqs l "fold") ++
+                      szReqs w "element width" ++ exprReqs pos False b ++ concatMap defReqs lds)
+              AGenStateArray { ags_len = l, ags_elem_w = w, ags_init = ini, ags_local_defs = lds } ->
+                  (l, lenReqs l "replicateM" ++ szReqs w "register width" ++
+                      maybe [] (exprReqs pos False) ini ++ concatMap defReqs lds)
+            gvBounds = M.singleton gv (SizeConst 0, normSizeExpr (gbLen - SizeConst 1))
+        in  concat <$> mapM (projectGenSizeReq sd gvBounds []) rawReqs

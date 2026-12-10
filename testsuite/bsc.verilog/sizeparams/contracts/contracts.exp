@@ -63,7 +63,7 @@ elaborate_verilog_defaults_pass mkZeroOk
 #    (G0143, G0144)
 # =========================================================================
 
-compile_verilog_fail_error_output BadVecOfRegBSV.bsv G0142
+compile_verilog_fail_error_output BadVecOfFifoBSV.bsv G0143
 compile_verilog_fail_error_output BadBitBlastBSV.bsv G0143
 compile_verilog_fail_error_output BadSynthesizePassBSV.bsv G0143 1 "" "-synthesize"
 compile_verilog_fail_error_output BadBdpiDpiBSV.bsv G0143 1 "" "-use-dpi"
@@ -83,8 +83,9 @@ compile_verilog_fail_error_output BadParContradictBSV.bsv G0140
 # Non-parameterized post-elab G0141 ("Module", not "Size-parameterized module").
 compile_verilog_fail_error_output BadConcSubBSV.bsv G0141
 
-# Packing a transformed symbolic-length Vector into a flat bit vector.
-compile_verilog_fail_error_output BadSymVecPackBSV.bsv G0143
+# Unsupported symbolic-length Vector reductions and non-lane-local joinRules.
+compile_verilog_fail_error_output BadSymFoldBSV.bsv G0143
+compile_verilog_fail_error_output BadNonLocalGenRuleBSV.bsv G0143
 
 # Action and ActionValue polymorphic BDPI at symbolic width under -use-dpi.
 compile_verilog_fail_error_output BadBdpiActionDpiBSV.bsv G0143 2 "" "-use-dpi"
@@ -156,7 +157,8 @@ compile_verilog_fail_error_output BadSymVecGenFnReviewBSV.bsv G0140 1 sysBadSign
 compile_verilog_fail_error_output BadSymVecGenFnReviewBSV.bsv G0140 1 sysBadMod1N3 "" sysBadMod1N3.bsc-vcomp-out.expected
 compile_verilog_fail_error_output BadSymVecGenFnReviewBSV.bsv G0140 1 sysBadEqBranch8 "" sysBadEqBranch8.bsc-vcomp-out.expected
 compile_verilog_fail_error_output BadSymVecGenFnReviewBSV.bsv G0140 1 sysBadPackDropDiv "" sysBadPackDropDiv.bsc-vcomp-out.expected
-compile_verilog_fail_error_output BadSymVecGenFnReviewBSV.bsv G0143 1 mkBadPackLeak "" mkBadPackLeak.bsc-vcomp-out.expected
+compile_verilog_pass BadSymVecGenFnReviewBSV.bsv mkBadPackLeak
+elaborate_verilog_defaults_pass mkBadPackLeak
 compile_verilog_fail_error_output BadSymVecGenFnReviewBSV.bsv G0143 1 mkBadImpCondDep "" mkBadImpCondDep.bsc-vcomp-out.expected
 compile_verilog_fail_error_output BadSymVecGenFnReviewBSV.bsv G0141 1 mkBadPackShort "" mkBadPackShort.bsc-vcomp-out.expected
 compile_verilog_fail_error_output BadSymVecGenFnReviewBSV.bsv G0143 1 mkBadStaticIdxCheck "" mkBadStaticIdxCheck.bsc-vcomp-out.expected
@@ -169,8 +171,20 @@ foreach m {mkBadSignedDivTmpl mkBadMod1Tmpl mkBadEqBranchTmpl mkBadPackDropDivTm
 
 compile_verilog_fail_error_output BadSymVecUninitBSV.bsv G0028
 compile_verilog_fail_error BadPackArrayShortBSV.bsv G0140 1 sysBadPackShort4
-compile_verilog_fail_error BadSymVecReasonReviewBSV.bsv G0143 1 mkBadWrapTagUpd
-compile_verilog_fail_error BadSymVecReasonReviewBSV.bsv G0143 1 mkBadUnprovenSplit
+
+# Whole-stack review contract regressions for generate-for lowering:
+# cross-lane joinRules (ORAAT), projected genvar extract bounds, nested
+# replicateM / pack, rules inside replicateM, non-empty joinRules pragmas,
+# genvar-dependent submodule calls, symbolic w=0 AGenPack, joinActions $display.
+compile_verilog_fail_error BadSymVecGenForReviewBSV.bsv G0143 1 mkBadCrossLaneRule
+compile_verilog_fail_error BadSymVecGenForReviewBSV.bsv G0140 1 sysBadGenExtractOob
+compile_verilog_fail_error BadSymVecGenForReviewBSV.bsv G0143 1 mkBadNestedReplicateM
+compile_verilog_fail_error BadSymVecGenForReviewBSV.bsv G0143 1 mkBadNestedPack
+compile_verilog_fail_error BadSymVecGenForReviewBSV.bsv G0143 1 mkBadReplicateRule
+compile_verilog_fail_error BadSymVecGenForReviewBSV.bsv G0143 1 mkBadGenRulePragma
+compile_verilog_fail_error BadSymVecGenForReviewBSV.bsv G0143 1 mkBadGenRegFileSub
+compile_verilog_fail_error BadSymVecGenForReviewBSV.bsv G0140 1 sysBadSymZeroWidthPack
+compile_verilog_fail_error BadSymVecGenForReviewBSV.bsv G0143 1 mkBadJoinActionsDisplay
 
 # Mixed-version .bo / .ba header rejection (S0005) after PrimOp wire-format bump.
 if { $vtest == 1 } {
@@ -182,9 +196,9 @@ if { $vtest == 1 } {
     set f [open $bo_path rb]
     set raw [read $f]
     close $f
-    set patched [string map {"bsc-bo-20261209-6" "bsc-bo-20261209-5"} $raw]
+    set patched [string map {"bsc-bo-20261209-7" "bsc-bo-20261209-6"} $raw]
     if { $patched eq $raw } {
-        fail "StaleBinHdrPkg.bo did not contain expected bsc-bo-20261209-6 header"
+        fail "StaleBinHdrPkg.bo did not contain expected bsc-bo-20261209-7 header"
     } else {
         set f [open $bo_path wb]
         puts -nonewline $f $patched
@@ -207,9 +221,9 @@ if { $ctest == 1 } {
     set f [open $ba_path rb]
     set raw [read $f]
     close $f
-    set patched [string map {"bsc-ba-20261209-6" "bsc-ba-20261209-5"} $raw]
+    set patched [string map {"bsc-ba-20261209-7" "bsc-ba-20261209-6"} $raw]
     if { $patched eq $raw } {
-        fail "mkStaleBinHdr.ba did not contain expected bsc-ba-20261209-6 header"
+        fail "mkStaleBinHdr.ba did not contain expected bsc-ba-20261209-7 header"
     } else {
         set f [open $ba_path wb]
         puts -nonewline $f $patched

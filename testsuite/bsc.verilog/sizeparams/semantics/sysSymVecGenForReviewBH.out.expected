@@ -1,0 +1,5 @@
+bh_rev pack=48464442 red=05 diam_ok=1 shift=060402a5 sp42=5555aaaa sp25=aaaa
+bh_coll_init scalar=aa vec=10101010
+bh_bnd0=42
+bh_bnd3=23
+bh_coll_final scalar=dc vec=41312111
