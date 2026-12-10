@@ -787,6 +787,9 @@ vExpr vco (APrim _ _ PrimConcat es) =
       [e] -> vExpr vco e
       es'@(e:_) | allSame es' -> VERepeat (VEConst (genericLength es')) (vExpr vco e)
       es' -> VEConcat (map (vExpr vco) es')
+vExpr vco (APrim _ t PrimRepeat [cnt, e])
+    | aSize t == aSize e = vExpr vco e
+    | otherwise          = VERepeat (vExprC vco cnt) (vExpr vco e)
 -- Avoid repetition syntax for strings
 vExpr vco (APrim _ _ PrimStringConcat es) = VEConcat (map (vExpr vco) es)
 vExpr vco (APrim _ t PrimExtract [e1, e2, e3])

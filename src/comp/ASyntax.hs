@@ -1993,6 +1993,9 @@ instance PPrintExpand AExpr where
                ec' = defContext {parentOp = Just PrimConcat}
                docArgs = map (pPrintExpand m d ec') es
 
+    pPrintExpand m d _ (APrim _ _ PrimRepeat [cnt, e]) =
+        braces (pPrintExpand m d defContext cnt <> braces (pPrintExpand m d defContext e))
+
     pPrintExpand m d ec (APrim _ _ o es@(_:_:_)) | binOp o, isAssocOp o =
         pparen (p) $ sepList (map (pPrintExpand m d ec') es) (text "" <+> pPrint d 1 o)
             where ec' =  ec {parentOp = Just o, useParen = True}

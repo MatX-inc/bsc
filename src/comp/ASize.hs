@@ -11,6 +11,8 @@ module ASize (
     SizeRel(..),
     compareSize,
     normSizeExpr,
+    expandSizeMul,
+    sizeAlgEq,
     toSizeLin,
     toSizeLinShallow,
     fromSizeLin,
@@ -269,15 +271,29 @@ compareSize a b =
 -- ----------
 -- Normalization and smart constructors
 
+flattenMul :: ASize -> (Integer, [ASize])
+flattenMul = go (1, [])
+  where
+    go (k, fs) (SizeMul a b) =
+        let (k1, fs1) = go (k, fs) a
+        in  go (k1, fs1) b
+    go (k, fs) (SizeConst n) = (k * n, fs)
+    go (k, fs) x             = (k, x : fs)
+
 toSizeLin :: ASize -> LinForm ASize
 toSizeLin (SizeConst n) = constLF n
 toSizeLin (SizeAdd a b) = addLF (toSizeLin a) (toSizeLin b)
 toSizeLin (SizeSub a b) = subLF (toSizeLin a) (toSizeLin b)
 toSizeLin (SizeMul a b) =
-    case (normSizeExpr a, normSizeExpr b) of
-      (SizeConst k, b') -> scaleLF k (toSizeLin b')
-      (a', SizeConst k) -> scaleLF k (toSizeLin a')
-      (a', b')          -> atomLF (SizeMul (min a' b') (max a' b'))
+    let (k1, fs1) = flattenMul (normSizeExpr a)
+        (k2, fs2) = flattenMul (normSizeExpr b)
+        k = k1 * k2
+    in  if k == 0
+          then constLF 0
+          else case L.sort (fs1 ++ fs2) of
+                 []     -> constLF k
+                 [x]    -> scaleLF k (toSizeLin x)
+                 (x:xs) -> scaleLF k (atomLF (L.foldl' SizeMul x xs))
 toSizeLin s =
     case normSizeAtom s of
       SizeConst n -> constLF n
@@ -373,6 +389,28 @@ normSizeExpr s@(SizeAdd _ _) = fromSizeLin (toSizeLin s)
 normSizeExpr s@(SizeSub _ _) = fromSizeLin (toSizeLin s)
 normSizeExpr s@(SizeMul _ _) = fromSizeLin (toSizeLin s)
 normSizeExpr s               = normSizeAtom s
+
+-- Distribute products over sums and differences up to a bounded depth so
+-- algebraically equal size expressions such as `(n + 2) * w` and `n * w + 2 * w`
+-- normalize to the same LinForm.
+expandSizeMul :: ASize -> ASize
+expandSizeMul = normSizeExpr . go (4 :: Int)
+  where
+    go 0 s = s
+    go d (SizeAdd a b) = SizeAdd (go d a) (go d b)
+    go d (SizeSub a b) = SizeSub (go d a) (go d b)
+    go d (SizeMul a b) =
+        case (go (d - 1) a, go (d - 1) b) of
+          (SizeAdd x y, r) -> SizeAdd (go (d - 1) (SizeMul x r)) (go (d - 1) (SizeMul y r))
+          (SizeSub x y, r) -> SizeSub (go (d - 1) (SizeMul x r)) (go (d - 1) (SizeMul y r))
+          (l, SizeAdd x y) -> SizeAdd (go (d - 1) (SizeMul l x)) (go (d - 1) (SizeMul l y))
+          (l, SizeSub x y) -> SizeSub (go (d - 1) (SizeMul l x)) (go (d - 1) (SizeMul l y))
+          (l, r)           -> SizeMul l r
+    go _ s = s
+
+sizeAlgEq :: ASize -> ASize -> Bool
+sizeAlgEq a b =
+    a == b || normSizeExpr (expandSizeMul a - expandSizeMul b) == SizeConst 0
 
 sizeDiv :: ASize -> ASize -> ASize
 sizeDiv a b = normSizeExpr (SizeDiv a b)

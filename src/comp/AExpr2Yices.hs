@@ -910,6 +910,10 @@ convPrim2YExpr _ PrimSignExt _ rt [e] =
     let w = getWidth rt
     in  doBinWord32Prim_BitsBits w Y.mkBVSignExtend e (fromInteger (w - getWidth (ae_type e)))
 
+convPrim2YExpr mty PrimRepeat i rt [ASInt _ _ (IntLit _ _ k), e]
+    | k == 1 = convAExpr2YExpr_Force False e
+    | k > 1  = convPrim2YExpr mty PrimConcat i rt (replicate (fromInteger k) e)
+
 convPrim2YExpr mty p i rt args = do
   -- XXX This could be an unevaluated function, applied to converted arguments
   -- traceM ("unexpected prim: " ++ ppReadable (p, args))

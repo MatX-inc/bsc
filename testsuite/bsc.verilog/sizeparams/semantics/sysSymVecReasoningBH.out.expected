@@ -1,0 +1,4 @@
+bh1 rep=abababab app=8877665544332211 cons=44332211aa rot=11443322 mux=22 p=10 eq=11
+bh1b eqF=0
+bh2 raw=44992211
+bh3 oob=44992211

@@ -226,6 +226,8 @@ package Prelude(
         primArraySelect,
         primArrayGen,
         primArrayPack,
+        primArrayAll,
+        primArrayAny,
         arrayLength,
         primArrayInitialize,
         primArrayCheck,
@@ -3855,6 +3857,8 @@ primitive primArrayDynUpdate :: Array a -> Bit n -> a -> Array a
 primitive primArrayLength :: Array a -> Integer
 primitive primArrayGen :: Integer -> (Integer -> a) -> Array a
 primitive primArrayPack :: Array (Bit sa) -> Bit vsz
+primitive primArrayAll :: Array Bool -> Bool
+primitive primArrayAny :: Array Bool -> Bool
 
 primitive primMarkArrayInitialized :: Array a -> Array a
 
@@ -3918,15 +3922,20 @@ instance PrimUpdateable (Array a) a
 
 instance (Eq a) => Eq  (Array a) where
     (==) :: Array a -> Array a -> Bool
-    (==) v1 v2 = let doEq :: Integer -> Integer -> Array a -> Array a -> Bool
+    (==) v1 v2 = let ln1 = primArrayLength v1
+                     ln2 = primArrayLength v2
+                     doEq :: Integer -> Integer -> Array a -> Array a -> Bool
                      doEq n k x1 x2 = if (n > k)
                                       then True
                                       else (primArraySelect x1 n) == (primArraySelect x2 n) &&
                                            (doEq (n+1) k x1 x2)
-                 in (primArrayLength v1) == (primArrayLength v2) &&
-                    if (primArrayLength v1) > 0
-                       then doEq 0 ((primArrayLength v1) - 1) v1 v2
-                       else True
+                 in if not (isStaticInteger ln1) || not (isStaticInteger ln2)
+                    then ln1 == ln2 &&
+                         primArrayAll (primArrayGen ln1 (\i -> (primArraySelect v1 i) == (primArraySelect v2 i)))
+                    else ln1 == ln2 &&
+                         if ln1 > 0
+                            then doEq 0 (ln1 - 1) v1 v2
+                            else True
     (/=) :: Array a -> Array a -> Bool
     (/=) v1 v2 = not (v1 == v2)
 

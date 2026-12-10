@@ -334,6 +334,9 @@ data PrimOp =
         | PrimArrayGen
         | PrimArrayPack
         | PrimIsConcreteInteger
+        | PrimRepeat
+        | PrimArrayAll
+        | PrimArrayAny
         deriving (Eq, Ord, Show, Enum, Bounded, Generic.Data, Generic.Typeable)
 
 -- Just some size, have to be coordinated with Prelude.bs
@@ -577,6 +580,9 @@ toPrim i = tp (getIdBaseString i)                -- XXXXX
         tp "primArrayDynUpdate" = PrimArrayDynUpdate
         tp "primArrayGen" = PrimArrayGen
         tp "primArrayPack" = PrimArrayPack
+        tp "primArrayAll" = PrimArrayAll
+        tp "primArrayAny" = PrimArrayAny
+        tp "primRepeat" = PrimRepeat
         tp "primBuildArray" = PrimBuildArray
 
         tp "primSetSelPosition" = PrimSetSelPosition
@@ -614,6 +620,7 @@ toString PrimZeroExt = "zext"
 toString PrimTrunc = "trunc"
 toString PrimExtract = "extract"
 toString PrimConcat = "++"
+toString PrimRepeat = "repeat"
 toString PrimSplit = "split"
 toString PrimBNot = "!"
 toString PrimBAnd = "&&"
@@ -655,6 +662,7 @@ toWString PrimZeroExt = "zext"
 toWString PrimTrunc = "trunc"
 toWString PrimExtract = "extract"
 toWString PrimConcat = "concat"
+toWString PrimRepeat = "repeat"
 toWString PrimSplit = "split"
 toWString PrimBNot = "bnot"
 toWString PrimBAnd = "band"
@@ -897,6 +905,9 @@ instance NFData PrimOp where
     rnf PrimPack = ()
     rnf PrimUnpack = ()
     rnf PrimIsConcreteInteger = ()
+    rnf PrimRepeat = ()
+    rnf PrimArrayAll = ()
+    rnf PrimArrayAny = ()
 
 -----
 

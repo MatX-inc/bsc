@@ -145,10 +145,8 @@ compile_verilog_fail_error BadIntMinDivNeg1BSV.bsv G0140 2 sysBadIntMinDivNeg1
 # Symbolic-width dynamic Vector indexing review contracts:
 #   - fixed-length Vector with symbolic for-loop -> G0142 (not G0143)
 #   - unguarded symbolic static array index OOB -> G0140 ("array index bounds must be valid")
-#   - dynamic update into symbolic-length Vector followed by pack -> G0143
 compile_verilog_fail_error_output BadSymVecIdxBSV.bsv G0142 1 mkMisattr "" mkMisattr.bsc-vcomp-out.expected
 compile_verilog_fail_error_output BadSymVecIdxBSV.bsv G0140 1 sysBadOobStaticIdx "" sysBadOobStaticIdx.bsc-vcomp-out.expected
-compile_verilog_fail_error_output BadSymVecIdxBSV.bsv G0143 1 mkBadSymLenUpd "" mkBadSymLenUpd.bsc-vcomp-out.expected
 
 # =========================================================================
 # 5. Symbolic-length Vector generating-function review contracts (480.1-35)
@@ -171,6 +169,8 @@ foreach m {mkBadSignedDivTmpl mkBadMod1Tmpl mkBadEqBranchTmpl mkBadPackDropDivTm
 
 compile_verilog_fail_error_output BadSymVecUninitBSV.bsv G0028
 compile_verilog_fail_error BadPackArrayShortBSV.bsv G0140 1 sysBadPackShort4
+compile_verilog_fail_error BadSymVecReasonReviewBSV.bsv G0143 1 mkBadWrapTagUpd
+compile_verilog_fail_error BadSymVecReasonReviewBSV.bsv G0143 1 mkBadUnprovenSplit
 
 # Mixed-version .bo / .ba header rejection (S0005) after PrimOp wire-format bump.
 if { $vtest == 1 } {
@@ -182,9 +182,9 @@ if { $vtest == 1 } {
     set f [open $bo_path rb]
     set raw [read $f]
     close $f
-    set patched [string map {"bsc-bo-20261209-5" "bsc-bo-20261209-4"} $raw]
+    set patched [string map {"bsc-bo-20261209-6" "bsc-bo-20261209-5"} $raw]
     if { $patched eq $raw } {
-        fail "StaleBinHdrPkg.bo did not contain expected bsc-bo-20261209-5 header"
+        fail "StaleBinHdrPkg.bo did not contain expected bsc-bo-20261209-6 header"
     } else {
         set f [open $bo_path wb]
         puts -nonewline $f $patched
@@ -207,9 +207,9 @@ if { $ctest == 1 } {
     set f [open $ba_path rb]
     set raw [read $f]
     close $f
-    set patched [string map {"bsc-ba-20261209-5" "bsc-ba-20261209-4"} $raw]
+    set patched [string map {"bsc-ba-20261209-6" "bsc-ba-20261209-5"} $raw]
     if { $patched eq $raw } {
-        fail "mkStaleBinHdr.ba did not contain expected bsc-ba-20261209-5 header"
+        fail "mkStaleBinHdr.ba did not contain expected bsc-ba-20261209-6 header"
     } else {
         set f [open $ba_path wb]
         puts -nonewline $f $patched

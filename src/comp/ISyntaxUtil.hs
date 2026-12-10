@@ -695,9 +695,17 @@ icPrimBinVecOp id p = ICon id (ICPrim t p)
         i = take1tmpVarIds
         ty = itBit `ITAp` ITVar i
 
-icPrimAdd, icPrimSub :: IExpr a
+icPrimAdd, icPrimSub, icPrimAnd, icPrimOr :: IExpr a
 icPrimAdd = icPrimBinVecOp idPrimAdd PrimAdd
 icPrimSub = icPrimBinVecOp idPrimSub PrimSub
+icPrimAnd = icPrimBinVecOp idPrimAnd PrimAnd
+icPrimOr  = icPrimBinVecOp idPrimOr  PrimOr
+
+icPrimRepeat :: IExpr a
+icPrimRepeat = ICon idPrimRepeat (ICPrim t PrimRepeat)
+  where t = ITForAll n IKNum (ITForAll w IKNum (ITForAll nw IKNum
+              (aitBit (ITVar w) `itFun` aitBit (ITVar nw))))
+        (n, w, nw) = take3tmpVarIds
 
 icPrimInv :: IExpr a
 icPrimInv = ICon idPrimSL (ICPrim t PrimInv)

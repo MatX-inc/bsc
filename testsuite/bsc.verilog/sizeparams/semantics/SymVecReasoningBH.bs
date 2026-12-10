@@ -1,0 +1,83 @@
+package SymVecReasoningBH where
+
+import Vector
+
+interface SymVecReasonBHIfc n w =
+    load       :: Bit (TMul n w) -> Bit n -> Action
+    writeElem  :: Bit 4 -> Bit w -> Action
+    getRaw     :: Bit (TMul n w)
+    packRep    :: Bit w -> Bit (TMul n w)
+    packApp    :: Bit (TMul n w) -> Bit (TMul (TAdd n n) w)
+    packCons   :: Bit w -> Bit (TMul (TAdd 1 n) w)
+    packRot    :: Bit (TMul n w)
+    muxElim    :: Bit w -> Bit w
+    predOr     :: Bool
+    predAnd    :: Bool
+    eqRevRev   :: Bool
+    eqRaw      :: Bit (TMul n w) -> Bool
+
+{-# verilog mkSymVecReasoningBH #-}
+mkSymVecReasoningBH :: (Add 2 _n n, Add 1 _w w, Mul n w nw, Mul n 1 n,
+                        Add n n nn, Mul nn w nnw, Add 1 n np1, Mul np1 w np1w) =>
+                       Module (SymVecReasonBHIfc n w)
+mkSymVecReasoningBH =
+  module
+    r :: Reg (Vector n (Bit w)) <- mkReg (unpack 0)
+    f :: Reg (Vector n Bool) <- mkReg (unpack 0)
+    interface
+      load raw fraw = do
+        r := unpack raw
+        f := unpack fraw
+      writeElem idx val = r := update r idx val
+      getRaw = pack r
+      packRep c =
+        let v :: Vector n (Bit w)
+            v = replicate c
+        in  pack v
+      packApp other =
+        let v :: Vector n (Bit w)
+            v = unpack other
+        in  pack (append r v)
+      packCons x = pack (x :> r)
+      packRot = pack (rotate r)
+      muxElim x =
+        let zero :: Integer
+            zero = 0
+            one :: Integer
+            one = 1
+        in  select (update r zero x) one
+      predOr = Vector.or f
+      predAnd = Vector.and f
+      eqRevRev = reverse (reverse r) == r
+      eqRaw raw =
+        let v :: Vector n (Bit w)
+            v = unpack raw
+        in  r == v
+
+{-# verilog sysSymVecReasoningBH #-}
+sysSymVecReasoningBH :: Module Empty
+sysSymVecReasoningBH =
+  module
+    dut :: SymVecReasonBHIfc 4 8 <- mkSymVecReasoningBH
+    st :: Reg (Bit 4) <- mkReg 0
+    rules
+      "step0": when st == 0 ==> do
+        dut.load 0x44332211 0x5
+        st := 1
+      "step1": when st == 1 ==> do
+        $display "bh1 rep=%h app=%h cons=%h rot=%h mux=%h p=%b%b eq=%b%b"
+          (dut.packRep 0xAB) (dut.packApp 0x88776655) (dut.packCons 0xAA)
+          dut.packRot (dut.muxElim 0x99) dut.predOr dut.predAnd
+          dut.eqRevRev (dut.eqRaw 0x44332211)
+        st := 4
+      "step1b": when st == 4 ==> do
+        $display "bh1b eqF=%b" (dut.eqRaw 0x44332210)
+        dut.writeElem 2 0x99
+        st := 2
+      "step2": when st == 2 ==> do
+        $display "bh2 raw=%h" dut.getRaw
+        dut.writeElem 9 0xEE
+        st := 3
+      "step3": when st == 3 ==> do
+        $display "bh3 oob=%h" dut.getRaw
+        $finish 0

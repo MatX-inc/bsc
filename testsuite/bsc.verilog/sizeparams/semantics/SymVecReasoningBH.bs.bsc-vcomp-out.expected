@@ -1,0 +1,12 @@
+checking package dependencies
+compiling SymVecReasoningBH.bs
+code generation for mkSymVecReasoningBH starts
+Warning: "SymVecReasoningBH.bs", line 20, column 0: (G0117)
+  Rule `load' shadows the effects of `writeElem' when they execute in the same
+  clock cycle. Affected method calls:
+    r.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Verilog file created: mkSymVecReasoningBH.v
+code generation for sysSymVecReasoningBH starts
+Verilog file created: sysSymVecReasoningBH.v
+All packages are up to date.

@@ -748,6 +748,21 @@ aExpr e@(IAps (ICon i (ICPrim _ PrimSignExt)) [_,_,t] es)
     | Just sz <- iTypeToSizeExpr t = do
         es' <- mapM aSExpr es
         return $ APrim i (ATBit sz) PrimSignExt es'
+-- bit-vector replication `{n{e}}`
+aExpr (IAps (ICon i (ICPrim _ PrimRepeat)) [n_t, _w_t, vsz_t] [e])
+    | Just nSz <- iTypeToSizeExpr n_t
+    , Just vszSz <- iTypeToSizeExpr vsz_t = do
+        e' <- aSExpr e
+        let n' = normSizeExpr nSz
+            vsz' = normSizeExpr vszSz
+        if n' == SizeConst 0 || vsz' == SizeConst 0
+          then return $ ASInt i (ATBit vsz') (ilSizedDec 0 0)
+          else if n' == SizeConst 1
+          then return e'
+          else do
+            when (not (isConcreteSize n')) $
+                addSizeReq (SizeReq n' (SizeConst 1) (getIdPosition i) (SRNonZeroWidth "repeat count"))
+            return $ APrim i (ATBit vsz') PrimRepeat [sizeToAExpr n', e']
 -- Lower undecided symbolic Integer comparisons (==, <=, <) over ICSize values
 -- to 64-bit hardware Bit 1 comparisons, recording 64-bit intermediate width
 -- requirements on both operands.
@@ -1098,7 +1113,7 @@ realPrim :: PrimOp -> Bool
 realPrim p = p `elem`
         [
          PrimSignExt, PrimZeroExt, PrimTrunc,
-         PrimExtract, PrimConcat,
+         PrimExtract, PrimConcat, PrimRepeat,
          PrimIf, PrimCase,
          PrimBuildArray, PrimArrayDynSelect,
          PrimRange,
@@ -1705,6 +1720,9 @@ collectAPackageSizeReqs inps ifcs insts defs rules =
           APrim _ t PrimConcat es ->
               typeBitReqs pos "expression width" t ++
               concatMap (exprReqs pos True) es
+          APrim _ t PrimRepeat [_cnt, val] ->
+              typeBitReqs pos "expression width" t ++
+              exprReqs pos False val
           ASPort {}  -> []
           ASParam {} -> []
           ASDef {}   -> []

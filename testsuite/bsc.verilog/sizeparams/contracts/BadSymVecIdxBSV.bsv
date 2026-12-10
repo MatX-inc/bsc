@@ -3,7 +3,7 @@
 //     expression must report G0142 (not G0143 SPRDynIndexSymLen)
 //   - 478.5: unguarded symbolic static array index out of bounds reports G0140
 //     with "array index bounds must be valid"
-//   - 478.11: dynamic update into a symbolic-length Vector reports G0143
+//   (478.11 dynamic update+pack on symbolic-length Vector is now supported)
 
 import Vector::*;
 
@@ -40,18 +40,4 @@ module sysBadOobStaticIdx(Empty);
       $display("%02h", dut.selOob);
       $finish(0);
    endrule
-endmodule
-
-interface SymLenUpdIfc#(numeric type n);
-   method Action upd(Bit#(TMax#(1, TLog#(n))) idx, Bit#(8) val);
-endinterface
-
-module mkBadSymLenUpd(SymLenUpdIfc#(n))
-   provisos (Add#(1, _n, n));
-   Reg#(Vector#(n, Bit#(8))) r <- mkRegU;
-   method Action upd(Bit#(TMax#(1, TLog#(n))) idx, Bit#(8) val);
-      Vector#(n, Bit#(8)) v = r;
-      v[idx] = val;
-      r <= v;
-   endmethod
 endmodule
