@@ -1,0 +1,244 @@
+# Semantic, SAT abstraction, optimization, Bluesim specialization, BDPI, and
+# Bluetcl regression tests for size-parameterized module synthesis.
+
+# =========================================================================
+# 1. SAT abstraction (Yices + STP) and negative-literal soundness
+# =========================================================================
+
+test_c_veri_bsv_modules SatGuardsBSV {mkGCD mkTimer mkNegSound}
+compare_compile_output SatGuardsBSV.bsv
+compare_verilog_modules {mkGCD mkTimer mkNegSound sysSatGuardsBSV}
+compare_bluesim_link_output sysSatGuardsBSV
+elaborate_verilog_defaults_pass mkGCD
+elaborate_verilog_defaults_pass mkTimer
+elaborate_verilog_defaults_pass mkNegSound
+
+# Verify STP backend also discharges symbolic guards without urgency warnings
+# and produces identical Verilog (erase .bo so BSC actually recompiles).
+erase SatGuardsBSV.bo
+compile_verilog_pass SatGuardsBSV.bsv "" "-sat-stp"
+if { $vtest == 1 } {
+    find_n_warning SatGuardsBSV.bsv.bsc-vcomp-out G0010 0
+}
+compare_verilog_modules {mkGCD mkTimer mkNegSound sysSatGuardsBSV}
+
+# =========================================================================
+# 2. Non-canonical extracts, dynamic slices, TSub, edge comparisons, and
+#    value-parameter-only concrete module at 0
+# =========================================================================
+
+test_c_veri_bsv_modules ExtractAndEdgeBSV {mkNonCanonExtract mkDynSlice mkSubWidth mkEdgeCmp mkValParamZero}
+compare_compile_output ExtractAndEdgeBSV.bsv
+compare_verilog_modules {mkNonCanonExtract mkDynSlice mkSubWidth mkEdgeCmp mkValParamZero sysExtractAndEdgeBSV}
+compare_bluesim_link_output sysExtractAndEdgeBSV
+elaborate_verilog_defaults_pass mkNonCanonExtract
+elaborate_verilog_defaults_pass mkDynSlice
+elaborate_verilog_defaults_pass mkSubWidth
+elaborate_verilog_defaults_pass mkEdgeCmp
+elaborate_verilog_defaults_pass mkValParamZero
+
+# =========================================================================
+# 3. Bluesim constant-folding masking, 30-level DAG scaling, wide (>64-bit)
+#    specializations, and -sim -c emission of reachable specializations
+# =========================================================================
+
+test_c_veri_bsv_modules ArithDagBluesimBSV {mkArith mkArith4 mkDag30 mkLeafWide}
+compare_compile_output ArithDagBluesimBSV.bsv
+compare_verilog_modules {mkArith mkArith4 mkDag30 mkLeafWide sysArithDagBluesimBSV}
+compare_bluesim_link_output sysArithDagBluesimBSV
+elaborate_verilog_defaults_pass mkArith
+elaborate_verilog_defaults_pass mkArith4
+elaborate_verilog_defaults_pass mkDag30
+elaborate_verilog_defaults_pass mkLeafWide
+
+if { $ctest == 1 } {
+    set freshdir "simc_fresh_arith"
+    file delete -force [file join [absolute $srcdir] $subdir $freshdir]
+    mkdir $freshdir
+    gen_modules_pass {sysArithDagBluesimBSV} "-simdir $freshdir"
+    files_exist [list \
+        $freshdir/sysArithDagBluesimBSV.h $freshdir/sysArithDagBluesimBSV.cxx \
+        $freshdir/mkArith_s_4.h $freshdir/mkArith_s_4.cxx \
+        $freshdir/mkDag30_s_17.h $freshdir/mkDag30_s_17.cxx \
+        $freshdir/mkLeafWide_s_8.h $freshdir/mkLeafWide_s_8.cxx \
+        $freshdir/mkLeafWide_s_70.h $freshdir/mkLeafWide_s_70.cxx \
+    ]
+    file delete -force [file join [absolute $srcdir] $subdir $freshdir]
+}
+
+# =========================================================================
+# 4. Multi-level derived hierarchy differential oracle (synthesized vs inlined)
+# =========================================================================
+
+test_c_veri_bs_param_vs_inline ParamHier {mkLeafH mkMidH mkTopH}
+elaborate_verilog_defaults_pass mkLeafH
+elaborate_verilog_defaults_pass mkMidH
+elaborate_verilog_defaults_pass mkTopH
+
+# =========================================================================
+# 5. Arithmetic/signed ops across widths 1, 5, 40 and codegen/opt flags
+# =========================================================================
+
+test_c_veri_bs_modules ParamOpsAndIfc {mkParamOps}
+compare_compile_output ParamOpsAndIfc.bs
+compare_verilog_modules {mkParamOps sysParamOpsAndIfc}
+compare_bluesim_link_output sysParamOpsAndIfc
+elaborate_verilog_defaults_pass mkParamOps
+
+foreach flag {
+    "-opt-mux-expand"
+    "-no-inline-reg"
+    "-keep-fires"
+    "-unspecified-to 0"
+    "-unspecified-to 1"
+    "-unspecified-to A"
+} {
+    compile_verilog_pass ParamOpsAndIfc.bs "" $flag
+}
+
+# =========================================================================
+# 6. Library state, wide (>64-bit) case/display, concrete-indexed Vector of
+#    symbolic-width regs, reversed type params, and Bluetcl port queries
+# =========================================================================
+
+test_c_veri_bsv_modules_options ParamLibStateBSV {mkRevPair mkParamLibState} "-elab"
+compare_compile_output ParamLibStateBSV.bsv
+compare_verilog_modules {mkRevPair mkParamLibState sysParamLibStateBSV}
+compare_bluesim_link_output sysParamLibStateBSV
+elaborate_verilog_defaults_pass mkRevPair
+elaborate_verilog_defaults_pass mkParamLibState
+
+if { $vtest == 1 } {
+    bluetcl_run_compare_pass sizeparams_bluetcl.tcl
+}
+
+# =========================================================================
+# 7. Polymorphic BDPI at symbolic width (VPI and Bluesim)
+# =========================================================================
+
+copy bdpi_sym.c.keep bdpi_sym.c
+verinorun verilator "symbolic-width polymorphic BDPI requires VPI (not -use-dpi)"
+test_c_veri_bsv_multi_options BdpiSymBSV sysBdpiSymBSV "mkBdpiSym bdpi_xor_sym.ba bdpi_sym.c" "-no-use-dpi" "" "" "" 1 1 "-no-use-dpi"
+verinorun_end
+compare_verilog_modules {mkBdpiSym sysBdpiSymBSV}
+compare_bluesim_link_output sysBdpiSymBSV
+elaborate_verilog_defaults_pass mkBdpiSym
+
+# =========================================================================
+# 8. Comprehensive size-parameter regressions (RegFile/BRAMCore, value params,
+#    wide dynamic extract, PrimCase, bit ops, SAT disjointness in Yices & STP,
+#    proviso/GenWrap ergonomics, and -no-inline-reg)
+# =========================================================================
+
+test_c_veri_bsv_modules ReviewRegressionsBSV {mkSymMem mkSymBitOps mkSatEdge mkCoupled mkSubRet mkCustomBitsMod mkNormOrder mkFlat1 mkFlat2 mkPairT mkPairT_s_12_3 mkEither2 mkClampState mkVarR mkSignedDivGate mkSraConst mkIntParamCat mkIntParamRegCat}
+compare_compile_output ReviewRegressionsBSV.bsv
+compare_verilog_modules {mkSymMem mkSymBitOps mkSatEdge mkCoupled mkSubRet mkCustomBitsMod mkNormOrder mkFlat1 mkFlat2 mkPairT mkPairT_s_12_3 mkEither2 mkClampState mkVarR mkSignedDivGate mkSraConst mkIntParamCat mkIntParamRegCat sysReviewRegressionsBSV}
+compare_bluesim_link_output sysReviewRegressionsBSV
+foreach m {mkSymMem mkSymBitOps mkSatEdge mkCoupled mkSubRet mkCustomBitsMod mkNormOrder mkFlat1 mkFlat2 mkPairT mkPairT_s_12_3 mkEither2 mkClampState mkVarR mkSignedDivGate mkSraConst} {
+    elaborate_verilog_defaults_pass $m
+}
+if { $vtest == 1 } {
+    find_n_warning ReviewRegressionsBSV.bsv.bsc-vcomp-out G0010 0
+}
+
+# Verify STP also discharges mkSatEdge (x == 0 vs x == 1) with 0 urgency warnings.
+erase ReviewRegressionsBSV.bo
+compile_verilog_pass ReviewRegressionsBSV.bsv "" "-sat-stp"
+if { $vtest == 1 } {
+    find_n_warning ReviewRegressionsBSV.bsv.bsc-vcomp-out G0010 0
+}
+compare_verilog_modules {mkSatEdge}
+
+# Verify -no-inline-reg generates clean DefP_LocalParam Verilog.
+erase ReviewRegressionsBSV.bo
+compile_verilog_pass ReviewRegressionsBSV.bsv "" "-no-inline-reg"
+
+# =========================================================================
+# 9. Bluesim -unspecified-to 0/1/A persistence from -sim compile to -e link
+# =========================================================================
+
+if { $ctest == 1 } {
+    foreach mode {0 1 A} {
+        erase UnspecBluesimBSV.bo
+        erase mkUnspecSym.ba
+        erase sysUnspecBluesimBSV.ba
+        erase mkUnspecSym_s_8.o
+        erase mkUnspecSym_s_70.o
+        erase sysUnspecBluesimBSV.o
+        compile_object_pass UnspecBluesimBSV.bsv "" "-unspecified-to $mode"
+        link_objects_pass {sysUnspecBluesimBSV.ba mkUnspecSym.ba} sysUnspecBluesimBSV
+        sim_output sysUnspecBluesimBSV
+        compare_file sysUnspecBluesimBSV.out sysUnspecBluesimBSV.${mode}.out.expected
+    }
+}
+
+# =========================================================================
+# 10. Round-2 regressions: coupled/nonlinear provisos, NumEq first-param,
+#     64-bit bounds, quadratic default 257, '1 concat at k=0, SizeOf# in
+#     reg/submod/method, derived Bits struct module args, concrete x << 0
+# =========================================================================
+
+test_c_veri_bsv_modules ReviewRound2BSV {mkHalf mkMat mkMax8 mkEqAB mkMinMul mkMin1 mkSqDef mkPadOnes mkLeafSz mkSubSz mkMethSz mkLeafPkt mkLeafPktW mkLeafPktX mkLeafMaybe mkLeafPair mkConcreteShiftZero mkTAddTSub mkDynExtractNarrow mkMaxMinDepth12}
+compare_verilog_modules {mkHalf mkMat mkMax8 mkEqAB mkSqDef mkLeafPkt mkConcreteShiftZero}
+foreach m {mkHalf mkMat mkMax8 mkEqAB mkMinMul mkMin1 mkSqDef mkPadOnes mkLeafSz mkSubSz mkMethSz mkLeafPkt mkLeafPktW mkLeafPktX mkLeafMaybe mkLeafPair mkTAddTSub mkDynExtractNarrow mkMaxMinDepth12} {
+    elaborate_verilog_defaults_pass $m
+}
+if { $vtest == 1 } {
+    find_n_warning ReviewRound2BSV.bsv.bsc-vcomp-out G0010 0
+    compile_verilog_pass ZeroConstParamBSV.bsv
+}
+
+# =========================================================================
+# 11. Mixed Classic child + BSV parent: Verilog comment determinism across
+#     clean vs incremental rebuilds
+# =========================================================================
+
+if { $vtest == 1 } {
+    erase MixClassicChild.bo
+    erase MixBSVParent.bo
+    erase mkMixClassicChild.v
+    erase mkMixBSVParent.v
+    compile_verilog_pass MixBSVParent.bsv
+    copy mkMixBSVParent.v mkMixBSVParent.clean.v
+    erase MixBSVParent.bo
+    erase mkMixBSVParent.v
+    compile_verilog_pass MixBSVParent.bsv
+    compare_verilog mkMixBSVParent.v mkMixBSVParent.clean.v
+    erase mkMixBSVParent.clean.v
+}
+
+# =========================================================================
+# 12. Same-second shared-directory Bluesim .o invalidation on -sim -c
+# =========================================================================
+
+if { $ctest == 1 } {
+    set sdir "simdir_stale_obj"
+    file delete -force [file join [absolute $srcdir] $subdir $sdir]
+    mkdir $sdir
+    compile_object_pass StaleObjTmpl.bsv "" "-simdir $sdir"
+    compile_object_pass StaleObjReal.bsv "" "-simdir $sdir"
+    link_objects_pass {sysStaleObjReal.ba mkStaleObj_s_8.ba} sysStaleObjReal "-simdir $sdir"
+    sim_output sysStaleObjReal
+    compare_file sysStaleObjReal.out StaleObjReal.out.expected
+
+    gen_modules_pass {sysStaleObjTmpl} "-simdir $sdir"
+    link_objects_pass {sysStaleObjTmpl.ba mkStaleObj.ba} sysStaleObjTmpl "-simdir $sdir"
+    sim_output sysStaleObjTmpl
+    compare_file sysStaleObjTmpl.out StaleObjTmpl.out.expected
+
+    # Re-running -sim -c when specialization contents are unchanged must preserve
+    # the compiled .o so a subsequent link reuses it.
+    gen_modules_pass {sysStaleObjTmpl} "-simdir $sdir"
+    files_exist [list $sdir/mkStaleObj_s_8.o]
+    link_objects_pass {sysStaleObjTmpl.ba mkStaleObj.ba} sysStaleObjTmpl "-simdir $sdir"
+    sim_output sysStaleObjTmpl
+    compare_file sysStaleObjTmpl.out StaleObjTmpl.out.expected
+    file delete -force [file join [absolute $srcdir] $subdir $sdir]
+}
+
+# =========================================================================
+# 13. Parameter-indexed PrimCase in wire and -no-inline-reg Param contexts
+# =========================================================================
+
+test_c_veri_bsv_modules_options ParamRomBSV {mkParamRom} "-no-inline-reg"
+elaborate_verilog_defaults_pass mkParamRom

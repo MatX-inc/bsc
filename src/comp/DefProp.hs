@@ -1,6 +1,7 @@
 module DefProp(
         DefProp(..),
         defPropsHasNoCSE,
+        defPropsIsLocalParam,
         defPropsDictEvidence
         ) where
 
@@ -22,6 +23,7 @@ data DefProp
   | DefP_Method Id -- for method predicates
   | DefP_Instance Id  -- for method predicates
   | DefP_NoCSE -- indicate this def should never be used for CSE
+  | DefP_LocalParam -- AVeriQuirks helper def emitted as a Verilog localparam
   -- The evidence identity of a lifted dictionary (LiftDicts), used by
   -- FixupDefs to deduplicate lifted dictionaries across packages.  The
   -- three properties are written together, at lift time, and only when
@@ -46,6 +48,7 @@ instance NFData DefProp where
   rnf (DefP_Instance x) = rnf x
   rnf (DefP_Method x) = rnf x
   rnf DefP_NoCSE = ()
+  rnf DefP_LocalParam = ()
   rnf (DefP_DictRendering s) = rnf s
   rnf (DefP_DictKids ks) = rnf ks
   rnf (DefP_DictTypes ts) = rnf ts
@@ -54,6 +57,9 @@ instance NFData DefProp where
 
 defPropsHasNoCSE :: [DefProp] -> Bool
 defPropsHasNoCSE = elem DefP_NoCSE
+
+defPropsIsLocalParam :: [DefProp] -> Bool
+defPropsIsLocalParam = elem DefP_LocalParam
 
 -- The evidence identity of a lifted dictionary, if it has one: the
 -- slot-normalized rendering, the referenced lifted dictionaries (in

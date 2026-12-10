@@ -1,0 +1,4 @@
+checking package dependencies
+compiling BadSizeKwClash.bs
+Error: "BadSizeKwClash.bs", line 7, column 32: (P0184)
+  The port name `wire' clashes with a Verilog keyword.

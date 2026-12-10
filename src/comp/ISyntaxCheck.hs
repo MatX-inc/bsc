@@ -4,6 +4,7 @@ module ISyntaxCheck(iGetKind,
                     tCheckIModule) where
 
 import Data.List (mapAccumL)
+import qualified Data.List as L
 import qualified Data.Map as M
 import qualified Data.Set as S
 import qualified EquivalenceClass as EC
@@ -19,10 +20,14 @@ import ISyntaxSubst(tSubst)
 import ISyntaxUtil
 import Changed(changedOrId)
 import IExpandUtils
+import IType(iTypeToSizeExpr)
+import SizeDomain(mkSizeDomainFromFacts, decideSizeEq)
 import SymTab(SymTab, mustFindClass, findSClass, getAllTypes, TypeInfo(..))
 
 import Pred
 import CType
+import LinForm(constLF, atomLF, addLF, subLF, scaleLF)
+import Subst(apSub)
 import TCMisc
 import TIMonad
 
@@ -129,9 +134,39 @@ eqTypeNum flags symt r@(E _ _ ecRaw _) t1 t2
           addExplPreds (eqs ++ ecEqs)
           vp <- mkVPredFromPred [] (IsIn numEqCls [t1', t2'])
           satisfyFV boundTVs (eqs ++ ecEqs) [vp]
+        -- IType.mkITAp canonicalizes linear combinations via LinForm (e.g.
+        -- TAdd x x -> TMul 2 x), whereas CSyntax satisfyFV does not equate
+        -- TAdd x x with TMul 2 x when discharging NumEq/Add goals (causing
+        -- backtracking across ATF reductions such as SizeOf (a, a)).
+        -- When direct NumEq fails on numeric types, resolve each side
+        -- independently against a fresh metavariable so ATFs expand to
+        -- TAdd/TSub/TMul expressions, then compare in LinForm.
+        resolveLinEq = do
+          eqs <- mapM mkEPred (S.toList s)
+          ecEqs <- mapM (\(a, b) -> mkEPred (IsIn numEqCls [a, b]))
+                        ecNumEqTypes
+          let allEqs = eqs ++ ecEqs
+          addBoundTVs boundTVs
+          addExplPreds allEqs
+          let resolveSide t = do
+                (vps, t_exp) <- expTFun t
+                if null vps
+                  then return t_exp
+                  else do (remVPs, _) <- satisfyFV boundTVs allEqs vps
+                          if null remVPs
+                            then do sub <- getSubst
+                                    return (apSub sub t_exp)
+                            else return t
+          r1 <- resolveSide t1'
+          r2 <- resolveSide t2'
+          return (toCTLin r1 == toCTLin r2)
         ti_result = tiResult (runTI flags False symt satisfyEq)
         result = case ti_result of
                    Right ([],_) -> True
+                   _ | kCheck r t1 == Just IKNum && kCheck r t2 == Just IKNum ->
+                       case tiResult (runTI flags False symt resolveLinEq) of
+                         Right True -> True
+                         _          -> False
                    _ -> False
     in  trace_icheck ("eqTypeNum: " ++ ppReadable t1 ++ " =?= " ++ ppReadable t2
                       ++ " preds=" ++ ppReadable (S.toList s)
@@ -142,6 +177,42 @@ eqTypeNum flags symt r@(E _ _ ecRaw _) t1 t2
         result
  where isITAp (ITAp _ _) = True
        isITAp _          = False
+       toCTLin (TCon (TyNum n _)) = constLF n
+       toCTLin (TAp (TAp (TCon (TyCon op _ _)) a) b)
+         | op == idTAdd = addLF (toCTLin a) (toCTLin b)
+         | op == idTSub = subLF (toCTLin a) (toCTLin b)
+         | op == idTMul =
+             -- Flatten associative/commutative TMul chains into a scalar factor
+             -- times a canonically sorted product of non-constant factors, so
+             -- TMul#(n, TMul#(k, w)) and TMul#(TMul#(n, k), w) compare equal.
+             let (kProd, factors) = collectMul a (collectMul b (1, []))
+             in  case factors of
+                   []  -> constLF kProd
+                   [f] -> scaleLF kProd (toCTLin f)
+                   fs  ->
+                       let sorted = L.sortBy cmpCTypeDet fs
+                           mulCon = TCon (TyCon idTMul (Just (Kfun KNum (Kfun KNum KNum))) TIabstract)
+                           prodAtom = L.foldl1' (\x y -> TAp (TAp mulCon x) y) sorted
+                       in  scaleLF kProd (atomLF prodAtom)
+       toCTLin t = atomLF t
+
+       collectMul (TCon (TyNum k _)) (kp, fs) = (kp * k, fs)
+       collectMul (TAp (TAp (TCon (TyCon op _ _)) a) b) acc
+         | op == idTMul = collectMul a (collectMul b acc)
+       collectMul t (kp, fs) = (kp, t : fs)
+
+       cmpCTypeDet (TVar (TyVar i1 _ _)) (TVar (TyVar i2 _ _)) = cmpIdDet i1 i2
+       cmpCTypeDet (TVar _) _ = LT
+       cmpCTypeDet _ (TVar _) = GT
+       cmpCTypeDet (TCon (TyNum n1 _)) (TCon (TyNum n2 _)) = compare n1 n2
+       cmpCTypeDet (TCon (TyCon i1 _ _)) (TCon (TyCon i2 _ _)) = cmpIdDet i1 i2
+       cmpCTypeDet (TCon _) (TAp _ _) = LT
+       cmpCTypeDet (TAp _ _) (TCon _) = GT
+       cmpCTypeDet (TAp f1 a1) (TAp f2 a2) =
+           case cmpCTypeDet f1 f2 of
+             EQ -> cmpCTypeDet a1 a2
+             o  -> o
+       cmpCTypeDet t1 t2 = compare t1 t2
 eqTypeNum _ _ _ _ _ = False
 
 -------
@@ -232,12 +303,24 @@ tCheckIModule :: Flags -> SymTab -> IModule a -> Bool
 tCheckIModule flags symt (IModule { imod_type_args  = iks,
                                     imod_local_defs = ds,
                                     imod_rules      = rs,
-                                    imod_interface  = ifc }) =
-        let eqTy _ = (==) -- Just direct equality, no other manipulations.
+                                    imod_interface  = ifc,
+                                    imod_size_facts = sizeFacts }) =
+        let eqModTy
+              | null iks = (==)
+              | otherwise =
+                  let sd = mkSizeDomainFromFacts (map fst iks) sizeFacts []
+                      go t1 t2
+                        | t1 == t2 = True
+                        | Just s1 <- iTypeToSizeExpr t1
+                        , Just s2 <- iTypeToSizeExpr t2 = decideSizeEq sd s1 s2
+                        | ITAp f1 a1 <- t1, ITAp f2 a2 <- t2 = go f1 f2 && go a1 a2
+                        | otherwise = False
+                  in  go
+            eqTy _ = eqModTy
             r = foldr (\ (i, k) r -> addK i k r) emptyEnv iks
             defOK (IDef i t e _) =
                 let t' = tCheck flags symt M.empty r eqTy e
-                in  assert (t == t') "defOK2"
+                in  assert (eqModTy t t') "defOK2"
                         (i,e,(t,t')) (t, t') True
             ifcOK (IEFace i _ maybe_e maybe_r _ _) =
                        (case maybe_e of

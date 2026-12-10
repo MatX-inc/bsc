@@ -1,0 +1,6 @@
+Bluesim object created: mkZeroOk_s_0.{h,o}
+Bluesim object created: mkZeroOk_s_3.{h,o}
+Bluesim object created: model_sysZeroWidthAllowedBSV.{h,o}
+Bluesim object created: sysZeroWidthAllowedBSV.{h,o}
+Simulation shared library created: sysZeroWidthAllowedBSV.cexe.so
+Simulation executable created: sysZeroWidthAllowedBSV.cexe

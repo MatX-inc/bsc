@@ -1,0 +1,139 @@
+#
+# Synthesis of modules with numeric type parameters ("size parameters") to
+# parameterized Verilog, and Bluesim link-time specialization.
+# Primary tests are in BH (.bs); secondary tests in BSV (.bsv).
+#
+# Every test checks complete outputs against checked-in goldens:
+#   <mod>.v.expected               each generated Verilog module
+#   <src>.bsc-vcomp-out.expected   compiler messages, passing and failing
+#   <sys>.bsc-ccomp-out.expected   Bluesim link messages (the specializations
+#                                  that were built, e.g. mkPass_s_8)
+#   <sys>.out.expected             simulation output, Verilog and Bluesim
+# The order of the tests matters for the compile-message goldens: a test
+# that imports a package compiled by an earlier test sees "up to date".
+
+# ----------------------------------------------------------------
+# 1. mkPass :: Module (Reg (Bit w)) (BH)
+
+compile_verilog_pass Pass.bs "" "-elab"
+compare_compile_output Pass.bs
+compare_verilog_modules {mkPass}
+
+# 2. mkPass through a separate-package import "BVI" at widths 1, 8, 17,
+#    32, 64 (BH, Verilog only)
+
+test_veri_only_multi PassBVI sysPassBVI {mkPass}
+compare_compile_output PassBVI.bs
+compare_verilog_modules {sysPassBVI}
+
+# 3. mkPass instantiated directly at widths 1, 8, 17, 32, 64 (BH)
+
+test_c_veri_multi PassDirect sysPassDirect {mkPass}
+compare_compile_output PassDirect.bs
+compare_verilog_modules {sysPassDirect}
+compare_bluesim_link_output sysPassDirect
+
+# 4. Several size parameters, valueOf, Add provisos, nested parameterized
+#    submodules (diamond, >64-bit WideData), Tuple2 port packing (BH)
+
+test_c_veri_multi ParamPipeTest sysParamPipeTest {mkPipe mkDoublePipe mkWiden mkPairSwap}
+compare_compile_output ParamPipeTest.bs
+compare_verilog_modules {mkPipe mkDoublePipe mkWiden mkPairSwap sysParamPipeTest}
+compare_bluesim_link_output sysParamPipeTest
+
+# 5. Size parameter plus a Bit#(w) value parameter (mkShiftReg), through a
+#    separate-package import "BVI" and direct instantiation with
+#    struct/TMul/TAdd (BSV)
+
+compile_verilog_pass ShiftRegBSV.bsv "" "-elab"
+compare_compile_output ShiftRegBSV.bsv
+compare_verilog_modules {mkShiftReg}
+test_veri_only_bsv_modules ShiftRegBVI {mkShiftReg}
+compare_compile_output ShiftRegBVI.bsv
+compare_verilog_modules {sysShiftRegBVI}
+test_c_veri_bsv_modules AluSliceBSV {mkShiftReg mkSplitJoin}
+compare_compile_output AluSliceBSV.bsv
+compare_verilog_modules {mkSplitJoin sysAluSliceBSV}
+compare_bluesim_link_output sysAluSliceBSV
+
+# 6. All 8 numeric type functions and all 7 numeric proviso classes, in
+#    port widths, valueOf and child sizes (BH and BSV)
+
+test_c_veri_multi NumericFuncsTest sysNumericFuncsTest {mkMinMaxLeaf mkNumFuncBox}
+compare_compile_output NumericFuncsTest.bs
+compare_verilog_modules {mkMinMaxLeaf mkNumFuncBox sysNumericFuncsTest}
+compare_bluesim_link_output sysNumericFuncsTest
+test_c_veri_bsv_modules NumericProvisosBSV {mkPacketFramer}
+compare_compile_output NumericProvisosBSV.bsv
+compare_verilog_modules {mkPacketFramer sysNumericProvisosBSV}
+compare_bluesim_link_output sysNumericProvisosBSV
+
+# 7. Parameterized FIFO1, FIFO2, FIFOL1 and Counter at widths 1 to 128,
+#    with Bool `guarded` and Bit#(w) `init_val` value parameters (BH, BSV)
+
+test_c_veri_multi ParamFifoCounterTest sysParamFifoCounterTest {mkParamFIFO1 mkParamFIFO2 mkParamCounter}
+compare_compile_output ParamFifoCounterTest.bs
+compare_verilog_modules {mkParamFIFO1 mkParamFIFO2 mkParamCounter sysParamFifoCounterTest}
+compare_bluesim_link_output sysParamFifoCounterTest
+test_c_veri_bsv_modules ParamFifoBSV {mkParamFIFOL1}
+compare_compile_output ParamFifoBSV.bsv
+compare_verilog_modules {mkParamFIFOL1 sysParamFifoBSV}
+compare_bluesim_link_output sysParamFifoBSV
+
+# 8. Inout#(Bit#(w)) arguments and interface fields (BH, BSV; Verilog only)
+
+compile_verilog_pass ParamInoutTest.bs
+compare_compile_output ParamInoutTest.bs
+compare_verilog_modules {mkParamInoutPassthrough mkTopInoutBundle}
+compile_verilog_pass ParamInoutBSV.bsv
+compare_compile_output ParamInoutBSV.bsv
+compare_verilog_modules {mkParamInoutConnect mkDualInoutThru}
+
+# 9. Optimizations at symbolic widths (ITransform, AOpt) (BH)
+
+test_c_veri_multi SymOptTest sysSymOptTest {mkSymOptBox}
+compare_compile_output SymOptTest.bs
+compare_verilog_modules {mkSymOptBox sysSymOptTest}
+compare_bluesim_link_output sysSymOptTest
+
+# 10. Every generated module elaborates standalone as the Verilog top at
+#     its default parameter values (minimal admissible defaults).
+
+foreach m {mkPass mkPipe mkDoublePipe mkWiden mkPairSwap mkShiftReg
+           mkSplitJoin mkMinMaxLeaf mkNumFuncBox mkPacketFramer
+           mkParamFIFO1 mkParamFIFO2 mkParamCounter mkParamFIFOL1
+           mkParamInoutPassthrough mkParamInoutConnect mkDualInoutThru
+           mkTopInoutBundle mkSymOptBox} {
+    elaborate_verilog_defaults_pass $m
+}
+
+# 11. Bluesim: -sim -c on a template (informational skip message) and
+#     size-parameterized top-level rejection (G0143)
+
+if { $ctest == 1 } {
+    erase Pass.bo
+    compile_object_pass Pass.bs
+    gen_modules_pass {mkPass}
+    compare_file [make_bsc_ccomp_output_name mkPass] mkPass.c-gen.bsc-ccomp-out.expected
+    link_objects_fail_error_output {mkPass.ba} mkPass G0143 mkPass.link.bsc-ccomp-out.expected
+
+    erase AluSliceBSV.bo
+    compile_object_pass AluSliceBSV.bsv
+    gen_modules_pass {mkSplitJoin}
+    compare_file [make_bsc_ccomp_output_name mkSplitJoin] mkSplitJoin.c-gen.bsc-ccomp-out.expected
+    link_objects_fail_error_output {mkSplitJoin.ba} mkSplitJoin G0143 mkSplitJoin.link.bsc-ccomp-out.expected
+}
+
+# 12. Modules that cannot be synthesized with size parameters: non-numeric
+#     type variables and provisos, undetermined auxiliary variables, and
+#     elaboration-time decisions on a size parameter (BH and BSV).
+
+compile_verilog_fail_error_output BadPolyIfc.bs T0043
+compile_verilog_fail_error_output BadNonNumProviso.bs T0043
+compile_verilog_fail_error_output BadAuxNumProviso.bs T0079
+compile_verilog_fail_error_output BadEvalLoop.bs G0142
+
+compile_verilog_fail_error_output BadPolyMethodBSV.bsv T0043
+compile_verilog_fail_error_output BadClassProvisoBSV.bsv T0043
+compile_verilog_fail_error_output BadUnderconstrainedBSV.bsv T0079
+compile_verilog_fail_error_output BadForLoopBSV.bsv G0142

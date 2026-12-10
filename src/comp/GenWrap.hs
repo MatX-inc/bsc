@@ -2,6 +2,7 @@
 {-# OPTIONS_GHC -fwarn-name-shadowing #-}
 module GenWrap(
                genWrap,
+               checkGenWrapPostDerive,
                WrapInfo(..)
               ) where
 
@@ -10,7 +11,7 @@ import Prelude hiding ((<>))
 #endif
 
 import Data.Char(isDigit)
-import Data.List(nub, (\\), find)
+import Data.List(nub, (\\), find, intercalate, intersperse)
 import Control.Monad(when, foldM, filterM, zipWithM)
 import Control.Monad.Except(ExceptT, runExceptT, throwError)
 import Control.Monad.State(StateT, runStateT, lift, gets, get, put)
@@ -20,26 +21,29 @@ import Error(internalError, EMsg, EMsgs(..), ErrMsg(..), ErrorHandle, bsError)
 import ErrorMonad(ErrorMonad, convErrorMonadToIO)
 import Flags(Flags)
 import FStringCompat
-import PreStrings(fsUnderscore, fs_t, fsTo, fsFrom, fsEmpty, fsEnable, fs_rdy, fsDot)
+import PreStrings(fsUnderscore, fs_t, fsTo, fsFrom, fsEmpty, fsEnable, fs_rdy, fsDot,
+                  fsPrelude, fsSizeOf)
 import Id
 import IdPrint
 import PreIds
 import CSyntax
 import CSyntaxUtil
-import SymTab(SymTab, TypeInfo(..), FieldInfo(..), findType, addTypesUQ,
+import SymTab(SymTab, TypeInfo(..), FieldInfo(..),
+              findType, addTypesUQ,
               findField, findFieldInfo, getMethodArgNames)
 import MakeSymTab(convCQType)
 import Pred hiding (name)
 import qualified Pred(name)
 import Scheme
 import Assump
-import CType(cTNum, cTStr, tyConArgs, getArrows, cTVarNum, isIfc, getRes, typeclassId)
+import CType(cTNum, cTStr, tyConArgs, getArrows, cTVarNum, isIfc, getRes, typeclassId, getTyVarId)
 import VModInfo(VSchedInfo, VPathInfo(..), VeriPortProp(..), VArgInfo(..),
-                VFieldInfo(..), VName(..), VWireInfo(..), VPort)
+                isSizeParam, VFieldInfo(..), VName(..), VWireInfo(..), VPort)
 -- GenWrap defines its own versions that expand synonyms and use qualEq
 import Type hiding (isPrimAction, isActionValue, getAVType,
                     isReset, isClock, isInout)
 import TypeCheck(cCtxReduceDef)
+import TCMisc(expandSymNumType)
 import Subst(mkSubst, Types(..))
 import Classic(isClassic)
 import Pragma
@@ -47,6 +51,7 @@ import PragmaCheck
 import Data.Maybe
 import Util
 import qualified Data.Map as M
+import qualified Data.Set as S
 import GenWrapUtils
 
 -- ====================
@@ -212,10 +217,11 @@ instance PPrint IfcTRec where
 
 data GeneratedIfc = GeneratedIfc
     {
-     genifc_id     :: Id,
-     genifc_kind   :: Kind,
-     genifc_cdefn  :: CDefn,
-     genifc_pprops :: [PProp]
+     genifc_id      :: Id,
+     genifc_kind    :: Kind,
+     genifc_numargs :: [Id],
+     genifc_cdefn   :: CDefn,
+     genifc_pprops  :: [PProp]
     }
   deriving (Show)
 
@@ -348,7 +354,7 @@ genWrapE generating ppmap cpack@(CPackage packageId exps imps impsigs fixs ds in
        from_Defs <- mapM mkFrom_ trs
        let ifcConversionDefs = to_Defs ++ from_Defs
 
-       let fixedDefs = map fixDef defsWithVector
+       let fixedDefs = map (fixDef symt') defsWithVector
 
        instanceDefs <- concatMapM mkInstances trs
        -- XXX we don't update the symbol table with the new instances
@@ -381,21 +387,25 @@ genWrapE generating ppmap cpack@(CPackage packageId exps imps impsigs fixs ds in
            di    = genifc_id genifc
            qdi   = qualId mid di
            k     = genifc_kind genifc
-           -- the type only has parameters if it's a wrapped foreign func
-           -- (in which case, the params are sizes from added Bits provisos)
-           -- XXX should we give better names in that case?
-           vs    = []
+           vs    = genifc_numargs genifc
            -- XXX if we need the field names, get them from genifc_cdefn
            ti    = TIstruct (SInterface noIfcPragmas)
                        (internalError "extSym: tried to access field names")
            tyinf = TypeInfo (Just qdi) k vs ti Nothing
 
        -- removes the [CClause] from the input, and replaces it with singleton list
-       fixDef :: CDefn -> CDefn
-       fixDef (CValueSign (CDef defid t e)) | generating &&
-                                              isGenDef ppmap defid =
-           CValueSign (CDef defid t [CClause [] [] (CVar defid)])
-       fixDef d = d
+       -- For size-polymorphic modules, use an untyped placeholder `_` so
+       -- non-injective interface expressions like `Ifc#(TSub#(w, 1))` do not
+       -- generate spurious self-unification provisos during type checking.
+       fixDef :: SymTab -> CDefn -> CDefn
+       fixDef symt_fix (CValueSign (CDef defid t _)) | generating &&
+                                                       isGenDef ppmap defid =
+           let hasNumTV = case convCQType symt_fix t of
+                            Right (_ :=> kt) -> any (\(TyVar _ _ k) -> k == KNum) (tv kt)
+                            Left _           -> False
+               rhs = if hasNumTV then anyExprAt (getPosition defid) else CVar defid
+           in  CValueSign (CDef defid t [CClause [] [] rhs])
+       fixDef _ d = d
 
 
 -- --------------------
@@ -419,7 +429,15 @@ procDef (def@(CDef _ t _), _, _, pps) =
        return res
 procDef _ = internalError "genWrapE::procDef not CDef"
 
--- check that the type being generated is legal (uses the def to get a position)
+-- Check that the type of a synthesized module is legal.
+-- Non-numeric type variables (k /= KNum) and non-numeric typeclass provisos
+-- are rejected, while numeric kind variables (KNum) constrained by standard
+-- numeric provisos (Add, Mul, Div, Log, Max, Min, NumEq) are permitted so
+-- that size-polymorphic modules can be synthesized into parameterized
+-- Verilog modules (and Bluesim APackage templates).  Independent KNum
+-- variables appearing in the module's arguments or interface become leading
+-- Verilog parameters in VModInfo; dependent KNum variables are solved by
+-- prepareParameterizedModule in IExpand.
 chkType :: CDef -> CQType -> GWMonad [CType]
 chkType def ty =
  do
@@ -427,44 +445,158 @@ chkType def ty =
    symt <- getSymTab
    case convCQType symt ty of
      Left msg -> bad msg
-     Right ((_:_) :=> _) ->
-        let ctx = if isClassic() then "context" else "proviso"
-            msg = "It has a " ++ ctx ++ "."
-        in  bad (getPosition def, EBadIfcType (Just $ pfpString defId) msg)
-     Right ([]    :=> t) ->
+     Right (ps :=> t) ->
       do
-        if not (null (tv t))
-          then let msg = "Its interface is polymorphic."
+        let isNumericPred pp =
+              case removePredPositions pp of
+                IsIn cls _ ->
+                  any (qualEq (typeclassId (Pred.name cls)))
+                      [idAdd, idMul, idDiv, idLog, idMax, idMin, idNumEq]
+            bad_ps = filter (not . isNumericPred) ps
+            all_tvs = tv (ps :=> t)
+            non_num_tvs = [ v | v@(TyVar _ _ k) <- all_tvs, k /= KNum ]
+            has_num_tvs = any (\(TyVar _ _ k) -> k == KNum) all_tvs
+        if not (null bad_ps)
+          then let ctx = if isClassic() then "context" else "proviso"
+                   msg = if has_num_tvs && null non_num_tvs
+                         then "It has a " ++ ctx ++
+                              " that is not supported for synthesized size-parameterized modules: " ++
+                              intercalate ", " (map pfpString bad_ps) ++ "."
+                         else "It has a " ++ ctx ++ "."
                in  bad (getPosition def, EBadIfcType (Just $ pfpString defId) msg)
-          else
-           do
-             --traceM ("chkType: " ++ pfpReadable (t, getArrows t))
-             case getArrows t of
-               (args, TAp (TCon (TyCon tm _ _)) tr) | tm == idModule -> do
-                  pint <- getPolyInterface tr
-                  case pint of
-                    -- XXX: should do better with the exact field position
-                    (f:_) -> let msg = "Its interface has a polymorphic field " ++
-                                       quote (pfpString f) ++ "."
-                             in  bad (getPosition def,
-                                      EBadIfcType (Just $ pfpString defId) msg)
-                    [] ->
-                     do
-                       ----traceM ("chkType 2: " ++ pfpReadable (chkInterface tr))
-                       cint <- chkInterface tr
-                       case cint of
-                         Just _ ->
-                          do
-                            trs <- getInterfaces args
-                            return (tr : trs)
-                         Nothing -> let msg = "The type " ++
-                                              quote (pfpString t) ++
-                                              " is not an interface."
-                                    in  bad (getPosition def,
-                                             EBadIfcType (Just $ pfpString defId) msg)
-               _ -> let msg = "It is not a module."
-                    in  bad (getPosition def,
-                             EBadIfcType (Just $ pfpString defId) msg)
+          else if not (null non_num_tvs)
+            then let msg = "Its interface is polymorphic."
+                 in  bad (getPosition def, EBadIfcType (Just $ pfpString defId) msg)
+            else
+             do
+               --traceM ("chkType: " ++ pfpReadable (t, getArrows t))
+               case getArrows t of
+                 (args, TAp (TCon (TyCon tm _ _)) tr) | tm == idModule -> do
+                    pint <- getPolyInterface tr
+                    case pint of
+                      -- XXX: should do better with the exact field position
+                      (f:_) -> let msg = "Its interface has a polymorphic field " ++
+                                         quote (pfpString f) ++ "."
+                               in  bad (getPosition def,
+                                        EBadIfcType (Just $ pfpString defId) msg)
+                      [] ->
+                       do
+                         symVecIfcs <- findSymVecIfcField tr
+                         case symVecIfcs of
+                           ((fld, lenTy):_) ->
+                               let msg = "Its interface field " ++ quote (pfpString fld) ++
+                                         " is a Vector of subinterfaces with non-constant length " ++
+                                         quote (pfpString lenTy) ++
+                                         "; the length of a Vector of interfaces must be a numeric literal."
+                               in  bad (getPosition def,
+                                        EBadIfcType (Just $ pfpString defId) msg)
+                           [] ->
+                            do
+                              ----traceM ("chkType 2: " ++ pfpReadable (chkInterface tr))
+                              cint <- chkInterface tr
+                              case cint of
+                                Just _ -> do
+                                   trs <- getInterfaces args
+                                   return (tr : trs)
+                                Nothing -> let msg = "The type " ++
+                                                     quote (pfpString t) ++
+                                                     " is not an interface."
+                                           in  bad (getPosition def,
+                                                    EBadIfcType (Just $ pfpString defId) msg)
+                 _ -> let msg = "It is not a module."
+                      in  bad (getPosition def,
+                               EBadIfcType (Just $ pfpString defId) msg)
+
+-- Find any interface field (recursively) that is a Vector/ListN of subinterfaces
+-- with a non-constant (symbolic) length.
+findSymVecIfcField :: Type -> GWMonad [(Id, Type)]
+findSymVecIfcField = go S.empty
+  where
+    go visited t = do
+      cint <- chkInterface t
+      case cint of
+        Just (ti, _, finfs) | S.notMember ti visited ->
+            concat <$> mapM (chkFld (S.insert ti visited)) finfs
+        _ -> return []
+    chkFld visited (FInf fld _ res _) = do
+      ft' <- expandSynSym res
+      case (leftCon ft', tyConArgs ft') of
+        (Just vcon, [lenTy, elemTy]) | qualEq vcon idVector || qualEq vcon idListN ->
+            case lenTy of
+              TCon (TyNum _ _) -> go visited elemTy
+              _ | not (null (tv lenTy)) -> do
+                isIfcElem <- chkInterfaceVectorElementType elemTy
+                return [ (fld, lenTy) | isIfcElem ]
+              _ -> go visited elemTy
+        _ -> go visited ft'
+
+-- Post-deriving check for synthesized modules: reject any KNum type variable
+-- in a module's argument or interface types that does not occur in any port
+-- or interface bit width after Bits/SizeOf reduction (e.g. a phantom numeric
+-- parameter on a struct argument `Foo#(n)`). Runs after `derive` so derived
+-- and custom `Bits` instances are both in the symbol table.
+checkGenWrapPostDerive :: ErrorHandle -> Flags -> SymTab -> [WrapInfo] -> IO ()
+checkGenWrapPostDerive errh flgs symt wis = do
+    let initSt = GenState { errHandle = errh, symtable = symt, flags = flgs }
+    errs <- concat <$> mapM (\wi -> runGWMonadNoFail (checkOne wi) initSt) wis
+    when (not (null errs)) $ bsError errh errs
+  where
+    checkOne wi =
+        case convCQType symt (orig_cqt wi) of
+          Right (_ :=> t) ->
+              case getArrows t of
+                (args, TAp (TCon (TyCon tm _ _)) tr) | tm == idModule -> do
+                  pvs <- findPhantomNumVars args tr
+                  return [ (getPosition (mod_nm wi),
+                            EBadIfcType (Just $ pfpString (mod_nm wi))
+                                ("Its numeric type parameter " ++ quote (pfpString pv) ++
+                                 " does not determine any port or interface width."))
+                         | pv <- pvs ]
+                _ -> return []
+          Left _ -> return []
+
+-- Find any KNum type variable occurring ONLY in module argument types (not in
+-- the interface type, which preserves all its KNum parameters on the wrapper
+-- interface) that does not occur in any argument's bit width after Bits/SizeOf
+-- reduction (e.g., a phantom numeric parameter on a struct argument `Foo#(n)`).
+findPhantomNumVars :: [Type] -> Type -> GWMonad [Id]
+findPhantomNumVars argTypes ifcType = do
+    let ifcVars = S.fromList [ v | TyVar v _ KNum <- tv ifcType ]
+        argOnlyVars = dedupIds [ v | TyVar v _ KNum <- tv argTypes, S.notMember v ifcVars ]
+    if null argOnlyVars
+      then return []
+      else do
+        symt <- getSymTab
+        flgs <- getFlags
+        case findType symt (mkQId noPosition fsPrelude fsSizeOf) of
+          Just (TypeInfo (Just ti) k _ tiKind _) -> do
+            let tSizeOf = TCon (TyCon ti (Just k) tiKind)
+            argBits <- concat <$> mapM collectArgBits argTypes
+            let eff = S.fromList
+                    [ v
+                    | bt <- argBits
+                    , let szTy = expandSymNumType flgs symt (TAp tSizeOf bt)
+                    , TyVar v _ KNum <- tv szTy ]
+            return [ v | v <- argOnlyVars, S.notMember v eff ]
+          _ -> return []
+  where
+    collectArgBits t = do
+      cint <- chkInterface t
+      case cint of
+        Just (_, _, finfs) -> getFInfsBitsTypes finfs
+        Nothing -> do
+          isVec <- isVectorInterfaces t
+          case isVec of
+            Just (_, elemTy, _) -> collectArgBits elemTy
+            Nothing -> do
+              mInout <- isInoutType t
+              case mInout of
+                Just iot -> return [iot]
+                Nothing  -> do
+                  isClk <- isClockType t
+                  isRst <- isResetType t
+                  isPrm <- isParamType t
+                  return [ t | not (isClk || isRst || isPrm) ]
 
 -- Return a list of names of any fields which are polymorphic,
 -- if the given type is an interface; otherwise return an empty list.
@@ -495,15 +627,17 @@ makeIfcTRec pps t =
               flat_t <- flatTypeId pps' t
               raw <- rawTypeId t
               let rootId = addInternalProp raw
+                  num_vs = dedupIds [ i | TyVar i _ KNum <- tv t ]
+                  knd    = foldr (\_ k -> Kfun KNum k) KStar num_vs
               --
               return IfcTRec { rec_id        = flat_t,
                                rec_isforeign = False,
                                rec_rootid    = rootId,
                                rec_type      = t,
                                rec_pprops    = pps',
-                               rec_kind      = KStar,
+                               rec_kind      = knd,
                                rec_finfs     = fts,
-                               rec_numargs   = [],
+                               rec_numargs   = num_vs,
                                rec_typemap   = [] }
 
 -- pulls out all PProps relevant to GenWrap
@@ -534,12 +668,13 @@ getDef generating ds (i, pps) =
    symt <- getSymTab
    let defs = [ d | d@(CValueSign (CDef i' _ _)) <- ds, unQualId i == unQualId i' ]
    case defs of
-     [d] -> do                  -- single element list of the module definition
+     [d@(CValueSign (CDef _ (CQType _ orig_sig_t) _))] -> do
         let red = cCtxReduceDef flgs symt d
         case red of
           Left msgs -> bads msgs
-          Right (CValueSign (CDef defid cqt@(CQType ctx t) e)) ->
+          Right (CValueSign (CDef defid cqt0 e0)) ->
             do
+              let (cqt@(CQType ctx t), e) = restoreSigTyVarNames orig_sig_t cqt0 e0
               t_ext <- expandSynSym t
               let ext = (CQType ctx t_ext)
               let vts = getDefArgs e t_ext
@@ -578,23 +713,66 @@ getDef generating ds (i, pps) =
      info <- expandInfo v_orig vt_orig
      return (v_orig, vt_orig, info)
 
+-- If context reduction unified a signature type variable (e.g. `a` in a module
+-- argument or interface type) with a proviso-only alias (e.g. `a2`), rename the
+-- alias back to the signature's original variable name so generated Verilog
+-- parameters keep the names written in the module declaration.
+restoreSigTyVarNames :: CType -> CQType -> [CClause] -> (CQType, [CClause])
+restoreSigTyVarNames orig_t cqt@(CQType _ red_t) clauses =
+    let origTvIds = map getTyVarId (tv orig_t)
+        origIds = S.fromList origTvIds
+        redIds  = S.fromList (map getTyVarId (tv red_t))
+        origFirstPos = M.fromList (reverse (zip origTvIds [(0 :: Int)..]))
+        earlierOrig a b =
+            case (M.lookup a origFirstPos, M.lookup b origFirstPos) of
+              (Just pa, Just pb) -> pa < pb
+              _                  -> False
+        collectPairs (TAp f1 a1) (TAp f2 a2) = collectPairs f1 f2 ++ collectPairs a1 a2
+        collectPairs (TVar vOrig) (TVar vRed)
+            | let idOrig = getTyVarId vOrig
+                  idRed  = getTyVarId vRed
+            , idOrig /= idRed
+            , S.notMember idOrig redIds
+            , S.notMember idRed origIds || earlierOrig idOrig idRed
+            = [(vRed, vOrig)]
+        collectPairs _ _ = []
+        rawPairs = collectPairs orig_t red_t
+        dedup _    _    [] = []
+        dedup seen used ((vRed, vOrig):rest) =
+            let idRed  = getTyVarId vRed
+                idOrig = getTyVarId vOrig
+            in  if S.member idRed seen || S.member idOrig used
+                then dedup seen used rest
+                else let vNew = TyVar idOrig (tv_num vRed) (tv_kind vRed)
+                     in  (vRed, TVar vNew)
+                         : dedup (S.insert idRed seen) (S.insert idOrig used) rest
+        substPairs = dedup S.empty S.empty rawPairs
+    in  if null substPairs
+        then (cqt, clauses)
+        else let sub = mkSubst substPairs
+             in  (apSub sub cqt, map (apSub sub) clauses)
+
 
 -- force IsModule to be Module when we are generating
 fixupPolyModType :: CQType -> GWMonad CQType
-fixupPolyModType ty =
+fixupPolyModType ty@(CQType orig_ctx _) =
  do
    symt <- getSymTab
    case convCQType symt ty of
      Left msg -> return ty -- let other processing handle the error
-     -- note that any other provisos will be an error while generating anyway
-     Right ([pp] :=> t) ->
-       case (removePredPositions pp) of
-         (IsIn cls [TVar tv1, TVar tv2]) | (typeclassId (Pred.name cls) == idIsModule)
-           -> do
-                let modSubst = mkSubst [(tv1, tModule), (tv2, tId)]
-                return (CQType [] (apSub modSubst t))
-         _ -> return ty
-     _ -> return ty
+     Right (ps :=> t) ->
+       let splitIsMod (cpred, pp) (isMods', rem_ctx') =
+             case removePredPositions pp of
+               IsIn cls [TVar tv1, TVar tv2]
+                 | typeclassId (Pred.name cls) == idIsModule ->
+                   ((tv1, tv2) : isMods', rem_ctx')
+               _ -> (isMods', cpred : rem_ctx')
+           (isMods, rem_ctx) = foldr splitIsMod ([], []) (zip orig_ctx ps)
+       in case isMods of
+            ((tv1, tv2) : _) ->
+              let modSubst = mkSubst [(tv1, tModule), (tv2, tId)]
+              in  return (CQType (apSub modSubst rem_ctx) (apSub modSubst t))
+            [] -> return ty
 
 
 -- --------------------
@@ -676,7 +854,7 @@ fixVerilogIfc (ds,ts) d = return ((d:ds),ts)
 fixCModuleVerilog :: Id -> ([CMStmt], [IfcTRec], [CPred]) -> CMStmt -> GWMonad ([CMStmt], [IfcTRec], [CPred])
 fixCModuleVerilog n (ss,ts,ps)
        bdy@(CMStmt (CSBindT p@(CPVar mName) mi pprops cq@(CQType qs ty)
-                            def@(CApply _ [CmoduleVerilog _ _ _ _ aes fs _ _]))) = do
+                            def@(CApply _ [CmoduleVerilog _ _ _ _ aes fs _ _ _]))) = do
    let mStmtSPT = savePortTypeStmt (CVar id_x)
        mStmtSPTO = savePortTypeOfStmt (CVar id_x)
    let saveArgTypes (Port vp _ _, e) = [mStmtSPTO vp e]
@@ -834,6 +1012,7 @@ genTDef trec@(IfcTRec newId rootId _ sty _ k fts args _) =
    return GeneratedIfc {
       genifc_id = newId,
       genifc_kind = k,
+      genifc_numargs = args,
       genifc_cdefn = ifc',
       genifc_pprops = newprops }
 
@@ -1046,14 +1225,15 @@ genIfcFieldFN trec rootId  prefixes (FInf fieldIdQ argtypes r _) =
 -- on differing attributes)
 
 mkTo_ :: IfcTRec -> GWMonad CDefn
-mkTo_ trec@(IfcTRec { rec_numargs = [], rec_typemap = [] }) =
+mkTo_ trec@(IfcTRec { rec_numargs = numargs, rec_typemap = [] }) =
  do
    let pps = rec_pprops trec
        -- i = rec_id trec
        t = rec_type trec
    tyId <- flatTypeId pps t
    let arg = id_t (getPosition t)
-   let ty = t `fn` cTCon tyId
+       flat_ty = cTApplys (cTCon tyId) (map cTVarNum numargs)
+   let ty = t `fn` flat_ty
    to <- (genTo pps t (CVar arg))
    let cls = CClause [CPVar arg] [] to
    return (CValueSign (CDef (to_Id tyId) (CQType [] ty) [cls]))
@@ -1130,14 +1310,15 @@ genTo pps ty mk =
 
 -- XXX this duplicates the traversals done by mkTo_ / genIfcField
 mkFrom_ :: IfcTRec -> GWMonad CDefn
-mkFrom_ trec@(IfcTRec { rec_numargs = [], rec_typemap = [] }) =
+mkFrom_ trec@(IfcTRec { rec_numargs = numargs, rec_typemap = [] }) =
  do
    let pps = rec_pprops trec
        -- i = rec_id trec
        t = rec_type trec
    tyId <- flatTypeId pps t
    let arg = id_t (getPosition t)
-   let ty = cTCon tyId `fn` t
+       flat_ty = cTApplys (cTCon tyId) (map cTVarNum numargs)
+   let ty = flat_ty `fn` t
    expr <- genFrom pps t (CVar arg)
    let cls = CClause [CPVar arg] [] expr
    return (CValueSign (CDef (from_Id tyId) (CQType [] ty) [cls]))
@@ -1233,10 +1414,10 @@ mkInstances trec = do
   return [genericInstance]
 
 mkGeneric :: IfcTRec -> GWMonad CDefn
-mkGeneric (IfcTRec { rec_id = flat_id, rec_type = orig_ty, rec_rootid = orig_id }) = do
+mkGeneric (IfcTRec { rec_id = flat_id, rec_type = orig_ty, rec_rootid = orig_id, rec_numargs = numargs }) = do
   ctxs <- mkCtxs orig_ty
   let pos = getPosition orig_id
-      flat_ty = cTCon flat_id
+      flat_ty = cTApplys (cTCon flat_id) (map cTVarNum numargs)
       cqt = CQType ctxs $ cTApplys (cTCon idGeneric)
             [flat_ty, cTApplys (cTCon idMeta)
               [cTApplys (cTCon idMetaData)
@@ -1263,44 +1444,45 @@ mkCtxs ty =
    case cint of
      Nothing -> internalError ("genFrom: " ++ pfpReadable ty)
      Just (_, _, fts) -> do
-       css <- mapM meth fts
-       let bits_types = unions css
+       bits_types <- getFInfsBitsTypes fts
+       let used_ids = map getTyVarId (tv ty)
+           free_tmp_ids = [ v | v <- tmpTyVarIds, v `notElem` used_ids ]
            ctxs = [ CPred (CTypeclass idBits) [t, cTVarNum v]
-                        | (t, v) <- zip bits_types tmpTyVarIds ]
+                        | (t, v) <- zip bits_types free_tmp_ids ]
        return ctxs
- where
-   meth :: FInf -> GWMonad [CType]
-   meth (FInf _ as r _) =
-    do
-      mi <- chkInterface r
-      case (mi, as) of
-        (Just (_, _, fts), []) -> do
-          ctxss <- mapM meth fts
-          return (unions ctxss)
-        _ -> do
-          isVec <- isVectorInterfaces r
-          case (isVec, as) of
-            (Just (n, tVec, isListN), []) ->
-               meth (FInf (mkNumId 0) [] tVec [])
-            _ -> do
-              isPA <- isPrimAction r
-              isClock <- isClockType r
-              isReset <- isResetType r
-              isInout <- isInoutType r
-              isAV <- isActionValue r
-              res_ctxs <-
-                  case isInout of
-                    Just iot -> return [iot]
-                    _ -> if (isPA || isClock || isReset)
-                          then return []
-                          else
-                           if isAV
-                              then do
-                                retType <- getAVType "genFrom" r
-                                return [retType]
-                              else return [r]
-              let ctxs = nub (res_ctxs ++ as)
-              return (ctxs)
+
+getFInfsBitsTypes :: [FInf] -> GWMonad [CType]
+getFInfsBitsTypes fts = unions <$> mapM meth fts
+  where
+    meth :: FInf -> GWMonad [CType]
+    meth (FInf _ as r _) =
+     do
+       mi <- chkInterface r
+       case (mi, as) of
+         (Just (_, _, sub_fts), []) -> getFInfsBitsTypes sub_fts
+         _ -> do
+           isVec <- isVectorInterfaces r
+           case (isVec, as) of
+             (Just (_, tVec, _), []) ->
+                meth (FInf (mkNumId 0) [] tVec [])
+             _ -> do
+               isPA <- isPrimAction r
+               isClock <- isClockType r
+               isReset <- isResetType r
+               isInout <- isInoutType r
+               isAV <- isActionValue r
+               res_ctxs <-
+                   case isInout of
+                     Just iot -> return [iot]
+                     _ -> if (isPA || isClock || isReset)
+                           then return []
+                           else
+                            if isAV
+                               then do
+                                 retType <- getAVType "genFrom" r
+                                 return [retType]
+                               else return [r]
+               return (nub (res_ctxs ++ as))
 
 
 -- --------------------
@@ -1312,7 +1494,7 @@ mkCtxs ty =
 -- the values before applying the module def to them.
 
 mkNewModDef :: M.Map Id GeneratedIfc -> ModDefInfo -> GWMonad CDefn
-mkNewModDef genIfcMap (def@(CDef i (CQType _ t) dcls), cqt, vtis, vps) =
+mkNewModDef genIfcMap (def@(CDef i (CQType orig_preds t) dcls), cqt, vtis, vps) =
  do
    --traceM ("mkNewModDef: " ++ ppReadable def)
    -- XXX This could have been stored in the moduledef info
@@ -1326,13 +1508,14 @@ mkNewModDef genIfcMap (def@(CDef i (CQType _ t) dcls), cqt, vtis, vps) =
                         Nothing -> internalError "GenWrap.mkNewModDef: cint"
 
    tyId <- flatTypeId vps tr    -- id of the Ifc_
-   let ty = tmod (cTCon tyId)   -- type of new module
 
    -- sanity check the port names (clashes, bad identifiers, etc)
    let genifc = case (M.lookup tyId genIfcMap) of
                   Just res -> res
                   Nothing -> internalError ("mkNewModDef: can't find ifc: " ++
                                             ppReadable tyId)
+       flat_ifc_ty = cTApplys (cTCon tyId) (map cTVarNum (genifc_numargs genifc))
+       ty = tmod flat_ifc_ty    -- type of new module
        cfields = case genifc_cdefn genifc of
                    (Cstruct _ _ _ _ cs _) -> cs
                    _ -> internalError "GenWrap.mkNewModDef: cfields"
@@ -1341,7 +1524,8 @@ mkNewModDef genIfcMap (def@(CDef i (CQType _ t) dcls), cqt, vtis, vps) =
    ftps <- mapM collectIfcInfo (reverse cfields)
    -- get back the arg port to type mapping, for recording
    flgs <- getFlags
-   arg_pts <- convEM $ checkModulePortNames flgs (getPosition i) vps vtis ftps
+   let size_param_ids = dedupIds [ v | TyVar v _ KNum <- tv t ]
+   arg_pts <- convEM $ checkModulePortNames flgs (getPosition i) vps size_param_ids vtis ftps
    let arg_infos = thd $ unzip3 vtis
        (vs, ts) = unzip $ concatMap extractVTPairs arg_infos
 
@@ -1375,7 +1559,10 @@ mkNewModDef genIfcMap (def@(CDef i (CQType _ t) dcls), cqt, vtis, vps) =
        cls = CClause (map CPVar vs) [] lte
 
    -- produce the context and new base-type for the new def
-   let tvs = map cTVarNum (take (length ts) tmpTyVarIds)
+   let used_ids = map getTyVarId (tv (orig_preds, t))
+       free_tmp_ids = [ v | v <- tmpTyVarIds, v `notElem` used_ids ]
+       tvs = [ TVar (TyVar v n KNum)
+             | (v, n) <- zip (take (length ts) free_tmp_ids) [1..] ]
    -- reverse because we want to tack on the innermost type first
    -- and we are folding from the left
    (ctx, ty') <- foldM mkCtx ([], ty) (reverse (zip ts tvs))
@@ -1384,7 +1571,7 @@ mkNewModDef genIfcMap (def@(CDef i (CQType _ t) dcls), cqt, vtis, vps) =
    --traceM (" mkNewModDef: dcls: " ++ ppReadable dcls)
    --traceM (" mkNewModDef: exprs: " ++ ppReadable exprs)
    --traceM ( "mkNewModDef: cls:" ++  ppReadable cls )
-   let result =  (CValueSign (CDef (modIdRename vps i) (CQType ctx ty') [cls]))
+   let result =  (CValueSign (CDef (modIdRename vps i) (CQType (orig_preds ++ ctx) ty') [cls]))
    --traceM( "mkNewModDef tyId: " ++ ppReadable tyId )
    --traceM( "mkNewModDef vs: " ++ ppReadable vs )
    --traceM( "mkNewModDef res: " ++ ppReadable result )
@@ -1452,6 +1639,15 @@ mkNewModDef _ (def,_,_,_) =
     internalError ("GenWrap::mkNewModDef unexpected definition " ++ show def )
 
 
+-- Order-preserving deduplication of Ids in O(n log n).
+dedupIds :: [Id] -> [Id]
+dedupIds = go S.empty
+  where
+    go _    []     = []
+    go seen (x:xs)
+      | S.member x seen = go seen xs
+      | otherwise       = x : go (S.insert x seen) xs
+
 -- ==============================
 -- The wrapper continuation
 
@@ -1461,13 +1657,29 @@ mkNewModDef _ (def,_,_,_) =
 -- type DefFun = Bool -> VWireInfo -> VSchedInfo -> VPathInfo -> [VPort] -> SymTab -> [VFieldInfo] -> [Id] -> IO CDefn
 -- XXX: alwaysEnabled is dropped and broken (not propagated to {inhigh})
 mkDef :: [PProp] -> [PProp] -> CDef -> CQType -> GWMonad DefFun
-mkDef iprags pps (CDef i (CQType _ qt) _) cqt = do
+mkDef iprags pps (CDef i def_cqt@(CQType _ qt) _) cqt = do
  st0 <- get
  return (\fmod wire_info sch pathinfo ips symt fields true_ifc_ids -> do
   let
       (ts, tr) = case getArrows qt of
                    (ats, TAp _ r) -> (ats, r)
                    _ -> internalError "GenWrap.mkDef: ts, tr"
+      qt_kinded = case convCQType symt def_cqt of
+                    Right (_ :=> t_k) -> t_k
+                    Left _ -> qt
+      (ts_k, tr_k) = case getArrows qt_kinded of
+                       (ats, TAp _ r) -> (ats, r)
+                       _ -> (ts, tr)
+      all_size_vars = dedupIds [ v | TyVar v _ KNum <- tv (ts_k, tr_k) ]
+      size_var_map = [ (getIdBaseString v, v) | v <- all_size_vars ]
+      size_vars =
+          [ case lookup s size_var_map of
+              Just v  -> v
+              Nothing -> internalError ("GenWrap.mkDef: size parameter `" ++ s ++
+                                        "' not found in module type variables " ++
+                                        ppReadable all_size_vars)
+          | SizeParam (VName s) <- wArgs wire_info ]
+      ifc_size_vars = dedupIds [ v | TyVar v _ KNum <- tv tr_k ]
       st1 = st0 { symtable = symt }
   -- do not use ifc prags here
   (st2, ti_) <- runGWMonadGetNoFail (flatTypeId pps tr) st1
@@ -1514,6 +1726,11 @@ mkDef iprags pps (CDef i (CQType _ qt) _) cqt = do
 
   (st4, argss) <- runGWMonadGetNoFail (zipWithM genArg (map CVar vs) ts) st3
   let (arg_exprs, arg_ts) = unzip $ concat argss
+      mkValueOfExpr v =
+        let pos = getPosition v
+        in  cVApply idValueOf
+              [CHasType (anyExprAt pos) (CQType [] (TAp tBit (cTVarNum v)))]
+      size_param_exprs = map mkValueOfExpr size_vars
       -- make the arg port-types, for saving in the module
       arg_pts = mkArgPortTypes wire_info arg_ts
   let
@@ -1524,13 +1741,13 @@ mkDef iprags pps (CDef i (CQType _ qt) _) cqt = do
              pps
              (CLit(CLiteral noPosition(LString( getIdBaseString i) )))
              wire_info
-             arg_exprs
+             (size_param_exprs ++ arg_exprs)
              veriFields
              sch
              pathinfo
       vlift = (cVApply idLiftModule [vexp])
   body <- runGWMonadNoFail
-              (genFromBody arg_pts vlift true_ifc_ids ti_ ifcId finfs)
+              (genFromBody arg_pts vlift true_ifc_ids ti_ ifc_size_vars ifcId finfs)
               st4
   let cls = CClause (map CPVar vs) [] body
   return $ CValueSign (CDef i cqt [cls]))
@@ -1542,11 +1759,12 @@ mkArgPortTypes :: VWireInfo -> [CType] -> [(VPort, CType)]
 mkArgPortTypes wire_info arg_ts =
     let
         -- xWrapperModuleVerilog will check that the lists are the same length
-        arg_its = zip (wArgs wire_info) arg_ts
+        arg_its = zip (filter (not . isSizeParam) (wArgs wire_info)) arg_ts
         mkPortType (Port vp _ _, t) = [(vp,t)]
         mkPortType (InoutArg vn _ _, t) = [((vn,[]),t)]
         -- XXX fill in info for the rest?
         mkPortType (Param {}, _) = []
+        mkPortType (SizeParam {}, _) = []
         mkPortType (ClockArg {}, _) = [] -- would need the osc and gate
         mkPortType (ResetArg {}, _) = []
     in
@@ -1556,11 +1774,11 @@ mkArgPortTypes wire_info arg_ts =
 -- used in wrapper generate to wrap the module given by mk
 -- to the result.
 genFromBody :: [(VPort, CType)] ->
-               CExpr -> [Id] -> Id -> Id -> [FInf] -> GWMonad CExpr
-genFromBody arg_pts mk true_ifc_ids si ifcId fts =
+               CExpr -> [Id] -> Id -> [Id] -> Id -> [FInf] -> GWMonad CExpr
+genFromBody arg_pts mk true_ifc_ids si ifc_size_vars ifcId fts =
  do
    -- traceM( "genFromBody: " ++ ppReadable fts )
-   let sty = cTCon si
+   let sty = cTApplys (cTCon si) (map cTVarNum ifc_size_vars)
    let pos = getIdPosition si
    let mkMethod = mkFromBind true_ifc_ids (CVar (id_t pos))
    meths <- mapM mkMethod fts
@@ -1883,7 +2101,9 @@ flatTypeIdQual pps sty =
    let qual = case esty of
           TCon (TyCon i _ _) -> fst (getIdFStrings i);
           _                  -> fsEmpty
-   let flat_fs = concatFString (map (getIdFString . unQualId) (flattenType esty))
+   let flat_tokens = map (getIdFString . unQualId) (flattenType esty)
+       hasTV = not (null (tv esty))
+       flat_fs = concatFString (if hasTV then intersperse fsUnderscore flat_tokens else flat_tokens)
    let flat_id = mkQId noPosition qual flat_fs
    return (ifcIdRename pps flat_id)
    --

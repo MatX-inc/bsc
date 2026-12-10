@@ -588,13 +588,13 @@ instance Bin Word32 where
 instance {-# OVERLAPPABLE #-} (Bin a) => Bin [a] where
   writeBytes []     = putI 0
   writeBytes (x:xs) = do { putI 1; toBin x; toBin xs }
-  readBytes = do i <- getI
-                 case i of
-                   0 -> return []
-                   1 -> do x <- fromBin
-                           rest <- fromBin
-                           return (x:rest)
-                   n -> internalError $ "BinData.Bin([a]).readBytes: " ++ show n
+  readBytes = go []
+    where go acc = do i <- getI
+                      case i of
+                        0 -> return (reverse acc)
+                        1 -> do x <- fromBin
+                                go (x:acc)
+                        n -> internalError ("BinData.Bin([a]).readBytes: " ++ show n)
 
 -- For array types, we use a length + values representation
 instance {-# OVERLAPPABLE #-} (IArray arr a, Ix i, Num i, Integral i, Bin a) => Bin (arr i a) where
@@ -965,11 +965,12 @@ instance Bin AInout where
 -- Bin VWireInfo
 
 instance Bin VWireInfo where
-    writeBytes (WireInfo clk rst args) = do toBin clk; toBin rst; toBin args
+    writeBytes (WireInfo clk rst args reqs) = do toBin clk; toBin rst; toBin args; toBin reqs
     readBytes = do clk <- fromBin
                    rst <- fromBin
                    args <- fromBin
-                   return (WireInfo clk rst args)
+                   reqs <- fromBin
+                   return (WireInfo clk rst args reqs)
 
 instance Bin VClockInfo where
     writeBytes (ClockInfo in_cs out_cs as ss) =
@@ -987,11 +988,12 @@ instance Bin VResetInfo where
                    return (ResetInfo in_rs out_rs)
 
 instance Bin VArgInfo where
-    writeBytes (Param a)    = do putI 0; toBin a
-    writeBytes (Port a b c) = do putI 1; toBin a; toBin b; toBin c
-    writeBytes (ClockArg a) = do putI 2; toBin a
-    writeBytes (ResetArg a) = do putI 3; toBin a
+    writeBytes (Param a)      = do putI 0; toBin a
+    writeBytes (Port a b c)   = do putI 1; toBin a; toBin b; toBin c
+    writeBytes (ClockArg a)   = do putI 2; toBin a
+    writeBytes (ResetArg a)   = do putI 3; toBin a
     writeBytes (InoutArg a b c) = do putI 4; toBin a; toBin b; toBin c
+    writeBytes (SizeParam a)  = do putI 5; toBin a
     readBytes = do
         i <- getI
         case i of
@@ -1001,11 +1003,80 @@ instance Bin VArgInfo where
           3 -> do a <- fromBin; return (ResetArg a)
           4 -> do a <- fromBin; b <- fromBin; c <- fromBin;
                   return (InoutArg a b c)
+          5 -> do a <- fromBin; return (SizeParam a)
           n -> internalError $ "BinData.Bin(VArgInfo).readBytes: " ++ show n
 
 instance Bin VName where
     writeBytes (VName s) = toBin s
     readBytes = do { s <- fromBin; return (VName s) }
+
+-- ----------
+-- Bin ASize
+
+instance Bin ASize where
+    writeBytes (SizeConst n)  = do putI 0; toBin n
+    writeBytes (SizeVar v)    = do putI 1; toBin v
+    writeBytes (SizeAdd a b)  = do putI 2; toBin a; toBin b
+    writeBytes (SizeSub a b)  = do putI 3; toBin a; toBin b
+    writeBytes (SizeMul a b)  = do putI 4; toBin a; toBin b
+    writeBytes (SizeDiv a b)  = do putI 5; toBin a; toBin b
+    writeBytes (SizeLog2 a)   = do putI 6; toBin a
+    writeBytes (SizeExp2 a)   = do putI 7; toBin a
+    writeBytes (SizeMax a b)  = do putI 8; toBin a; toBin b
+    writeBytes (SizeMin a b)  = do putI 9; toBin a; toBin b
+    readBytes = do
+        i <- getI
+        case i of
+          0 -> do n <- fromBin; return (SizeConst n)
+          1 -> do v <- fromBin; return (SizeVar v)
+          2 -> do a <- fromBin; b <- fromBin; return (SizeAdd a b)
+          3 -> do a <- fromBin; b <- fromBin; return (SizeSub a b)
+          4 -> do a <- fromBin; b <- fromBin; return (SizeMul a b)
+          5 -> do a <- fromBin; b <- fromBin; return (SizeDiv a b)
+          6 -> do a <- fromBin; return (SizeLog2 a)
+          7 -> do a <- fromBin; return (SizeExp2 a)
+          8 -> do a <- fromBin; b <- fromBin; return (SizeMax a b)
+          9 -> do a <- fromBin; b <- fromBin; return (SizeMin a b)
+          n -> internalError $ "BinData.Bin(ASize).readBytes: " ++ show n
+
+instance Bin LitKind where
+    writeBytes LKBit  = putI 0
+    writeBytes LKUInt = putI 1
+    writeBytes LKInt  = putI 2
+    readBytes = do
+        i <- getI
+        case i of
+          0 -> return LKBit
+          1 -> return LKUInt
+          2 -> return LKInt
+          n -> internalError $ "BinData.Bin(LitKind).readBytes: " ++ show n
+
+instance Bin SizeReason where
+    writeBytes (SRNonZeroWidth s) = do putI 0; toBin s
+    writeBytes (SRLiteralFit k v) = do putI 1; toBin k; toBin v
+    writeBytes (SRNarrowing k w)  = do putI 2; toBin k; toBin w
+    writeBytes (SRTypeOp s)       = do putI 3; toBin s
+    writeBytes SRExtractBounds    = putI 4
+    writeBytes (SRChildReq m r)   = do putI 5; toBin m; toBin r
+    writeBytes (SRSymFit k s)     = do putI 6; toBin k; toBin s
+    writeBytes (SRIntermWidth w)  = do putI 7; toBin w
+    readBytes = do
+        i <- getI
+        case i of
+          0 -> do s <- fromBin; return (SRNonZeroWidth s)
+          1 -> do k <- fromBin; v <- fromBin; return (SRLiteralFit k v)
+          2 -> do k <- fromBin; w <- fromBin; return (SRNarrowing k w)
+          3 -> do s <- fromBin; return (SRTypeOp s)
+          4 -> return SRExtractBounds
+          5 -> do m <- fromBin; r <- fromBin; return (SRChildReq m r)
+          6 -> do k <- fromBin; s <- fromBin; return (SRSymFit k s)
+          7 -> do w <- fromBin; return (SRIntermWidth w)
+          n -> internalError $ "BinData.Bin(SizeReason).readBytes: " ++ show n
+
+instance Bin SizeReq where
+    writeBytes (SizeReq l r p rsn) = do toBin l; toBin r; toBin p; toBin rsn
+    readBytes = do l <- fromBin; r <- fromBin; p <- fromBin; rsn <- fromBin
+                   return (SizeReq l r p rsn)
 
 -- ----------
 -- Bin AType
@@ -1136,6 +1207,7 @@ instance Bin DefProp where
     writeBytes (DefP_DictRendering s) = do putI 4 ; toBin s
     writeBytes (DefP_DictKids ks) = do putI 5 ; toBin ks
     writeBytes (DefP_DictTypes ts) = do putI 6 ; toBin ts
+    writeBytes DefP_LocalParam = putI 7
     readBytes = do
       select <- getI
       case select of
@@ -1146,6 +1218,7 @@ instance Bin DefProp where
         4 -> do s <- fromBin ; return $ DefP_DictRendering s
         5 -> do ks <- fromBin ; return $ DefP_DictKids ks
         6 -> do ts <- fromBin ; return $ DefP_DictTypes ts
+        7 -> return DefP_LocalParam
         n -> internalError $ "BinData.Bin(DefProp).readBytes: " ++ show n
 
 -- ------------
@@ -1155,11 +1228,11 @@ instance Bin VModInfo where
     writeBytes x = section "VModInfo" $
                    do { toBin (vName x); toBin (vClk x); toBin (vRst x);
                         toBin (vArgs x); toBin (vFields x); toBin (vSched x);
-                        toBin (vPath x); }
+                        toBin (vPath x); toBin (vSizeReqs x); }
     readBytes = do { name <- fromBin; clk <- fromBin; rst <- fromBin;
                      args <- fromBin; meths <- fromBin; sch <- fromBin;
-                     p <- fromBin;
-                     return (mkVModInfo name clk rst args meths sch p); }
+                     p <- fromBin; reqs <- fromBin;
+                     return (mkVModInfoWithReqs name clk rst args meths sch p reqs); }
 
 instance Bin VFieldInfo where
     writeBytes (Method a b c d e f g) =

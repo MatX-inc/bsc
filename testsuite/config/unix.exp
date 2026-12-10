@@ -2218,6 +2218,57 @@ proc link_objects_fail_error { objects toplevel tag {expcount 1} {options ""}} {
     }
 }
 
+# Expect a Bluesim link to fail with TAG, then compare the complete link
+# output (<toplevel>.bsc-ccomp-out) against EXPECTED (defaulting to
+# <toplevel>.bsc-ccomp-out.expected).
+proc link_objects_fail_error_output { objects toplevel tag {expected ""} {expcount 1} {options ""} } {
+    global ctest
+    if { $ctest == 1 } {
+        link_objects_fail_error $objects $toplevel $tag $expcount $options
+        compare_file [make_bsc_ccomp_output_name $toplevel] $expected
+    }
+}
+
+# Compare the Bluesim link messages of TOPLEVEL (which objects and size
+# specializations such as mkPass_s_8 were built) against EXPECTED.
+# "reused:" is normalized to "created:" and consecutive Bluesim object lines
+# are sorted so partial object reuse from earlier tests does not perturb order.
+proc compare_bluesim_link_output { toplevel {expected ""} } {
+    global ctest srcdir subdir
+    if { $ctest == 1 } {
+        set output [make_bsc_ccomp_output_name $toplevel]
+        if {[string compare $expected ""] == 0} {
+            set expected "$output.expected"
+        }
+        set dir [file join [absolute $srcdir] $subdir]
+        foreach {src dst} [list [file join $dir $output] [file join $dir "$output.filtered"] \
+                                [file join $dir $expected] [file join $dir "$expected.filtered"]] {
+            set obj_lines {}
+            set other_lines {}
+            if {[file exists $src]} {
+                set fp [open $src r]
+                set lines [split [read -nonewline $fp] "\n"]
+                close $fp
+                foreach l $lines {
+                    regsub {^Bluesim object reused:} $l {Bluesim object created:} l
+                    if {[string match "Bluesim object created:*" $l]} {
+                        lappend obj_lines $l
+                    } else {
+                        lappend other_lines $l
+                    }
+                }
+            }
+            set fp [open $dst w]
+            foreach l [concat [lsort $obj_lines] $other_lines] {
+                puts $fp $l
+            }
+            close $fp
+        }
+        compare_file "$output.filtered" "$expected.filtered" "compare_bluesim_link_output"
+        file delete -force [file join $dir "$output.filtered"] [file join $dir "$expected.filtered"]
+    }
+}
+
 # create a SystemC object using the C backend
 proc create_systemc_objects_pass { objects toplevel {options ""}} {
     global systemctest
@@ -3584,6 +3635,40 @@ proc compile_verilog_fail_error { source tag {expcount 1} {module ""} {options "
           find_n_error $output $tag $expcount
       }
    }
+}
+
+# Compare compiler messages of the last Verilog compile of SOURCE against
+# SOURCE.bsc-vcomp-out.expected, ignoring conditional -elab lines.
+proc compare_compile_output { source {expected ""} } {
+    global vtest
+    if { $vtest == 1 } {
+        compare_file_filtered [make_bsc_vcomp_output_name $source] $expected \
+            {-e "/^Elaborated module file created/d"}
+    }
+}
+
+# Expect a Verilog compile of SOURCE to fail with TAG (EXPCOUNT times),
+# then compare the full compiler output against SOURCE.bsc-vcomp-out.expected
+# (masking Prelude line/column numbers).
+proc compile_verilog_fail_error_output { source tag {expcount 1} {module ""} {options ""} {expected ""} } {
+    global vtest
+    if { $vtest == 1 } {
+        compile_verilog_fail_error $source $tag $expcount $module $options
+        compare_file_filter_prelude [make_bsc_vcomp_output_name $source] $expected
+    }
+}
+
+# Differential oracle for a pragma-free BH test: build once with MODULES
+# synthesized (-g) and once with them inlined, comparing both Verilog and
+# Bluesim runs against the same sys<TOP>.out.expected.
+proc test_c_veri_bs_param_vs_inline { top modules } {
+    set gflags ""
+    foreach m $modules {
+        append gflags " -g $m"
+    }
+    test_c_veri_bs_modules_options $top $modules $gflags
+    erase $top.bo
+    test_c_veri_bs_modules_options $top {} ""
 }
 
 # This test case ought to fail with a specific error but the error isn't

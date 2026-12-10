@@ -1,5 +1,6 @@
 {-# LANGUAGE CPP #-}
 {-# LANGUAGE PatternGuards #-}
+{-# LANGUAGE DeriveDataTypeable #-}
 module ASyntax(
         APackage(..),
         getAPackageFieldInfos,
@@ -11,7 +12,12 @@ module ASyntax(
         AId,
         AMethodId,
         AType(..),
-        ASize,
+        aTypeSizes,
+        module ASize,
+        iTypeToSizeExpr,
+        aExprToSizeExpr,
+        aExprToSizeExprWith,
+        aExprToSizeExprIn,
         ARule(..),
         AAssumption(..),
         ARuleId,
@@ -30,6 +36,8 @@ module ASyntax(
         AExpr(..),
         ADef(..),
         ASPackage(..),
+        isSizeParamEntry,
+        aspkgSizeParams,
         ASPSignalInfo(..),
         ASPMethodInfo(..),
         ASPCommentInfo(..),
@@ -52,6 +60,8 @@ module ASyntax(
         aRuleName,
         aRulePred,
         aTNat,
+        aTSize,
+        aSizeNat,
         aTAction,
         aTClock,
         aTReset,
@@ -88,6 +98,10 @@ module ASyntax(
         dropScheduleIds,
         dropSchedulerIds,
         aNat,
+        clog2FunName,
+        mkClog2AExpr,
+        isClog2AExpr,
+        sizeToAExpr,
         AForeignCall(..),
         AForeignBlock,
         PPrintExpand(..),
@@ -118,7 +132,10 @@ import Prelude hiding ((<>))
 #endif
 
 import Data.List(nub, intersect, (\\), partition)
+import qualified Data.List as L
+import qualified Data.Set as S
 -- import IntegerUtil(integerFormatPref)
+import ASize
 import Eval
 import PPrint
 import IntLit
@@ -141,7 +158,8 @@ import Wires
 import ProofObligation(ProofObligation, MsgFn)
 import Flags
 import qualified Data.Map as M
-import ISyntax(IType)
+import IType(iTypeToSizeExpr)
+import ISyntax(IType(..))
 import InstNodes(InstTree)
 
 -- packages converted from ISyntax
@@ -154,6 +172,10 @@ data APackage = APackage {
     apkg_backend :: Maybe Backend,
             -- size parameters (names in verilog)
     apkg_size_params :: [AId],
+            -- numeric requirements on size parameters recorded during synthesis
+    apkg_size_reqs :: [SizeReq],
+            -- compile-time -unspecified-to choice when -opt-undetermined-vals is off
+    apkg_unspec_to :: Maybe String,
             -- package inputs (ports and parameters)
             -- in the order described by wireinfo
             -- (i.e. clock, reset, inouts, provided method arguments,
@@ -186,8 +208,8 @@ data APackage = APackage {
     } deriving (Eq, Show)
 
 instance NFData APackage where
-    rnf (APackage n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17) =
-        rnf17 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17
+    rnf (APackage n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17 n18 n19) =
+        rnf18 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17 n18 `seq` rnf n19
 
 getAPackageFieldInfos :: APackage -> [VFieldInfo]
 getAPackageFieldInfos = map aif_fieldinfo . apkg_interface
@@ -255,9 +277,9 @@ data ASPackage = ASPackage {
         aspkg_is_wrapped :: Bool,
         -- parameters (names in Verilog)
         -- (i.e. module args generated as params, size parameters)
-        -- XXX there are no size parameters because we don't support
-        -- XXX synthesis of size-polymorphic modules
         aspkg_parameters :: [AInput],
+        -- numeric requirements on size parameters (for header comments & defaults)
+        aspkg_size_reqs :: [SizeReq],
         -- package outputs (output clocks/resets, method results/RDY)
         aspkg_outputs :: [AOutput],
         -- package inputs (input clocks/resets, method args/EN, module args)
@@ -286,8 +308,15 @@ data ASPackage = ASPackage {
         deriving (Eq, Show)
 
 instance NFData ASPackage where
-    rnf (ASPackage n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14) =
-        rnf14 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14
+    rnf (ASPackage n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15) =
+        rnf15 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15
+
+isSizeParamEntry :: (AId, AType) -> Bool
+isSizeParamEntry (i, ATAbstract aid []) = i == aid
+isSizeParamEntry _                      = False
+
+aspkgSizeParams :: ASPackage -> [AId]
+aspkgSizeParams pkg = [ i | p@(i, _) <- aspkg_parameters pkg, isSizeParamEntry p ]
 
 data ASPSignalInfo = ASPSignalInfo {
         -- input params, ports, clocks, and resets are all in one list
@@ -474,10 +503,12 @@ instance HasPosition AType where
     getPosition _                          = noPosition
 
 
-aTZero, aTBool, aTNat :: AType
+aTZero, aTBool, aTNat, aTSize :: AType
 aTZero = ATBit 0
 aTBool = ATBit 1
 aTNat = ATBit 32
+-- Width of synthesized size parameters in ASyntax / Verilog (parameter [63:0]).
+aTSize = ATBit 64
 
 aTAction, aTClock, aTReset :: AType
 aTAction = ATAbstract idPrimAction []
@@ -517,7 +548,13 @@ isTupleType :: AType -> Bool
 isTupleType (ATTuple _) = True
 isTupleType _           = False
 
-type ASize = Integer
+aTypeSizes :: AType -> [ASize]
+aTypeSizes (ATBit sz)         = [sz]
+aTypeSizes (ATString msz)     = maybeToList msz
+aTypeSizes ATReal             = []
+aTypeSizes (ATArray len ety)  = len : aTypeSizes ety
+aTypeSizes (ATTuple ts)       = concatMap aTypeSizes ts
+aTypeSizes (ATAbstract _ szs) = szs
 
 getArrayElemType :: AType -> AType
 getArrayElemType (ATArray _ t) = t
@@ -553,7 +590,7 @@ data AAbstractInput =
         -- clock osc and maybe gate
         AAI_Clock AId (Maybe AId) |
         AAI_Reset AId |
-        AAI_Inout AId Integer
+        AAI_Inout AId ASize
     deriving (Eq, Show)
 
 instance NFData AAbstractInput where
@@ -594,6 +631,9 @@ data AVInst = AVInst {
     avi_port_types :: M.Map VName IType,
     avi_vmi :: VModInfo,     -- Verilog names, conflict info, etc.
     avi_iargs :: [AExpr],    -- list of instantiation arguments
+    -- Exact symbolic/concrete size arguments for SizeParam entries in vArgs
+    -- (carried directly as ASize rather than round-tripped through AExpr).
+    avi_size_args :: [(VName, ASize)],
     -- The number of used copies of each method (up to the max multiplicity)
     -- To ensure correlation, it is a pair of the method id to its
     -- number of used copies.  (The total multiplicity is in the VFieldInfo.)
@@ -872,7 +912,7 @@ aIfaceArgs = concat . aIfaceArgGroups
 
 -- associate the internal and external names and width of AIFace args
 
-aiface_argnames_width :: AIFace -> [(AId, String, Integer)]
+aiface_argnames_width :: AIFace -> [(AId, String, ASize)]
 aiface_argnames_width (AIClock {}) = []
 aiface_argnames_width (AIReset {}) = []
 aiface_argnames_width aif =
@@ -882,7 +922,7 @@ aiface_argnames_width aif =
         (map aIfaceArgSize ports)
 
 
-aIfaceArgSize :: AInput -> Integer
+aIfaceArgSize :: AInput -> ASize
 aIfaceArgSize (_, ATBit size) = size
 aIfaceArgSize x = internalError ("aIfaceArgSize: " ++ show x)
 
@@ -1009,7 +1049,7 @@ mkOutputWireId var_id (VName wire_str) =
 mkOutputWire :: AId -> VName -> AExpr
 mkOutputWire var_id wire_name = ASPort (ATBit 1) (mkOutputWireId var_id wire_name)
 
-mkIfcInoutN :: Integer -> AId -> VName -> AExpr
+mkIfcInoutN :: ASize -> AId -> VName -> AExpr
 mkIfcInoutN n var_id wire_name = ASPort (aTInout_ n) (mkOutputWireId var_id wire_name)
 
 type AClockDomain = (ClockDomain, [AClock]) -- domain identifier and all the associated clocks
@@ -1331,6 +1371,121 @@ aXSBool b = aSBool b
 aNat :: Integer -> AExpr
 aNat i = ASInt defaultAId aTNat (ilDec i)
 
+aSizeNat :: Integer -> AExpr
+aSizeNat i = ASInt defaultAId aTSize (ilDec i)
+
+-- Canonical system-function name for Verilog ceiling log2 ($clog2).
+clog2FunName :: String
+clog2FunName = "$clog2"
+
+mkClog2AExpr :: AType -> AId -> AExpr -> AExpr
+mkClog2AExpr ty cid arg = AFunCall ty cid clog2FunName False [arg]
+
+isClog2AExpr :: AExpr -> Maybe (AType, AExpr)
+isClog2AExpr (AFunCall ty _ fn False [arg]) | fn == clog2FunName = Just (ty, arg)
+isClog2AExpr _ = Nothing
+
+sizeToAExpr :: ASize -> AExpr
+sizeToAExpr (SizeConst n) = aSizeNat n
+sizeToAExpr (SizeVar v)   = ASParam aTSize v
+sizeToAExpr (SizeAdd a b) = APrim defaultAId aTSize PrimAdd [sizeToAExpr a, sizeToAExpr b]
+sizeToAExpr (SizeSub a b) = APrim defaultAId aTSize PrimSub [sizeToAExpr a, sizeToAExpr b]
+sizeToAExpr (SizeMul a b) = APrim defaultAId aTSize PrimMul [sizeToAExpr a, sizeToAExpr b]
+sizeToAExpr (SizeDiv a b) =
+    -- TDiv#(a, b) rounds up (ceil(a / b)), so encode as (a + b - 1) / b
+    -- for ASyntax/Verilog truncating division (PrimQuot).
+    let num = sizeToAExpr (sizeDivNumerator a b)
+    in  APrim defaultAId aTSize PrimQuot [num, sizeToAExpr b]
+sizeToAExpr (SizeLog2 a)  = mkClog2AExpr aTSize defaultAId (sizeToAExpr a)
+sizeToAExpr (SizeExp2 a)  = APrim defaultAId aTSize PrimSL [aSizeNat 1, sizeToAExpr a]
+sizeToAExpr (SizeMax a b) =
+    let ea = sizeToAExpr a
+        eb = sizeToAExpr b
+    in  APrim defaultAId aTSize PrimIf [APrim defaultAId aTBool PrimULT [ea, eb], eb, ea]
+sizeToAExpr (SizeMin a b) =
+    let ea = sizeToAExpr a
+        eb = sizeToAExpr b
+    in  APrim defaultAId aTSize PrimIf [APrim defaultAId aTBool PrimULT [ea, eb], ea, eb]
+
+aExprToSizeExpr :: AExpr -> Maybe ASize
+aExprToSizeExpr = aExprToSizeExprCore Nothing (const Nothing)
+
+-- Recover a symbolic ASize strictly from a sizeToAExpr expression whose
+-- ASParam variables belong to the module's size parameter set `spset` and
+-- whose compound operators carry aTSize. Ordinary value parameters (not in
+-- `spset`) and narrow modular bit-vector arithmetic return Nothing.
+aExprToSizeExprIn :: S.Set AId -> AExpr -> Maybe ASize
+aExprToSizeExprIn spset = aExprToSizeExprCore (Just spset) (const Nothing)
+
+-- Recover a symbolic ASize from an AExpr emitted by sizeToAExpr (with optional
+-- local-def lookup so CSE'd subexpressions and conditions are resolved).
+aExprToSizeExprWith :: (AId -> Maybe AExpr) -> AExpr -> Maybe ASize
+aExprToSizeExprWith = aExprToSizeExprCore Nothing
+
+aExprToSizeExprCore :: Maybe (S.Set AId) -> (AId -> Maybe AExpr) -> AExpr -> Maybe ASize
+aExprToSizeExprCore mSpset lookupDef = go S.empty
+  where
+    okTy ty = case mSpset of
+                Just _  -> ty == aTSize
+                Nothing -> True
+
+    deref vis (ASDef _ i)
+      | not (S.member i vis)
+      , Just rhs <- lookupDef i = deref (S.insert i vis) rhs
+    deref _ e = e
+
+    go vis (ASDef _ i)
+      | S.member i vis = Nothing
+      | otherwise      = lookupDef i >>= go (S.insert i vis)
+    go _   (ASInt _ (ATBit _) (IntLit _ _ n)) = Just (SizeConst n)
+    go _   (ASInt _ _ (IntLit _ _ n)) | isNothing mSpset = Just (SizeConst n)
+    go _   (ASParam ty v) =
+        case mSpset of
+          Just spset | ty == aTSize && S.member v spset -> Just (SizeVar v)
+                     | otherwise                        -> Nothing
+          Nothing                                       -> Just (SizeVar v)
+    go vis (APrim _ ty PrimAdd (e:es)) | okTy ty =
+        (\x xs -> L.foldl' (+) x xs) <$> go vis e <*> mapM (go vis) es
+    go vis (APrim _ ty PrimSub [a, b]) | okTy ty = (-) <$> go vis a <*> go vis b
+    go vis (APrim _ ty PrimMul (e:es)) | okTy ty =
+        (\x xs -> L.foldl' (*) x xs) <$> go vis e <*> mapM (go vis) es
+    go vis (APrim _ ty PrimQuot [a, b]) | okTy ty = do
+        -- Inverse of sizeToAExpr's ceiling-division encoding: PrimQuot rounds
+        -- down (floor(num / den) for non-negative num and positive den), while
+        -- SizeDiv rounds up, so floor(num / den) = ceil((num + 1 - den) / den).
+        num <- go vis a
+        den <- go vis b
+        return (sizeDiv (num + 1 - den) den)
+    go vis e | Just (ty, a) <- isClog2AExpr e, okTy ty = sizeLog2 <$> go vis a
+    go vis (APrim _ ty PrimSL [a, b]) | okTy ty =
+        case (deref vis a, deref vis b) of
+          (ASInt _ _ (IntLit _ _ 1), _)          -> sizeExp2 <$> go vis b
+          (_, ASInt _ _ (IntLit _ _ k)) | k >= 0 -> (* SizeConst (2 ^ k)) <$> go vis a
+          _                                      -> Nothing
+    go vis (APrim _ ty PrimIf [cond, et, ef]) | okTy ty =
+        case deref vis cond of
+          APrim _ _ op [ea, eb]
+            | op == PrimULT || op == PrimULE -> matchMinMax vis ea eb et ef False
+          APrim _ _ PrimBNot [c2] ->
+            case deref vis c2 of
+              APrim _ _ op [ea, eb]
+                | op == PrimULT || op == PrimULE -> matchMinMax vis ea eb et ef True
+              _ -> Nothing
+          _ -> Nothing
+    go vis (APrim _ ty PrimZeroExt [a]) | okTy ty = go vis a
+    go _   _                                      = Nothing
+
+    matchMinMax vis ea eb et ef negated = do
+        sa <- go vis ea
+        sb <- go vis eb
+        st <- go vis et
+        sf <- go vis ef
+        let (maxTrue, minTrue) = if negated then (sa, sb) else (sb, sa)
+            (maxFalse, minFalse) = if negated then (sb, sa) else (sa, sb)
+        if st == maxTrue && sf == maxFalse then Just (sizeMax sa sb)
+        else if st == minTrue && sf == minFalse then Just (sizeMin sa sb)
+        else Nothing
+
 
 aTrue :: AExpr
 aTrue = aSBool True
@@ -1407,21 +1562,21 @@ instance PPrint AAbstractInput where
         text "inout {" <+> pPrint d 0 r <> text"[" <> pPrint d 0 n <> text"]" <+> text "}"
 
 instance PPrint AVInst where
-    pPrint d _ (AVInst i t ui mts pts vi es ns) =
+    pPrint d _ (AVInst i t ui mts pts vi es _sargs ns) =
         pPrint d 0 i <+> text "::" <+>
         pPrint d 0 t <+> text "=" <+> (ppVTI d (vi, es, ns) $+$
         text "meth types=" <> pPrint d 0 mts $+$
         text "port types=" <> pPrint d 0 pts)
 
 instance NFData AVInst where
-    rnf (AVInst vn typ ui mts pts vmi args arr) =
-        rnf8 vn typ ui mts pts vmi args arr
+    rnf (AVInst vn typ ui mts pts vmi args sargs arr) =
+        rnf8 vn typ ui mts pts vmi args sargs `seq` rnf arr
 
 ppVTI :: PDetail -> (VModInfo, [AExpr], [(AId, Integer)]) -> Doc
 ppVTI d (vi, es, ns) = sep [pPrint d 0 (vName vi), pPrint d 0 vi, pPrint d 0 es, pPrint d 0 ns]
 
 instance PPrint ASPackage where
-    pPrint d p pack@(ASPackage mi fmod ps exps is ios ss sos ds iods fs ws ids cmap) =
+    pPrint d p pack@(ASPackage mi fmod ps _sreqs exps is ios ss sos ds iods fs ws ids cmap) =
         (text "ASPackage" <+> ppId d mi <> if fmod then text " -- function" else text "") $+$
         text "-- ASPackage parameters" $+$
         (text "" <+> sep (map (pPrint d 0) ps) <> text ";") $+$
@@ -1607,7 +1762,8 @@ instance PPrint AExpr where
     pPrint d p (ASPort _ i) = pPrint d p i
     pPrint d p (ASParam _ i) = pPrint d p i
     pPrint d p (ASDef _ i) = pPrint d p i
-    pPrint d p (ASInt _ (ATBit sz) i) = text (showSizedVeriIntLit sz i)
+    pPrint d p (ASInt _ (ATBit (SizeConst sz)) i) = text (showSizedVeriIntLit sz i)
+    pPrint d p (ASInt _ (ATBit sz) i) = text (ppString sz ++ "'" ++ showVeriIntLit i)
     pPrint d p (ASInt _ _ i) = text (showVeriIntLit i)
     pPrint d p (ASReal _ _ r) = pPrint d p r
     pPrint d p (ASStr _ _ s) = text (show s)
@@ -1627,12 +1783,12 @@ ppExprType :: PDetail -> AType -> Doc -> Doc
 ppExprType d t e = text "(" <> e <+> text "::" <+> pPrint d 0 t <> text ")"
 
 instance PPrint AType where
-    pPrint d p (ATBit n) = text ("Bit " ++ itos n)
+    pPrint d p (ATBit n) = text "Bit" <+> pPrint d 0 n
     pPrint d p (ATReal)  = text ("Real ")
     pPrint d p (ATString Nothing) = text "String (unsized)"
-    pPrint d p (ATString (Just n)) = text ("String (" ++ (itos n) ++ " chars)")
+    pPrint d p (ATString (Just n)) = text "String (" <> pPrint d 0 n <+> text "chars)"
     pPrint d p (ATArray sz ty) =
-        text "Array" <+> text (itos sz) <+> pPrint d 0 ty
+        text "Array" <+> pPrint d 0 sz <+> pPrint d 0 ty
     pPrint d p (ATTuple ts) =
         text "Tuple" <+> parens (commaSep (map (pPrint d 0) ts))
     pPrint d p (ATAbstract i ns) = sep (text "ABSTRACT: " : pPrint d 0 i : map (pPrint d 0) ns)
@@ -1749,7 +1905,7 @@ ppeAPackage lim d apkg@(APackage { apkg_local_defs = ds }) =
         pPrint d 0 (apkg_proof_obligations apkg)
 
 ppeVI :: PExpandDef -> PDetail -> AVInst -> Doc
-ppeVI m d (AVInst i t ui mts pts vi es ns) =
+ppeVI m d (AVInst i t ui mts pts vi es _sargs ns) =
     pPrint d 0 i <+> text "::" <+>
     pPrint d 0 t <+> text "=" <+> (ppeVTI m d (vi, es, ns) $+$
     text "meth types=" <> pPrint d 0 mts $+$
@@ -1913,7 +2069,8 @@ instance PPrintExpand AExpr where
     pPrintExpand m d ec e@(ASInt _ (ATBit 1) i) | literal ec == Boolean, isFalse e  = text "False"
     pPrintExpand m d ec e@(ASInt _ (ATBit 1) i) | literal ec == Boolean, isTrue e   = text "True"
     pPrintExpand m d ec (ASInt _ (ATBit sz) i)  | (literal ec == Index) = text (showVeriIntLit i)
-    pPrintExpand m d ec (ASInt _ (ATBit sz) i) = text (showSizedVeriIntLit sz i)
+    pPrintExpand m d ec (ASInt _ (ATBit (SizeConst sz)) i) = text (showSizedVeriIntLit sz i)
+    pPrintExpand m d ec (ASInt _ (ATBit sz) i) = text (ppString sz ++ "'" ++ showVeriIntLit i)
     pPrintExpand m d ec (ASInt _ _ i) = text (showVeriIntLit i)
     pPrintExpand m d ec (ASReal _ _ r) = pPrint d (getP ec) r
     pPrintExpand m d ec (ASStr _ _ s) = text (show s)

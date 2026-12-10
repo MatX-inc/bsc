@@ -1,0 +1,5 @@
+checking package dependencies
+compiling BadClassicSizeIdent.bs
+Error: "BadClassicSizeIdent.bs", line 8, column 33: (P0185)
+  The port name `w'' is not an accepted Verilog identifier. It must contain
+  only letters, digits, $ and _, but cannot begin with $ or a digit.

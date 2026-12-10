@@ -1,0 +1,85 @@
+-- Pragma-free BH multi-level hierarchy for differential testing
+-- (synthesized with -g vs fully inlined).
+package ParamHier(LeafIfc(..), MidIfc(..), TopIfc(..),
+                  mkLeafH, mkMidH, mkTopH, sysParamHier) where
+
+interface LeafIfc w =
+    set :: Bit w -> Action
+    get :: Bit w
+
+mkLeafH :: (Add 1 _w w) => Module (LeafIfc w)
+mkLeafH =
+  module
+    r :: Reg (Bit w) <- mkReg 0
+    interface
+      set v = r := v
+      get = r
+
+interface MidIfc a b =
+    load :: Bit (TMax a b) -> Bit (TMin a b) -> Action
+    read :: Bit (TAdd (TMax a b) (TMin a b))
+    meta :: Bit (TAdd (TLog a) (TDiv b 2))
+
+mkMidH :: (Add 1 _a a, Add 1 _b b,
+           Add 1 _mx (TMax a b), Add 1 _mn (TMin a b),
+           Add 1 _mt (TAdd (TLog a) (TDiv b 2))) => Module (MidIfc a b)
+mkMidH =
+  module
+    hi :: LeafIfc (TMax a b) <- mkLeafH
+    lo :: LeafIfc (TMin a b) <- mkLeafH
+    m  :: LeafIfc (TAdd (TLog a) (TDiv b 2)) <- mkLeafH
+    interface
+      load x y = action
+                   hi.set x
+                   lo.set y
+                   m.set (fromInteger (valueOf (TAdd (TLog a) (TDiv b 2))))
+      read = hi.get ++ lo.get
+      meta = m.get
+
+interface TopIfc a b =
+    put  :: Bit (TMul 2 a) -> Bit (TSub b 1) -> Action
+    loadM :: Bit (TMax (TMul 2 a) (TSub b 1)) -> Bit (TMin (TMul 2 a) (TSub b 1)) -> Action
+    out  :: Bit (TAdd (TMul 2 a) (TSub b 1))
+    meta :: Bit (TAdd (TLog (TMul 2 a)) (TDiv (TSub b 1) 2))
+    expv :: Bit (TExp (TMin a b))
+
+mkTopH :: (Add 1 _a a, Add 2 _b b,
+           Add 1 _m1 (TMul 2 a), Add 1 _m2 (TSub b 1),
+           Add 1 _mx (TMax (TMul 2 a) (TSub b 1)),
+           Add 1 _mn (TMin (TMul 2 a) (TSub b 1)),
+           Add 1 _mt (TAdd (TLog (TMul 2 a)) (TDiv (TSub b 1) 2)),
+           Add 1 _ex (TExp (TMin a b))) => Module (TopIfc a b)
+mkTopH =
+  module
+    mid :: MidIfc (TMul 2 a) (TSub b 1) <- mkMidH
+    l1  :: LeafIfc (TMul 2 a) <- mkLeafH
+    l2  :: LeafIfc (TSub b 1) <- mkLeafH
+    ex  :: LeafIfc (TExp (TMin a b)) <- mkLeafH
+    interface
+      put x y = action
+                  l1.set x
+                  l2.set y
+                  ex.set (fromInteger (valueOf (TExp (TMin a b))))
+      loadM mx my = mid.load mx my
+      out  = l1.get ++ l2.get
+      meta = mid.meta
+      expv = ex.get
+
+sysParamHier :: Module Empty
+sysParamHier =
+  module
+    m1 :: MidIfc 5 8 <- mkMidH
+    m2 :: MidIfc 9 4 <- mkMidH
+    t1 :: TopIfc 4 6 <- mkTopH
+    step :: Reg (Bit 2) <- mkReg 0
+    rules
+      "s0": when step == 0 ==> do
+              m1.load 8'hA5 5'h13
+              m2.load 9'h155 4'h9
+              t1.put 8'h6C 5'h1D
+              t1.loadM 8'h33 5'h0F
+              step := 1
+      "s1": when step == 1 ==> do
+              $display "m1=%04h/%02h m2=%04h/%02h t1=%04h/%02h/%04h"
+                       m1.read m1.meta m2.read m2.meta t1.out t1.meta t1.expv
+              $finish 0

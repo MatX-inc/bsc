@@ -1,0 +1,1 @@
+Skipping standalone Bluesim codegen for size-parameterized module `mkPass' (size parameters: w); concrete specializations are generated when an enclosing design is linked or generated.

@@ -1,0 +1,4 @@
+lib_put w=5 v=15
+lib_put w=40 v=123456789a
+lib_put w=70 v=3f1122334455667788
+rev=abc r5=2aa r40=123456789aedcba98765 r70=fc4488cd115599de200eeddccbbaa998877 cls=a5,a1,ff cr=0f,0000000021 vr=1b,deadbeef01

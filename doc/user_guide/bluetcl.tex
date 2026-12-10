@@ -340,7 +340,13 @@ in the module. \\
 {\bf module}  {\bf  ports} {\em modname}& Returns a list of the ports in the
 module, organized by interface element.  For each method, the entry includes
 its argument ports (\te{args}) and a \te{results} field listing the method's
-output ports, each given as a \te{port} name and bit \te{size}.  The
+output ports, each given as a \te{port} name and bit \te{size}.  For a
+module with size parameters, the module's \te{args} list includes each size
+parameter as \te{\{parameter {\em name} \{param {\em name}\}\}} alongside
+value parameters, clocks, resets, and module input ports; port sizes can be
+expressions over the size parameters (such as \te{w} or \te{a\_w + b\_w}),
+and \textbf{module porttypes} reports types such as \te{Bit\#(w)} or
+\te{Bit\#(TAdd\#(a\_w, b\_w))}.  The
 \te{results} list may be empty (for an action method with no return value) or
 contain more than one port (when a method's result is split across several
 output ports). \\
@@ -733,6 +739,11 @@ The \te{InstSynth} package contains scripts to generate instance
 specific synthesis in Bluespec SystemVerilog.  These scripts use
 Bluespec's typeclass and overloading to match a module's instantiation
 with a specific instance which may instantiate a synthesized module.
+A module that is polymorphic only in numeric types (sizes) does not need
+these scripts: it can be synthesized directly as a single module whose
+sizes are Verilog parameters (see the BSV Reference Guide).  The
+\te{InstSynth} scripts remain useful for modules that are polymorphic in
+other types.
 
 When using any of the commands in the \te{InstSynth} package, the
 package must be loaded first.

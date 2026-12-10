@@ -1,0 +1,6 @@
+checking package dependencies
+compiling Pass.bs
+code generation for mkPass starts
+Verilog file created: mkPass.v
+Elaborated module file created: mkPass.ba
+All packages are up to date.

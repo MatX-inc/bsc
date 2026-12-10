@@ -1,0 +1,9 @@
+checking package dependencies
+compiling BadSynthesizePassBSV.bsv
+code generation for mkBadSynthPass starts
+Error: "BadSynthesizePassBSV.bsv", line 6, column 8: (G0143)
+  The `-synthesize' backend pass on a module is currently not supported with
+  synthesized size parameter `w'.
+  
+  Omit `-synthesize', or remove the synthesize attribute so the module is
+  specialized to concrete widths.

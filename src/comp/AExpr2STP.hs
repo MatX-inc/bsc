@@ -22,17 +22,21 @@ import Data.Maybe(fromMaybe)
 
 import ErrorUtil(internalError)
 import Flags
-import Id(getIdBaseString, dummy_id)
+import Id(dummy_id)
 import Prim
 import IntLit
 import ASyntax
 import ASyntaxUtil(aAnds)
+import SizeDomain(ReqDomain)
 import VModInfo(VModInfo)
 import PFPrint
 import Util(itos, map_insertMany, makePairs)
 import TopUtils(withElapsed)
 
-import AExpr2Util(getSingleMethodOutputPort, getMethodOutputPortAt)
+import AExpr2Util(getSingleMethodOutputPort, getMethodOutputPortAt,
+                  SymSatState, initSymSatState, symSatValid, symSatWidthAndCap,
+                  satLookupOrCreate, satConvIntLit, satBitSize, satConcreteWidth,
+                  satArrayMaxIdx, satPrimUsesConcreteOrStructural)
 
 import Debug.Trace(traceM)
 import IOUtil(progArgs)
@@ -45,14 +49,15 @@ traceConv = "-trace-smt-conv" `elem` progArgs
 
 -- -------------------------
 
-initSState :: String -> Flags -> Bool ->
+initSState :: String -> Flags -> Bool -> ReqDomain ->
               [ADef] -> [AVInst] -> [RuleTriple] -> IO SState
-initSState str flags doHardFail ds avis rs = do
+initSState str flags doHardFail sd ds avis rs = do
   ctx <- S.mkContext
   falseE <- S.mkFalse ctx
   return (SState { context = ctx,
                    --flags = flags,
                    hardFail = doHardFail,
+                   symState = initSymSatState sd,
 
                    defMap = M.fromList [(i,d) | d@(ADef i _ _ _) <- ds],
                    ruleMap = M.fromList [(i,r) | r@(i,_,_) <- rs],
@@ -67,7 +72,6 @@ initSState str flags doHardFail ds avis rs = do
                    falseExpr = falseE,
 
                    defSExprMap = M.empty,
-                   portSExprMap = M.empty,
                    expSExprMap = M.empty
                  })
 
@@ -100,36 +104,39 @@ checkDisjointExprM e1 e2 = withTraceTest $ do
   when traceConv $ traceM("   e2 = " ++ show e2)
 
   let doProof = do
-        ctx <- gets context
-        liftIO $ S.ctxPush ctx
-        --
         (ye1, _) <- convAExpr2SExpr_Force True e1
         --when traceTest $ traceM("conv1 done")
         (ye2, _) <- convAExpr2SExpr_Force True e2
         --when traceTest $ traceM("conv2 done")
+        valid <- symCompressionValid
+        if not valid
+          then return Nothing
+          else do
+            ctx <- gets context
+            liftIO $ S.ctxPush ctx
+            liftIO $ S.assert ctx ye1
+            liftIO $ S.assert ctx ye2
 
-        liftIO $ S.assert ctx ye1
-        liftIO $ S.assert ctx ye2
-
-        yf <- gets falseExpr
-        sat_res <- liftIO $ S.query ctx yf
-        liftIO $ S.ctxPop ctx
-        --
-        addToProofMap e1 e2 sat_res
-        return sat_res
+            yf <- gets falseExpr
+            sat_res <- liftIO $ S.query ctx yf
+            liftIO $ S.ctxPop ctx
+            --
+            addToProofMap e1 e2 sat_res
+            return (Just sat_res)
 
   memRes <- lookupProofMap e1 e2
-  sat_res <- case memRes of
-    Just r -> return r
+  m_sat_res <- case memRes of
+    Just r -> return (Just r)
     Nothing -> doProof
 
   -- if query(False) is Valid, then there is an inconsistency
   -- when both "e1" and "e2" are asserted, so they are ME
-  return $ case (sat_res) of
-              S.Invalid -> Just False
-              S.Valid   -> Just True
-              S.Timeout -> Nothing
-              S.Error   -> internalError ("STP query error")
+  return $ case m_sat_res of
+              Nothing        -> Nothing
+              Just S.Invalid -> Just False
+              Just S.Valid   -> Just True
+              Just S.Timeout -> Nothing
+              Just S.Error   -> internalError ("STP query error")
 
 checkDisjointRulePair :: SState -> (ARuleId, ARuleId) -> IO (Maybe Bool, SState)
 checkDisjointRulePair s rp = runStateT (checkDisjointRulePairM rp) s
@@ -216,30 +223,34 @@ isTrueSExpr ye = do
 
 isFalseSExpr :: S.Expr -> SM (Maybe Bool)
 isFalseSExpr ye = do
-  let doProof = do
-        ctx <- gets context
-        liftIO $ S.ctxPush ctx
-        liftIO $ S.assert ctx ye
-        --
-        yf <- gets falseExpr
-        sat_res <- liftIO $ S.query ctx yf
-        liftIO $ S.ctxPop ctx
-        addToProofMapS ye sat_res
-        return sat_res
+  valid <- symCompressionValid
+  if not valid
+    then return Nothing
+    else do
+      let doProof = do
+            ctx <- gets context
+            liftIO $ S.ctxPush ctx
+            liftIO $ S.assert ctx ye
+            --
+            yf <- gets falseExpr
+            sat_res <- liftIO $ S.query ctx yf
+            liftIO $ S.ctxPop ctx
+            addToProofMapS ye sat_res
+            return sat_res
 
-  memRes <- lookupProofMapS ye
-  sat_res <- case memRes of
-    Just r -> return r
-    Nothing -> doProof
+      memRes <- lookupProofMapS ye
+      sat_res <- case memRes of
+        Just r -> return r
+        Nothing -> doProof
 
-  -- if query(False) is Valid, then there is an inconsistency,
-  -- so the expression is False
-  let res = case (sat_res) of
-              S.Invalid -> Just False
-              S.Valid   -> Just True
-              S.Timeout -> Nothing
-              S.Error   -> internalError ("STP query error")
-  return res
+      -- if query(False) is Valid, then there is an inconsistency,
+      -- so the expression is False
+      let res = case (sat_res) of
+                  S.Invalid -> Just False
+                  S.Valid   -> Just True
+                  S.Timeout -> Nothing
+                  S.Error   -> internalError ("STP query error")
+      return res
 
 checkEq :: SState -> AExpr -> AExpr -> IO (Maybe Bool, SState)
 checkEq s e1 e2 = runStateT (checkEqM e1 e2) s
@@ -256,15 +267,18 @@ checkEqM e1 e2 = withTraceTest $ do
   -- force the exprs to be of the same type
   (y_e1, ty_e1) <- convAExpr2SExpr Nothing e1
   --when traceTest $ traceM("conv1 done")
-  (y_e2, _) <- convAExpr2SExpr (Just ty_e1) e2 >>= convType (Just ty_e1)
-  --when traceTest $ traceM("conv2 done")
-  ctx <- gets context
+  (y_e2, ty_e2) <- convAExpr2SExpr (Just ty_e1) e2 >>= convType (Just ty_e1)
+  if ty_e1 /= ty_e2
+    then return Nothing
+    else do
+      --when traceTest $ traceM("conv2 done")
+      ctx <- gets context
 
-  -- mkEq segfaults on Bool inputs, so use iff
-  let eqFn = if (ty_e1 == SBool) then S.mkIff else S.mkEq
-  yeq <- liftIO $ eqFn ctx y_e1 y_e2
+      -- mkEq segfaults on Bool inputs, so use iff
+      let eqFn = if (ty_e1 == SBool) then S.mkIff else S.mkEq
+      yeq <- liftIO $ eqFn ctx y_e1 y_e2
 
-  isTrueSExpr yeq
+      isTrueSExpr yeq
 
 
 checkNotEqM :: AExpr -> AExpr -> SM (Maybe Bool)
@@ -276,15 +290,18 @@ checkNotEqM e1 e2 = withTraceTest $ do
   -- force the exprs to be of the same type
   (y_e1, ty_e1) <- convAExpr2SExpr Nothing e1
   --when traceTest $ traceM("conv1 done")
-  (y_e2, _) <- convAExpr2SExpr (Just ty_e1) e2 >>= convType (Just ty_e1)
-  --when traceTest $ traceM("conv2 done")
-  ctx <- gets context
+  (y_e2, ty_e2) <- convAExpr2SExpr (Just ty_e1) e2 >>= convType (Just ty_e1)
+  if ty_e1 /= ty_e2
+    then return Nothing
+    else do
+      --when traceTest $ traceM("conv2 done")
+      ctx <- gets context
 
-  -- mkEq segfaults on Bool inputs, so use iff
-  let eqFn = if (ty_e1 == SBool) then S.mkIff else S.mkEq
-  yeq <- liftIO $ eqFn ctx y_e1 y_e2
+      -- mkEq segfaults on Bool inputs, so use iff
+      let eqFn = if (ty_e1 == SBool) then S.mkIff else S.mkEq
+      yeq <- liftIO $ eqFn ctx y_e1 y_e2
 
-  isFalseSExpr yeq
+      isFalseSExpr yeq
 
 
 -- -------------------------
@@ -294,6 +311,7 @@ data SState =
                context       :: S.Context,
                --flags         :: Flags,
                hardFail      :: Bool,
+               symState      :: SymSatState S.Expr SType,
 
                defMap        :: M.Map AId ADef,
                ruleMap       :: M.Map ARuleId RuleTriple,
@@ -307,7 +325,6 @@ data SState =
                falseExpr     :: S.Expr,
 
                defSExprMap   :: M.Map AId (S.Expr, SType),
-               portSExprMap  :: M.Map AId (S.Expr, SType),
                -- for expressions which we treat as variables
                expSExprMap   :: M.Map AExpr (S.Expr, SType)
               }
@@ -346,12 +363,14 @@ addToDefMap d res = do
         dmap' = M.insert d res dmap
     put (s { defSExprMap = dmap' })
 
-addToPortMap :: AId -> (S.Expr, SType) -> SM ()
-addToPortMap p res = do
-    s <- get
-    let pmap = portSExprMap s
-        pmap' = M.insert p res pmap
-    put (s { portSExprMap = pmap' })
+getSymS :: SM (SymSatState S.Expr SType)
+getSymS = gets symState
+
+putSymS :: SymSatState S.Expr SType -> SM ()
+putSymS ss = modify (\st -> st { symState = ss })
+
+symCompressionValid :: SM Bool
+symCompressionValid = gets $ \s -> symSatValid (anyId s) (unknownId s) (symState s)
 
 addToProofMap :: AExpr -> AExpr -> S.Result -> SM()
 addToProofMap e1 e2 res = do
@@ -383,7 +402,6 @@ getAnyName :: SM String
 getAnyName = do
     s <- get
     let n = anyId s
-    -- XXX we need to check for name clash with the defs, ports, etc
     let str = "__any_" ++ itos n
     put (s { anyId = n + 1 })
     return str
@@ -392,7 +410,6 @@ getUnknownName :: SM String
 getUnknownName = do
     s <- get
     let n = unknownId s
-    -- XXX we need to check for name clash
     let str = "__unknown_" ++ itos n
     put (s { unknownId = n + 1})
     return str
@@ -482,22 +499,27 @@ toBits :: (S.Expr, SType) -> SM (S.Expr, SType)
 toBits res@(_, SBits _) = return res
 toBits res = convType (Just (SBits 1)) res
 
+solverWidth :: ASize -> SM Integer
+solverWidth sz = do
+    s0 <- getSymS
+    let ((_, w), s1) = symSatWidthAndCap sz s0
+    putSymS s1
+    return w
+
 -- This is needed because we pass an expected type that includes the width,
 -- rather than just saying whether we expect Bits or Bool (with no size)
-getBitType :: AExpr -> SType
-getBitType e = case (ae_type e) of
-                 ATBit w -> SBits w
-                 t -> internalError ("getBitType: " ++ ppReadable t)
+getBitTypeM :: AExpr -> SM SType
+getBitTypeM e = case (ae_type e) of
+                  ATBit w -> SBits <$> solverWidth w
+                  t -> internalError ("AExpr2STP.getBitTypeM: " ++ ppReadable t)
 
 -- -------------------------
 
 convAExpr2SExpr :: Maybe SType -> AExpr -> SM (S.Expr, SType)
 
 -- If the context expects Bool, create a Bool value
-convAExpr2SExpr (Just SBool) (ASInt _ (ATBit width) (IntLit _ _ ilValue)) = do
+convAExpr2SExpr (Just SBool) (ASInt _ (ATBit (SizeConst 1)) (IntLit _ _ ilValue)) = do
     when traceConv $ traceM("conv IntLit (Bool)" ++ itos ilValue)
-    when (width /= 1) $
-        internalError ("convAExpr2SExpr: invalid width: " ++ ppReadable width)
     ctx <- gets context
     ye <- liftIO $ if (ilValue == 0)
                     then S.mkFalse ctx
@@ -506,13 +528,23 @@ convAExpr2SExpr (Just SBool) (ASInt _ (ATBit width) (IntLit _ _ ilValue)) = do
                          else internalError ("convAExpr2SExpr: invalid Bool" ++
                                              ppReadable ilValue)
     return (ye, SBool)
-convAExpr2SExpr _ (ASInt _ (ATBit width) (IntLit _ _ ilValue)) = do
+convAExpr2SExpr _ (ASInt _ (ATBit width_sz) (IntLit _ _ ilValue)) = do
     when traceConv $ traceM("conv IntLit " ++ itos ilValue)
     ctx <- gets context
-    ye <- liftIO $ S.mkBVConstantFromInteger ctx width ilValue
-    return (ye, SBits width)
+    satConvIntLit width_sz ilValue getSymS putSymS
+      (\w v -> do { ye <- liftIO $ S.mkBVConstantFromInteger ctx w v; return (ye, SBits w) })
+      (\key w -> do
+          emap <- gets expSExprMap
+          let isNew = M.notMember key emap
+          res <- addUnknownExpr Nothing key w
+          return (isNew, res))
+      (\w lb ye -> do
+          ylb <- liftIO $ S.mkBVConstantFromInteger ctx w lb
+          yge <- liftIO $ S.mkBVLe ctx ylb ye
+          liftIO $ S.assert ctx yge)
 
-convAExpr2SExpr mty e@(ASDef (ATBit width) aid) = do
+convAExpr2SExpr mty e@(ASDef (ATBit width_sz) aid) = do
+    width <- solverWidth width_sz
     when traceConv $ traceM("conv def " ++ ppString aid)
     ymap <- gets defSExprMap
     case (M.lookup aid ymap) of
@@ -544,37 +576,30 @@ convAExpr2SExpr mty e@(ASDef (ATBit width) aid) = do
                                   ppReadable aid)
               else addUnknownExpr mty e width
 
-convAExpr2SExpr mty (ASPort (ATBit width) aid) = do
+convAExpr2SExpr mty (ASPort (ATBit width_sz) aid) = do
     when traceConv $ traceM("conv port " ++ ppReadable aid)
-    -- We could use "getVarDeclFromName" to see if a decl exists for this yet,
-    -- but we avoid the foreign call (two calls!) and keep our own map
-    ymap <- gets portSExprMap
-    case (M.lookup aid ymap) of
-      Just res -> do when traceConv $ traceM("   reusing.")
-                     return res
-      Nothing -> do
-        when traceConv $ traceM("   making new var.")
-        let str = getIdBaseString aid
-        -- Go ahead and give it the current context
-        -- XXX This is just a heuristic
-        res <- makeDeclAndVar mty str width
-        addToPortMap aid res
-        return res
+    satLookupOrCreate False (aid, width_sz) getSymS putSymS (makeDeclAndVar mty)
 
-convAExpr2SExpr mty (ASParam t@(ATBit _) aid) =
-    convAExpr2SExpr mty (ASPort t aid)
+convAExpr2SExpr mty (ASParam (ATBit width_sz) aid) = do
+    when traceConv $ traceM("conv param " ++ ppReadable aid)
+    satLookupOrCreate True (aid, width_sz) getSymS putSymS (makeDeclAndVar mty)
 
 -- For ASAny, create an independent variable.
 -- If it has a tagged value, don't use it!  That's not part of the formal
 -- meaning, it's an implementation optimization.
-convAExpr2SExpr mty (ASAny (ATBit width) _) = do
+convAExpr2SExpr mty (ASAny (ATBit width_sz) _) = do
+    width <- solverWidth width_sz
     when traceConv $ traceM("conv any")
     str <- getAnyName
     makeDeclAndVar mty str width
 
-convAExpr2SExpr mty (APrim i (ATBit width) p args) = do
+convAExpr2SExpr mty orig@(APrim i res_ty@(ATBit width_sz) p args) = do
     when traceConv $ traceM("conv prim " ++ ppString p)
-    convPrim2SExpr mty p i width args
+    if satPrimUsesConcreteOrStructural p res_ty args
+      then convPrim2SExpr mty p i res_ty args
+      else do
+        width <- solverWidth width_sz
+        addUnknownExpr mty orig width
 
 -- Method calls create independent variables, with given width
 -- XXX Passing the current context is just a heuristic
@@ -587,24 +612,28 @@ convAExpr2SExpr mty (APrim i (ATBit width) p args) = do
 -- the port helpers canonicalize to the actual port name, so that methods which
 -- share the same output port appear logically equivalent
 -- XXX These could be unevaluated functions, applied to converted arguments
-convAExpr2SExpr mty (AMethCall ty@(ATBit width) modId methId args) = do
+convAExpr2SExpr mty (AMethCall ty@(ATBit width_sz) modId methId args) = do
     smap <- gets stateMap
+    width <- solverWidth width_sz
     let e = AMethCall ty modId (getSingleMethodOutputPort smap modId methId) args
     addUnknownExpr mty e width
-convAExpr2SExpr mty (AMethValue ty@(ATBit width) modId methId) = do
+convAExpr2SExpr mty (AMethValue ty@(ATBit width_sz) modId methId) = do
     smap <- gets stateMap
+    width <- solverWidth width_sz
     let e = AMethValue ty modId (getSingleMethodOutputPort smap modId methId)
     addUnknownExpr mty e width
-convAExpr2SExpr mty (ATupleSel ty@(ATBit width) (AMethCall _ modId methId args) selIdx) = do
+convAExpr2SExpr mty (ATupleSel ty@(ATBit width_sz) (AMethCall _ modId methId args) selIdx) = do
     smap <- gets stateMap
+    width <- solverWidth width_sz
     let e = AMethCall ty modId (getMethodOutputPortAt smap modId methId selIdx) args
     addUnknownExpr mty e width
-convAExpr2SExpr mty (ATupleSel ty@(ATBit width) (AMethValue _ modId methId) selIdx) = do
+convAExpr2SExpr mty (ATupleSel ty@(ATBit width_sz) (AMethValue _ modId methId) selIdx) = do
     smap <- gets stateMap
+    width <- solverWidth width_sz
     let e = AMethValue ty modId (getMethodOutputPortAt smap modId methId selIdx)
     addUnknownExpr mty e width
 
-convAExpr2SExpr mty e@(AMGate (ATBit 1) _ _) =
+convAExpr2SExpr mty e@(AMGate (ATBit (SizeConst 1)) _ _) =
     -- Gates are used as Bool, so the current context should be SBool,
     -- but pass the current context just to be safe
     -- XXX Passing the current context is just a heuristic
@@ -613,15 +642,19 @@ convAExpr2SExpr mty e@(AMGate (ATBit 1) _ _) =
 -- For these unknown types, be safe and create an independent variable vector
 -- of the specified size.
 -- XXX Passing the current context is just a heuristic
-convAExpr2SExpr mty e@(ASStr _ (ATString (Just width)) _ ) =
+convAExpr2SExpr mty e@(ASStr _ (ATString (Just width_sz)) _ ) = do
+    width <- solverWidth width_sz
     addUnknownExpr mty e width
-convAExpr2SExpr mty e@(ANoInlineFunCall (ATBit width) _ _ _ ) =
+convAExpr2SExpr mty e@(ANoInlineFunCall (ATBit width_sz) _ _ _ ) = do
     -- XXX This could be an unevaluated function, applied to converted arguments
+    width <- solverWidth width_sz
     addUnknownExpr mty e width
-convAExpr2SExpr mty e@(AFunCall (ATBit width) _ _ _ _ ) =
+convAExpr2SExpr mty e@(AFunCall (ATBit width_sz) _ _ _ _ ) = do
     -- XXX This could be an unevaluated function, applied to converted arguments
+    width <- solverWidth width_sz
     addUnknownExpr mty e width
-convAExpr2SExpr mty e@(ATaskValue (ATBit width) _ _ _ _) =
+convAExpr2SExpr mty e@(ATaskValue (ATBit width_sz) _ _ _ _) = do
+    width <- solverWidth width_sz
     addUnknownExpr mty e width
 
 -- For unknown abstract types, error out
@@ -631,11 +664,12 @@ convAExpr2SExpr _ e =
 
 convAExpr2SExpr_Force :: Bool -> AExpr -> SM (S.Expr, SType)
 convAExpr2SExpr_Force True e = convAExpr2SExpr (Just SBool) e >>= toBool
-convAExpr2SExpr_Force False e =
-    convAExpr2SExpr (Just (getBitType e)) e >>= toBits
+convAExpr2SExpr_Force False e = do
+    bt <- getBitTypeM e
+    convAExpr2SExpr (Just bt) e >>= toBits
 
 convPrim2SExpr :: Maybe SType ->
-                  PrimOp -> AId -> Integer -> [AExpr] -> SM (S.Expr, SType)
+                  PrimOp -> AId -> AType -> [AExpr] -> SM (S.Expr, SType)
 convPrim2SExpr mty PrimIf _ _ [c, t, f] = do
     -- force "c" to be Bool
     (yc, _) <- convAExpr2SExpr_Force True c
@@ -654,11 +688,11 @@ convPrim2SExpr mty PrimIf _ _ [c, t, f] = do
     return (yif, ty)
 
 -- XXX what if the type of the case is String etc?
-convPrim2SExpr mty PrimCase i w (idx : dflt : ces) =
+convPrim2SExpr mty PrimCase i res_ty (idx : dflt : ces) =
     -- in the absence of a "case" construct, just convert to if-then-else
     let foldFn (v, e) res =
             let c = APrim i aTBool PrimEQ [idx, v]
-            in  APrim i (ATBit w) PrimIf [c, e, res]
+            in  APrim i res_ty PrimIf [c, e, res]
     in  convAExpr2SExpr mty (foldr foldFn dflt (makePairs ces))
 {-
     -- force "idx" to be Bits
@@ -696,32 +730,32 @@ convPrim2SExpr mty PrimCase i w (idx : dflt : ces) =
     -- put it all together
 -}
 
-convPrim2SExpr mty PrimArrayDynSelect i w args =
+convPrim2SExpr mty PrimArrayDynSelect i res_ty args =
     case args of
       [APrim _ _ PrimBuildArray es, idx] ->
           -- in the absence of a "case" construct, just convert to if-then-else
           let foldFn (n, e) res =
                   let n_lit = ASInt i (ae_type idx) (ilDec n)
                       c = APrim i aTBool PrimEQ [idx, n_lit]
-                  in  APrim i (ATBit w) PrimIf [c, e, res]
+                  in  APrim i res_ty PrimIf [c, e, res]
               -- number of arms is the min of the elems and the max index
               idx_ty = ae_type idx
-              max_idx = case idx_ty of
-                          ATBit sz -> (2^sz) - 1
-                          _ -> internalError ("convPrim2SExpr: idx_ty")
+              max_idx = satArrayMaxIdx "AExpr2STP.convPrim2SExpr" idx_ty
               arms = zip [0..max_idx] es
               -- default (even if it's not reachable)
-              dflt = ASAny (ATBit w) Nothing
+              dflt = ASAny res_ty Nothing
           in  convAExpr2SExpr mty (foldr foldFn dflt arms)
       [ASDef _ i_def, idx] -> do
           dmap <- gets defMap
           case (M.lookup i_def dmap) of
             Just (ADef { adef_expr = e_def }) ->
-                convPrim2SExpr mty PrimArrayDynSelect i w [e_def, idx]
-            _ -> internalError ("convPrim2SExpr: PrimArrayDynSelect: " ++
-                                ppReadable args)
-      _ -> internalError ("convPrim2SExpr: PrimArrayDynSelect: " ++
-                          ppReadable args)
+                convPrim2SExpr mty PrimArrayDynSelect i res_ty [e_def, idx]
+            _ -> do
+                width <- solverWidth (getBitSize res_ty)
+                addUnknownExpr mty (APrim i res_ty PrimArrayDynSelect args) width
+      _ -> do
+          width <- solverWidth (getBitSize res_ty)
+          addUnknownExpr mty (APrim i res_ty PrimArrayDynSelect args) width
 
 -- Arguments must be the same type (either Bits or Bool), result is Bool
 convPrim2SExpr _ PrimEQ   _ _ args =
@@ -742,22 +776,22 @@ convPrim2SExpr _ PrimEQ   _ _ args =
                         ppReadable args)
 
 -- Bool arguments, Bool result
-convPrim2SExpr _ PrimBOr  _ w args = doBinManyPrim_BoolBool S.mkOrMany args
-convPrim2SExpr _ PrimBAnd _ w args = doBinManyPrim_BoolBool S.mkAndMany args
-convPrim2SExpr _ PrimBNot _ w args = doUnPrim_BoolBool S.mkNot args
+convPrim2SExpr _ PrimBOr  _ _ args = doBinManyPrim_BoolBool S.mkOrMany args
+convPrim2SExpr _ PrimBAnd _ _ args = doBinManyPrim_BoolBool S.mkAndMany args
+convPrim2SExpr _ PrimBNot _ _ args = doUnPrim_BoolBool S.mkNot args
 
 -- Bit arguments, Bool result
-convPrim2SExpr _ PrimULE  _ w args = doBinPrim_BitsBool S.mkBVLe args
-convPrim2SExpr _ PrimULT  _ w args = doBinPrim_BitsBool S.mkBVLt args
-convPrim2SExpr _ PrimSLE  _ w args = doBinPrim_BitsBool S.mkBVSle args
-convPrim2SExpr _ PrimSLT  _ w args = doBinPrim_BitsBool S.mkBVSlt args
+convPrim2SExpr _ PrimULE  _ _ args = doBinPrim_BitsBool S.mkBVLe args
+convPrim2SExpr _ PrimULT  _ _ args = doBinPrim_BitsBool S.mkBVLt args
+convPrim2SExpr _ PrimSLE  _ _ args = doBinPrim_BitsBool S.mkBVSle args
+convPrim2SExpr _ PrimSLT  _ _ args = doBinPrim_BitsBool S.mkBVSlt args
 
--- Bit arguments, Bit result
-convPrim2SExpr _ PrimAnd  _ w args = doBinPrim_BitsBits w S.mkBVAnd args
-convPrim2SExpr _ PrimOr   _ w args = doBinPrim_BitsBits w S.mkBVOr args
-convPrim2SExpr _ PrimXor  _ w args = doBinPrim_BitsBits w S.mkBVXor args
+-- Bit arguments, Bit result (concrete widths only; symbolic widths are abstracted in convAExpr2SExpr)
+convPrim2SExpr _ PrimAnd  _ rt args = doBinPrim_BitsBits (getWidth rt) S.mkBVAnd args
+convPrim2SExpr _ PrimOr   _ rt args = doBinPrim_BitsBits (getWidth rt) S.mkBVOr args
+convPrim2SExpr _ PrimXor  _ rt args = doBinPrim_BitsBits (getWidth rt) S.mkBVXor args
 -- bitwise negation
-convPrim2SExpr _ PrimInv  _ w args = doUnPrim_BitsBits w S.mkBVNot args
+convPrim2SExpr _ PrimInv  _ rt args = doUnPrim_BitsBits (getWidth rt) S.mkBVNot args
 
 -- Bit arguments, Bit result
 --   STP requires the arguments to be the same size
@@ -765,42 +799,48 @@ convPrim2SExpr _ PrimInv  _ w args = doUnPrim_BitsBits w S.mkBVNot args
 --   So Mul needs to have its arguments extended to the result size;
 --   Div and Rem need to have their arguments extended to the larger size,
 --   and the result truncated if the larger size is not the result size.
-convPrim2SExpr _ PrimAdd  _ w args = doBinPrimSz_BitsBits w S.mkBVAdd args
-convPrim2SExpr _ PrimSub  _ w args = doBinPrimSz_BitsBits w S.mkBVSub args
-convPrim2SExpr _ PrimMul  _ w args =
-    let args' = map (aZeroExtend w) args
+convPrim2SExpr _ PrimAdd  _ rt args = doBinPrimSz_BitsBits (getWidth rt) S.mkBVAdd args
+convPrim2SExpr _ PrimSub  _ rt args = doBinPrimSz_BitsBits (getWidth rt) S.mkBVSub args
+convPrim2SExpr _ PrimMul  _ rt args =
+    let w = getWidth rt
+        args' = map (aZeroExtend w) args
     in  doBinPrimSz_BitsBits w S.mkBVMul args'
-convPrim2SExpr _ PrimQuot _ w args =
-    let arg_size = maximum $ map (getWidth . ae_type) args
+convPrim2SExpr _ PrimQuot _ rt args =
+    let w = getWidth rt
+        arg_size = maximum $ map (getWidth . ae_type) args
         args' = map (aZeroExtend arg_size) args
     in  doBinPrimSz_BitsBits arg_size S.mkBVDiv args' >>= sTruncate w
-convPrim2SExpr _ PrimRem  _ w args =
-    let arg_size = maximum $ map (getWidth . ae_type) args
+convPrim2SExpr _ PrimRem  _ rt args =
+    let w = getWidth rt
+        arg_size = maximum $ map (getWidth . ae_type) args
         args' = map (aZeroExtend arg_size) args
     in  doBinPrimSz_BitsBits arg_size S.mkBVMod args' >>= sTruncate w
 -- arith negation
-convPrim2SExpr _ PrimNeg  _ w args = doUnPrim_BitsBits w S.mkBVMinus args
+convPrim2SExpr _ PrimNeg  _ rt args = doUnPrim_BitsBits (getWidth rt) S.mkBVMinus args
 
 -- Bit argument, static Int argument, Bit result
-convPrim2SExpr _ PrimSL _ w [e, n@(ASInt {})] =
-    doBinIntPrim_BitsBits w S.mkBVShiftLeft e (extractInt n)
-convPrim2SExpr _ PrimSRL i w [e, n@(ASInt {})] =
-    doBinIntPrim_BitsBits w S.mkBVShiftRight e (extractInt n)
+convPrim2SExpr _ PrimSL _ rt [e, n@(ASInt {})] =
+    doBinIntPrim_BitsBits (getWidth rt) S.mkBVShiftLeft e (extractInt n)
+convPrim2SExpr _ PrimSRL _ rt [e, n@(ASInt {})] =
+    doBinIntPrim_BitsBits (getWidth rt) S.mkBVShiftRight e (extractInt n)
 
 -- Dynamic Shifting must extend all arguments to same size
-convPrim2SExpr mty PrimSL  i w args =
-  let arg_size = maximum $ map (getWidth . ae_type) args
+convPrim2SExpr _ PrimSL  _ rt args =
+  let w = getWidth rt
+      arg_size = maximum $ map (getWidth . ae_type) args
       args' = map (aZeroExtend arg_size) args
   in  doBinPrimSz_BitsBits arg_size S.mkBVShiftLeftExpr args' >>= sTruncate w
 
-convPrim2SExpr mty PrimSRL i w args =
-  let arg_size = maximum $ map (getWidth . ae_type) args
+convPrim2SExpr _ PrimSRL _ rt args =
+  let w = getWidth rt
+      arg_size = maximum $ map (getWidth . ae_type) args
       args' = map (aZeroExtend arg_size) args
   in  doBinPrimSz_BitsBits arg_size S.mkBVShiftRightExpr args' >>= sTruncate w
 
 -- For signed shift right, the left operator must be sign extended...
-convPrim2SExpr mty PrimSRA i w [e1,e2] =
-  let arg_size = maximum $ map (getWidth . ae_type) [e1,e2]
+convPrim2SExpr _ PrimSRA _ rt [e1,e2] =
+  let w = getWidth rt
+      arg_size = maximum $ map (getWidth . ae_type) [e1,e2]
       e1' = aSignExtend arg_size e1
       e2' = aZeroExtend arg_size e2
   in  doBinPrimSz_BitsBits arg_size S.mkBVSignedShiftRightExpr [e1',e2'] >>= sTruncate w
@@ -827,28 +867,29 @@ convPrim2SExpr _ PrimExtract _ _ [e, ub@(ASInt {}), lb@(ASInt {})] = do
     return (yext, ty)
 -- Don't handle dynamic extraction
 -- XXX We could implement the logic for this?
-convPrim2SExpr mty PrimExtract i w args =
+convPrim2SExpr mty PrimExtract i rt args = do
     -- XXX This could be an unevaluated function, applied to converted arguments
-    addUnknownExpr mty (APrim i (ATBit w) PrimExtract args) w
+    width <- solverWidth (getBitSize rt)
+    addUnknownExpr mty (APrim i rt PrimExtract args) width
 
 -- Bit arguments, Bit result
-convPrim2SExpr _ PrimConcat i w args@[_, _] =
-    doBinPrim_BitsBits w S.mkBVConcat args
-convPrim2SExpr _ PrimConcat i width (a1:args) =
-    let a1width = case (ae_type a1) of
-                   ATBit n -> n
-                   t -> internalError ("convPrim2SExpr: PrimConcat width: " ++
-                                       ppReadable t)
+convPrim2SExpr _ PrimConcat _ rt args@[_, _] =
+    doBinPrim_BitsBits (getWidth rt) S.mkBVConcat args
+convPrim2SExpr _ PrimConcat i rt (a1:args) =
+    let width = getWidth rt
+        a1width = getWidth (ae_type a1)
         a2width = width - a1width
-        a2 = APrim i (ATBit a2width) PrimConcat args
+        a2 = APrim i (ATBit (SizeConst a2width)) PrimConcat args
     in  doBinPrim_BitsBits width S.mkBVConcat [a1, a2]
 
--- Sign extend,  sizes take from argument and return type
-convPrim2SExpr _ PrimSignExt i w [e] =
-    doBinIntPrim_BitsBits w S.mkBVSignExtend e (fromInteger w)
+-- Sign extend, sizes taken from argument and return type
+convPrim2SExpr _ PrimSignExt _ rt [e] =
+    let w = getWidth rt
+    in  doBinIntPrim_BitsBits w S.mkBVSignExtend e (fromInteger w)
 
-convPrim2SExpr mty p i w args =
-    addUnknownExpr mty (APrim i (ATBit w) p args) w
+convPrim2SExpr mty p i rt args = do
+    width <- solverWidth (getBitSize rt)
+    addUnknownExpr mty (APrim i rt p args) width
     --internalError ("unexpected prim: " ++ ppReadable (p, args))
 
 
@@ -957,9 +998,11 @@ extractInt e = internalError ("extractInt: unexpected pattern: " ++ show e)
 
 -- -----
 
+getBitSize :: AType -> ASize
+getBitSize = satBitSize "AExpr2STP.getBitSize"
+
 getWidth :: AType -> Integer
-getWidth (ATBit w) = w
-getWidth t = internalError ("AExpr2STP.getWidth: " ++ ppReadable t)
+getWidth = satConcreteWidth "AExpr2STP.getWidth"
 
 -- copied from similar function in AOpt
 aZeroExtend :: Integer -> AExpr -> AExpr
@@ -968,8 +1011,8 @@ aZeroExtend w e =
         pad_size = w - e_size
     in  case (compare pad_size 0) of
           EQ -> e
-          GT -> APrim dummy_id (ATBit w) PrimConcat
-                    [ASInt defaultAId (ATBit pad_size) (ilDec 0), e]
+          GT -> APrim dummy_id (ATBit (SizeConst w)) PrimConcat
+                    [ASInt defaultAId (ATBit (SizeConst pad_size)) (ilDec 0), e]
           LT -> internalError ("AExpr2STP.aZeroExtend: " ++ ppReadable (w, e))
 
 aSignExtend :: Integer -> AExpr -> AExpr
@@ -978,7 +1021,7 @@ aSignExtend w e =
         pad_size = w - e_size
     in  case (compare pad_size 0) of
           EQ -> e
-          GT -> APrim dummy_id (ATBit w) PrimSignExt [e]
+          GT -> APrim dummy_id (ATBit (SizeConst w)) PrimSignExt [e]
           LT -> internalError ("AExpr2STP.aSignExtend: " ++ ppReadable (w, e))
 
 sTruncate :: Integer -> (S.Expr, SType) -> SM (S.Expr, SType)

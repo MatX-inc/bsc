@@ -609,10 +609,10 @@ instance LiftDicts CExpr where
   liftDicts p m (CStructT ct fields) = do
     fields' <- mapSndM (liftDicts p m) fields
     return $ CStructT ct fields'
-  liftDicts p m (CmoduleVerilogT ty name ui clks rst args fields sch paths) = do
+  liftDicts p m (CmoduleVerilogT ty name ui clks rst args fields sch paths reqs) = do
     name' <- liftDicts p m name
     args' <- mapSndM (liftDicts p m) args
-    return $ CmoduleVerilogT ty name' ui clks rst args' fields sch paths
+    return $ CmoduleVerilogT ty name' ui clks rst args' fields sch paths reqs
   liftDicts _ _ e = return e
 
 instance LiftDicts CRule where

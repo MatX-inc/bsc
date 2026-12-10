@@ -1,0 +1,11 @@
+checking package dependencies
+compiling ImpossibleReqBadBSV.bsv
+code generation for mkImpossibleReq starts
+Error: "ImpossibleReqBadBSV.bsv", line 8, column 29: (G0141)
+  Module `mkImpossibleReq' has unsatisfiable numeric requirements:
+    w <= 255 (size expression must fit in Bit#(8))
+
+  During elaboration of the interface method `narrowW' at
+  "ImpossibleReqBadBSV.bsv", line 7, column 8.
+  During elaboration of `mkImpossibleReq' at "ImpossibleReqBadBSV.bsv", line
+  7, column 8.

@@ -6,7 +6,7 @@ module TCMisc(
         reducePredsAggressive, SolveResult(..), expTFun, expTConPred,
         findAssump, mkQualType, closeFD, niceTypes,
         unifyFnFrom, unifyFnTo, unifyFnFromTo,
-        mkSchemeNoBVs, rmPatLit, rmQualLit, expandSynN, normT, expandFullType,
+        mkSchemeNoBVs, rmPatLit, rmQualLit, expandSynN, expandSymNumType, normT, expandFullType,
         unify, unifyNoEq,
         mkVPred, mkVPredNoNewPos, mkVPredFromPred, toPredWithPositions, toPred,
         defaultClasses,
@@ -888,7 +888,14 @@ reducePred _eps dvs (VPred w pp@(PredWithPositions pr@(IsIn c ts) pos anc)) = do
                 x <- byInst v' i'
                 case x of
                    NoMatch -> do
-                     let chk = earlierInstanceMayCapture pr' h
+                     allowSym <- getAllowSymNonEmptyBits
+                     let nonZeroBoundWidth =
+                             allowSym &&
+                             qualEq (typeclassId (name c)) idNonEmptyBits &&
+                             case ts' of
+                               (n : _) -> not (null (tv n)) && all (`elem` bound_tyvars) (tv n)
+                               _       -> False
+                         chk = not nonZeroBoundWidth && earlierInstanceMayCapture pr' h
                      f (chk || incoherent) is
                    Defer ->
                      -- a rigid deferral: the row's determined positions
@@ -1185,14 +1192,15 @@ newInst ii@(Inst _ vs _ _) poss = do
 lookfor :: [TyVar] -> VPred -> [EPred] -> Maybe (Bind, (Subst, [(Type, Type)]))
 lookfor bound_tyvars _ [] = Nothing
 lookfor bound_tyvars v@(VPred i pp) eps@(EPred e pr':ps) =
-    let pr = removePredPositions pp
+    let pr@(IsIn c _) = removePredPositions pp
         meq x y = if x == y then Just nullSubst else Nothing
+        e' = if isPreClass c then mkNumInstBody (predToType pr) else e
     in  -- traces ("lookfor " ++ ppReadable (pr, pr', ps)) $
         -- A given is not an instance clause, so Conflict here just means
         -- this given does not discharge the predicate; keep looking.
         case matchTop bound_tyvars meq pr pr' of
         Match (inst_subst, fd_subst_and_eqs) | isNullSubst inst_subst ->
-            Just ((i, predToType pr, e), fd_subst_and_eqs)
+            Just ((i, predToType pr, e'), fd_subst_and_eqs)
         Match (inst_subst, fd_subst) ->
             internalError ("lookfor bad: " ++
                            ppReadable (bound_tyvars, v, eps, inst_subst, fd_subst))
@@ -1210,8 +1218,9 @@ bySuperE ep@(EPred e p@(IsIn c ts)) = ep : eps ++ comm
                         let p' = apSub s p
                         in  EPred (CApply (cTApply (CSelectT (typeclassId $ name c) i) ts) [e]) p') (super c)
         eps     = concatMap bySuperE esupers
-        comm    = if (isComm c) then {- (traces ("expr: " ++ ppReadable e) $-}
-                     [(EPred e (IsIn c (commute ts)))]
+        comm    = if (isComm c) then
+                     let p_comm = IsIn c (commute ts)
+                     in  [EPred (mkNumInstBody (predToType p_comm)) p_comm]
                   else []
 
 -- Match a predicate against an instance head: each fundep row goes
@@ -1333,6 +1342,27 @@ expandSynN flags s t =
                    normT t
    of  Left msg -> internalError ("expandSynN " ++ ppReadable msg)
        Right t  -> t
+
+-- Reduce symbolic associated type functions (such as SizeOf#(Pkt#(w)))
+-- whose expansion solves fresh existential variables via functional
+-- dependencies (e.g. Bits#(Pkt#(w), _n) -> Add#(w, 8, _n) -> TAdd#(w, 8)).
+-- Leaves the type unchanged if reduction fails or leaves unsatisfied preds.
+expandSymNumType :: Flags -> SymTab -> Type -> Type
+expandSymNumType flags s t =
+   let boundTVs = tv t
+   in  case tiResult $ runTI flags False s $
+                do addBoundTVs boundTVs
+                   let t' = expandSyn t
+                   (ps, t'') <- expTFun t'
+                   if null ps
+                     then return t''
+                     else do (ps', _) <- satisfyFV boundTVs [] ps
+                             if null ps'
+                               then do sub <- getSubst
+                                       return (expandSyn (apSub sub t''))
+                               else return t'
+       of Left _   -> t
+          Right t1 -> t1
 
 normT :: Type -> TI Type
 normT t = do

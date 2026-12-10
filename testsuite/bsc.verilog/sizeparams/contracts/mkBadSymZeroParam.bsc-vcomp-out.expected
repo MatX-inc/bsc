@@ -1,0 +1,23 @@
+checking package dependencies
+compiling BadOverflow64BSV.bsv
+code generation for mkMinMulBad starts
+Verilog file created: mkMinMulBad.v
+code generation for mkMin1Bad starts
+Verilog file created: mkMin1Bad.v
+code generation for mkLogLeaf3 starts
+Verilog file created: mkLogLeaf3.v
+code generation for mkLogMid16 starts
+Verilog file created: mkLogMid16.v
+code generation for mkTExpTop starts
+Verilog file created: mkTExpTop.v
+code generation for mkHalfDynHi starts
+Verilog file created: mkHalfDynHi.v
+code generation for mkHalfDynLo starts
+Verilog file created: mkHalfDynLo.v
+code generation for mkBadSymZeroParam starts
+Error: "BadOverflow64BSV.bsv", line 41, column 55: (G0141)
+  Module `mkBadSymZeroParam' has unsatisfiable numeric requirements:
+    0 >= 1 (parameter `p' width must be at least 1 bit)
+
+  During elaboration of `mkBadSymZeroParam' at "BadOverflow64BSV.bsv", line
+  41, column 8.

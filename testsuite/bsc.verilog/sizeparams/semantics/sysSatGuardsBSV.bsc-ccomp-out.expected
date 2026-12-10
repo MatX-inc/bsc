@@ -1,0 +1,9 @@
+Bluesim object created: mkGCD_s_12.{h,o}
+Bluesim object created: mkGCD_s_8.{h,o}
+Bluesim object created: mkNegSound_s_1.{h,o}
+Bluesim object created: mkNegSound_s_4.{h,o}
+Bluesim object created: mkTimer_s_5.{h,o}
+Bluesim object created: model_sysSatGuardsBSV.{h,o}
+Bluesim object created: sysSatGuardsBSV.{h,o}
+Simulation shared library created: sysSatGuardsBSV.cexe.so
+Simulation executable created: sysSatGuardsBSV.cexe

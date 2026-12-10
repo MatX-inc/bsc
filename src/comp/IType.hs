@@ -6,6 +6,10 @@ module IType(
   ,IKind(..)
   ,itArrow
   ,mkNumConT
+  ,iTypeDiff
+  ,iTypeSubNonNeg
+  ,iTypePos
+  ,iTypeToSizeExpr
   ,iTypeNodeId
   ,fTVars
   ,VarSet
@@ -23,18 +27,24 @@ import Prelude hiding ((<>))
 
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
+import qualified Data.List as L
 import Data.IORef(IORef, newIORef, readIORef, atomicModifyIORef')
 import Data.Maybe(isJust, fromJust)
 import System.IO.Unsafe(unsafePerformIO)
 
+import ASize(ASize(..), sizeDiv, sizeLog2, sizeExp2, sizeMax, sizeMin)
 import ErrorUtil(internalError)
 import IOUtil(progArgs)
-import Id(Id, getIdBase, getIdQual, setIdPosition, setIdProps, setIdQual)
-import PreIds(idArrow, idId, idTNumToStr)
+import Id(Id, cmpIdDet, getIdBase, getIdQual,
+          setIdPosition, setIdProps, setIdQual)
+import LinForm(LinForm(..), constLF, atomLF, addLF, subLF, scaleLF,
+               isConstLF, asConstLF, termsLF, constPartLF, normMaxMin)
+import PreIds(idArrow, idId, idTNumToStr,
+              idTAdd, idTSub, idTMul, idTDiv, idTLog, idTExp, idTMax, idTMin)
 import TypeOps(opNumT, opStrT)
 import CType(Type(..), CType, TyCon(..), TyVar(..), Kind(..),
              TISort(..), StructSubType(..),
-             cTApplys, cTVar, cTCon, cTNum, cTStr)
+             cTApplys, cTVar, cTVarKind, cTCon, cTNum, cTStr)
 import Pragma(IfcPragma(..))
 import StdPrel(tiArrow)
 import Eval(NFData(..), rnf3, rnf2, rnf)
@@ -42,7 +52,7 @@ import PPrint
 import PFPrint
 import Position(noPosition)
 import Util(itos)
-import FStringCompat(FString, mkNumFString)
+import FStringCompat(FString, getFString, mkNumFString)
 import PreStrings(fsEmpty)
 
 -- ==============================
@@ -470,7 +480,158 @@ mkITAp (ITCon op _ _) (ITNum x) | op == idTNumToStr =
 
 mkITAp (ITCon op _ _) a | op == idId = a
 
+mkITAp (ITAp_ _ _ (ITCon op _ _) x) y
+  | op == idTAdd
+  , Just t' <- fromITLin (toITLinOp op x y) = t'
+  | op == idTSub
+  , isTotalNumIType x && isTotalNumIType y
+  , Just t' <- fromITLin (toITLinOp op x y) = t'
+  | op == idTMul && x == ITNum 0 && isTotalNumIType y = ITNum 0
+  | op == idTMul && y == ITNum 0 && isTotalNumIType x = ITNum 0
+  | op == idTMul && x == ITNum 1 = y
+  | op == idTMul && y == ITNum 1 = x
+  | op == idTMul
+  , ITNum k <- x
+  , k > 0
+  , Just t' <- fromITLin (scaleLF k (toITLin y)) = t'
+  | op == idTMul
+  , ITNum k <- y
+  , k > 0
+  , Just t' <- fromITLin (scaleLF k (toITLin x)) = t'
+  | op == idTMul && cmpITypeByName x y == GT =
+      rawBinIT itTMulCon y x
+  | op == idTDiv && y == ITNum 1 = x
+  | op == idTMax =
+      normMaxMin True (flattenITBin idTMax) toITLin cmpITypeByName (rawBinIT itTMaxCon) x y
+  | op == idTMin =
+      normMaxMin False (flattenITBin idTMin) toITLin cmpITypeByName (rawBinIT itTMinCon) x y
+
 mkITAp f a = internAp f a
+
+kNNN :: IKind
+kNNN = IKNum `IKFun` (IKNum `IKFun` IKNum)
+
+itTAddCon, itTSubCon, itTMulCon, itTMaxCon, itTMinCon :: IType
+itTAddCon = ITCon idTAdd kNNN TIabstract
+itTSubCon = ITCon idTSub kNNN TIabstract
+itTMulCon = ITCon idTMul kNNN TIabstract
+itTMaxCon = ITCon idTMax kNNN TIabstract
+itTMinCon = ITCon idTMin kNNN TIabstract
+
+rawBinIT :: IType -> IType -> IType -> IType
+rawBinIT con x y = internAp (internAp con x) y
+
+-- True when a numeric IType is guaranteed total on N (no partial operators
+-- TSub, TDiv, TLog, TExp and no unreduced ATFs), so erasing it (e.g. 0 * y -> 0)
+-- or cancelling x - x -> 0 cannot hide an out-of-domain error.
+isTotalNumIType :: IType -> Bool
+isTotalNumIType (ITNum _) = True
+isTotalNumIType (ITVar _) = True
+isTotalNumIType (ITAp_ _ _ (ITAp_ _ _ (ITCon op _ _) a) b)
+  | op == idTAdd || op == idTMul || op == idTMax || op == idTMin =
+      isTotalNumIType a && isTotalNumIType b
+isTotalNumIType _ = False
+
+flattenITBin :: Id -> IType -> [IType]
+flattenITBin op t0 = go t0 []
+  where
+    go (ITAp_ _ _ (ITAp_ _ _ (ITCon op' _ _) a) b) acc
+      | op' == op = go a (go b acc)
+    go t acc = t : acc
+
+cmpITypeByName :: IType -> IType -> Ordering
+cmpITypeByName (ITForAll_ u1 _ i1 _ t1) (ITForAll_ u2 _ i2 _ t2)
+  | u1 == u2  = EQ
+  | otherwise = case cmpIdDet i1 i2 of
+                  EQ -> cmpITypeByName t1 t2
+                  o  -> o
+cmpITypeByName (ITForAll _ _ _) _ = LT
+cmpITypeByName (ITAp _ _) (ITForAll _ _ _) = GT
+cmpITypeByName (ITAp_ u1 _ f1 a1) (ITAp_ u2 _ f2 a2)
+  | u1 == u2  = EQ
+  | otherwise = case cmpITypeByName f1 f2 of
+                  EQ -> cmpITypeByName a1 a2
+                  o  -> o
+cmpITypeByName (ITAp _ _) _ = LT
+cmpITypeByName (ITVar _) (ITForAll _ _ _) = GT
+cmpITypeByName (ITVar _) (ITAp _ _) = GT
+cmpITypeByName (ITVar i1) (ITVar i2) = cmpIdDet i1 i2
+cmpITypeByName (ITVar _) _ = LT
+cmpITypeByName (ITCon _ _ _) (ITForAll _ _ _) = GT
+cmpITypeByName (ITCon _ _ _) (ITAp _ _) = GT
+cmpITypeByName (ITCon _ _ _) (ITVar _) = GT
+cmpITypeByName (ITCon i1 _ _) (ITCon i2 _ _) = cmpIdDet i1 i2
+cmpITypeByName (ITCon _ _ _) _ = LT
+cmpITypeByName (ITNum _) (ITForAll _ _ _) = GT
+cmpITypeByName (ITNum _) (ITAp _ _) = GT
+cmpITypeByName (ITNum _) (ITVar _) = GT
+cmpITypeByName (ITNum _) (ITCon _ _ _) = GT
+cmpITypeByName (ITNum n1) (ITNum n2) = compare n1 n2
+cmpITypeByName (ITNum _) _ = LT
+cmpITypeByName (ITStr s1) (ITStr s2)
+  | s1 == s2  = EQ
+  | otherwise = compare (getFString s1) (getFString s2)
+cmpITypeByName (ITStr _) _ = GT
+
+-- Linear form of a numeric IType. Deliberately leaves TSub opaque (atomic) so
+-- an unproven subtraction such as TAdd#(TSub#(w, 4), 4) never silently cancels
+-- and drops its domain condition (w >= 4).
+toITLin :: IType -> LinForm IType
+toITLin (ITNum n) = constLF n
+toITLin (ITAp_ _ _ (ITAp_ _ _ (ITCon op _ _) a) b)
+  | op == idTAdd = addLF (toITLin a) (toITLin b)
+  | op == idTMul, ITNum k <- a, k > 0 = scaleLF k (toITLin b)
+  | op == idTMul, ITNum k <- b, k > 0 = scaleLF k (toITLin a)
+toITLin t = atomLF t
+
+toITLinOp :: Id -> IType -> IType -> LinForm IType
+toITLinOp op x y
+  | op == idTAdd = addLF (toITLin x) (toITLin y)
+  | op == idTSub = subLF (toITLin x) (toITLin y)
+  | otherwise = atomLF (rawBinIT (ITCon op kNNN TIabstract) x y)
+
+fromITLin :: LinForm IType -> Maybe IType
+fromITLin lf
+  | isConstLF lf =
+      let c = constPartLF lf
+      in  if c >= 0 then Just (mkNumConT c) else Nothing
+  | otherwise =
+      let c = constPartLF lf
+          ts = L.sortBy (\(a, _) (b, _) -> cmpITypeByName a b) (termsLF lf)
+          mkTerm a 1 = a
+          mkTerm a k = rawBinIT itTMulCon (ITNum k) a
+          posAtoms = [ mkTerm a k    | (a, k) <- ts, k > 0 ]
+          negAtoms = [ mkTerm a (-k) | (a, k) <- ts, k < 0 ]
+          posAll = if c > 0 then posAtoms ++ [ITNum c] else posAtoms
+          negAll = if c < 0 then negAtoms ++ [ITNum (-c)] else negAtoms
+          sumTerms []     = ITNum 0
+          sumTerms (t:us) = L.foldl' (rawBinIT itTAddCon) t us
+      in  if null posAll
+          then Nothing
+          else if null negAll
+               then Just (sumTerms posAll)
+               else Just (rawBinIT itTSubCon (sumTerms posAll) (sumTerms negAll))
+
+-- If (a - b) simplifies to a constant integer (positive, zero, or negative),
+-- return Just (a - b).
+iTypeDiff :: IType -> IType -> Maybe Integer
+iTypeDiff a b = asConstLF (subLF (toITLin a) (toITLin b))
+
+-- If (a - b) is provably non-negative (a sum of non-negative size terms with
+-- non-negative constant term), return Just the simplified IType for (a - b).
+iTypeSubNonNeg :: IType -> IType -> Maybe IType
+iTypeSubNonNeg a b =
+    let lf = subLF (toITLin a) (toITLin b)
+    in  if constPartLF lf >= 0 && all ((> 0) . snd) (termsLF lf)
+        then fromITLin lf
+        else Nothing
+
+-- True when a numeric IType is provably >= 1 for all KNum parameter values.
+iTypePos :: IType -> Bool
+iTypePos (ITNum k) = k >= 1
+iTypePos t =
+    let lf = toITLin t
+    in  constPartLF lf >= 1 && all ((> 0) . snd) (termsLF lf)
 
 mkNumConT :: Integer -> IType
 mkNumConT i =
@@ -630,7 +791,7 @@ ppQuant s d p i t e =
 iToCT :: IType -> CType
 iToCT (ITForAll _ _ _) = internalError "IConv.iToCT: ITForAll"
 iToCT (ITAp t1 t2) = TAp (iToCT t1) (iToCT t2)
-iToCT (ITVar i) = internalError "IConv.iToCT: ITVar"
+iToCT (ITVar i) = cTVarKind i KNum
 iToCT (ITCon i k s) = TCon (TyCon i (Just (iToCK k)) s)
 iToCT (ITNum n) = TCon (TyNum n noPosition)
 iToCT (ITStr s) = TCon (TyStr s noPosition)
@@ -640,3 +801,19 @@ iToCK (IKStar) = KStar
 iToCK (IKNum) = KNum
 iToCK (IKStr) = KStr
 iToCK (IKFun k1 k2) = Kfun (iToCK k1) (iToCK k2)
+
+-- Convert a numeric IType into a normalized ASize expression.
+iTypeToSizeExpr :: IType -> Maybe ASize
+iTypeToSizeExpr (ITNum n) = Just (SizeConst n)
+iTypeToSizeExpr (ITVar i) = Just (SizeVar i)
+iTypeToSizeExpr (ITAp (ITCon op _ _) a)
+  | op == idTLog = sizeLog2 <$> iTypeToSizeExpr a
+  | op == idTExp = sizeExp2 <$> iTypeToSizeExpr a
+iTypeToSizeExpr (ITAp (ITAp (ITCon op _ _) a) b)
+  | op == idTAdd = (+)     <$> iTypeToSizeExpr a <*> iTypeToSizeExpr b
+  | op == idTSub = (-)     <$> iTypeToSizeExpr a <*> iTypeToSizeExpr b
+  | op == idTMul = (*)     <$> iTypeToSizeExpr a <*> iTypeToSizeExpr b
+  | op == idTDiv = sizeDiv <$> iTypeToSizeExpr a <*> iTypeToSizeExpr b
+  | op == idTMax = sizeMax <$> iTypeToSizeExpr a <*> iTypeToSizeExpr b
+  | op == idTMin = sizeMin <$> iTypeToSizeExpr a <*> iTypeToSizeExpr b
+iTypeToSizeExpr _ = Nothing

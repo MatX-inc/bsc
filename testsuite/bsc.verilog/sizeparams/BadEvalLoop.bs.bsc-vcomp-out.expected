@@ -1,0 +1,16 @@
+checking package dependencies
+compiling BadEvalLoop.bs
+code generation for mkBadEvalLoop starts
+Error: "BadEvalLoop.bs", line 8, column 22: (G0142)
+  Elaboration-time value of type `Prelude.Bit 1' depends on synthesized size
+  parameter `w' and cannot be evaluated statically.
+  
+  PrimIntegerLE w 8
+
+  
+  Elaboration-time decisions (such as Integer comparisons, Integer
+  div/mod/quot/rem, static loops, or conditional instantiation) cannot depend
+  on a synthesized numeric type parameter unless determined by the module's
+  context. Remove the verilog pragma so the module is specialized per call
+  site, or strengthen the module's numeric context.
+  During elaboration of `mkBadEvalLoop' at "BadEvalLoop.bs", line 4, column 0.

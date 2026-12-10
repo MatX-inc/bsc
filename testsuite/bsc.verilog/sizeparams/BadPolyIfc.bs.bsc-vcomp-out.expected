@@ -1,0 +1,4 @@
+checking package dependencies
+compiling BadPolyIfc.bs
+Error: "BadPolyIfc.bs", line 4, column 0: (T0043)
+  Cannot synthesize `mkBadPolyIfc': It has a context.

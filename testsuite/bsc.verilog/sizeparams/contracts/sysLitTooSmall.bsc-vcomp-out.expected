@@ -1,0 +1,16 @@
+checking package dependencies
+compiling LiteralFitBad.bs
+code generation for mkCaseLeaf starts
+Verilog file created: mkCaseLeaf.v
+code generation for mkLitLeaf starts
+Verilog file created: mkLitLeaf.v
+code generation for sysLitTooSmall starts
+Error: "LiteralFitBad.bs", line 35, column 4: (G0140)
+  Instantiation of size-parameterized module `mkLitLeaf' violates numeric
+  requirement `w >= 3' (literal 6 must fit in Bit).
+  
+    Evaluated w = 2, which is less than 3.
+    Requirement originated at "LiteralFitBad.bs", line 12, column 30.
+  During elaboration of `u' at "LiteralFitBad.bs", line 35, column 4.
+  During elaboration of `sysLitTooSmall' at "LiteralFitBad.bs", line 32,
+  column 0.

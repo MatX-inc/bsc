@@ -26,7 +26,7 @@ doTrace = elem "-trace-genbin" progArgs
 -- .bo file tag -- change this whenever the .bo format changes
 -- See also GenABin.header
 header :: [Byte]
-header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-bo-20260715-6"
+header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-bo-20261209-2"
 
 headerBS :: B.ByteString
 headerBS = B.pack header
@@ -335,9 +335,9 @@ instance Bin CExpr where
     writeBytes (Cmodule pos ss) = do putI 21; toBin pos; toBin ss
     writeBytes (Cinterface pos mi ds) = do putI 22;
                                            toBin pos; toBin mi; toBin ds
-    writeBytes (CmoduleVerilog e b vc vr va vf vs vp) =
+    writeBytes (CmoduleVerilog e b vc vr va vf vs vp vq) =
         do putI 23; toBin e; toBin b; toBin vc; toBin vr; toBin va;
-           toBin vf; toBin vs; toBin vp
+           toBin vf; toBin vs; toBin vp; toBin vq
     writeBytes (CForeignFuncC i qt) = do putI 24; toBin i; toBin qt
     writeBytes (Cdo b ss) = do putI 25; toBin b; toBin ss
     writeBytes (Caction pos ss) = do putI 26; toBin pos; toBin ss
@@ -352,9 +352,9 @@ instance Bin CExpr where
     writeBytes (CSelectT i1 i2) = do putI 35; toBin i1; toBin i2
     writeBytes (CLitT t l) = do putI 36; toBin t; toBin l
     writeBytes (CAnyT pos uk t) = do putI 37; toBin pos; toBin uk
-    writeBytes (CmoduleVerilogT t e b vc vr va vf vs vp) =
+    writeBytes (CmoduleVerilogT t e b vc vr va vf vs vp vq) =
         do putI 38; toBin t; toBin e; toBin b; toBin vc; toBin vr; toBin va;
-           toBin vf; toBin vs; toBin vp
+           toBin vf; toBin vs; toBin vp; toBin vq
     writeBytes (CForeignFuncCT i t) = do putI 39; toBin i; toBin t
     writeBytes (CTApply e ts) = do putI 40; toBin e; toBin ts
     writeBytes (Cattributes ps) = do putI 41; toBin ps
@@ -399,8 +399,8 @@ instance Bin CExpr where
                       return (Cinterface pos mi ds)
              23 -> do e <- fromBin; b <- fromBin; vc <- fromBin;
                       vr <- fromBin; va <- fromBin; vf <- fromBin;
-                      vs <- fromBin; vp <- fromBin;
-                      return (CmoduleVerilog e b vc vr va vf vs vp)
+                      vs <- fromBin; vp <- fromBin; vq <- fromBin;
+                      return (CmoduleVerilog e b vc vr va vf vs vp vq)
              24 -> do i <- fromBin; qt <- fromBin; return (CForeignFuncC i qt)
              25 -> do b <- fromBin; ss <- fromBin; return (Cdo b ss)
              26 -> do pos <- fromBin; ss <- fromBin; return (Caction pos ss)
@@ -420,8 +420,8 @@ instance Bin CExpr where
                       return (CAnyT pos uk t)
              38 -> do t <- fromBin; e <- fromBin; b <- fromBin; vc <- fromBin;
                       vr <- fromBin; va <- fromBin; vf <- fromBin;
-                      vs <- fromBin; vp <- fromBin;
-                      return (CmoduleVerilogT t e b vc vr va vf vs vp)
+                      vs <- fromBin; vp <- fromBin; vq <- fromBin;
+                      return (CmoduleVerilogT t e b vc vr va vf vs vp vq)
              39 -> do i <- fromBin; t <- fromBin; return (CForeignFuncCT i t)
              40 -> do e <- fromBin; ts <- fromBin; return (CTApply e ts)
              41 -> do ps <- fromBin; return (Cattributes ps)
@@ -664,6 +664,8 @@ instance Bin (IConInfo a) where
         internalError "GenBin.Bin(IConInfo).writeBytes: ICHandle"
     writeBytes (ICMethod { }) =
         internalError "GenBin.Bin(IConInfo).writeBytes: ICMethod"
+    writeBytes (ICSize { }) =
+        internalError "GenBin.Bin(IConInfo).writeBytes: ICSize"
     readBytes = do tag <- getI
                    t <- fromBin
                    case tag of

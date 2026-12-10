@@ -830,7 +830,7 @@ data ErrMsg =
         | EMissingFileArgument String String String
         | EBadVeriType String
 
-        | EInvalidLiteral String Integer String
+        | EInvalidLiteral String String String
         | EInvalidSizedLiteral String Integer
 
         | ETooManySteps String String
@@ -977,6 +977,26 @@ data ErrMsg =
         | EBSimInoutIfc [String]
         | EBSimInoutArg (Maybe String) [String]
         | EBSimSplitMethods [String]
+        -- size-parameterized module requirement errors
+        -- modName, condition, reason, actualDetail, defPos
+        | ESizeRequirementViolated String String String String Position
+        -- mismatched or unevaluable size parameter arguments (e.g. stale .ba)
+        -- modName, summary, detail
+        | ESizeParamMismatch String String String
+        -- modName, requirement summaries
+        | ESizeRequirementImpossible String [String]
+        -- elaboration-time expression depends on synthesized size parameters
+        -- exprType, sizeParamNames, stuckExpr
+        | ESizeDependentElab String [String] String
+        -- construct currently unsupported with synthesized size parameters
+        -- what, sizeParamNames, hint
+        | ESizePolyUnsupported String [String] String
+        -- debug dump skipped on size-parameterized module
+        -- what, sizeParamNames
+        | WSizeParamSkipped String [String]
+        -- Bluesim specialization name clashes with an existing module or primitive
+        -- specName, templateName, existingDesc
+        | ESizeSpecNameClash String String String
 
         | EDivideByZero
         | EIntegerNegativeExponent
@@ -2259,7 +2279,7 @@ getErrorText (EBadVeriType t) =
     (Type 50, empty, s2par ("Bad type in module for code-generation: " ++ t))
 getErrorText (EInvalidLiteral tid s il) =
     (Type 51, empty,
-     s2par ("Literal " ++ il ++ " is not a valid " ++ tid ++ "#(" ++ show s ++ ")."))
+     s2par ("Literal " ++ il ++ " is not a valid " ++ tid ++ "#(" ++ s ++ ")."))
 
 -- Error 52 is really a generation error bug 500
 
@@ -4140,6 +4160,79 @@ getErrorText (WSVStdIdentExternal name) =
             "and cannot be renamed in the generated Verilog.  Some tools " ++
             "(for example verilator) will fail to parse code that uses " ++
             "this name.  Consider renaming it in the source."))
+
+getErrorText (ESizeRequirementViolated mod_name cond reason detail def_pos) =
+    (Generate 140, empty,
+     s2par ("Instantiation of size-parameterized module " ++ quote mod_name ++
+            " violates numeric requirement " ++ quote cond ++
+            " (" ++ reason ++ ").") $+$
+     text "" $+$
+     (if null detail then empty else text "  " <> text detail) $+$
+     (if def_pos == noPosition
+      then empty
+      else text "  Requirement originated at " <> pPrint PDReadable 0 def_pos <> text "."))
+
+getErrorText (ESizeParamMismatch mod_name summary detail) =
+    (Generate 140, empty,
+     s2par ("Instantiation of module " ++ quote mod_name ++
+            " has invalid size parameter arguments: " ++ summary ++ ".") $+$
+     (if null detail then empty else text "" $+$ text "  " <> text detail))
+
+getErrorText (ESizeRequirementImpossible mod_name reqs) =
+    (Generate 141, empty,
+     s2par ("Module " ++ quote mod_name ++
+            " has unsatisfiable numeric requirements:") $+$
+     nest 2 (vcat (map text reqs)))
+
+getErrorText (ESizeDependentElab ty_str pnames stuck_expr) =
+    (Generate 142, empty,
+     let ps = case pnames of
+                [p] -> "synthesized size parameter " ++ quote p
+                _   -> "synthesized size parameters " ++
+                       intercalate ", " (map quote pnames)
+         ctxWord  = if isClassic() then "context" else "provisos"
+         attrWord = if isClassic() then "verilog pragma" else "synthesize attribute"
+         exprDoc  = if null stuck_expr then empty else text "" $+$ text stuck_expr
+     in  s2par ("Elaboration-time value of type " ++ quote ty_str ++
+                " depends on " ++ ps ++
+                " and cannot be evaluated statically.") $+$
+         exprDoc $+$
+         text "" $+$
+         s2par ("Elaboration-time decisions (such as Integer comparisons, " ++
+                "Integer div/mod/quot/rem, static loops, or conditional " ++
+                "instantiation) cannot depend on a synthesized numeric type " ++
+                "parameter unless determined by the module's " ++ ctxWord ++ ". " ++
+                "Remove the " ++ attrWord ++ " so the module is specialized " ++
+                "per call site, or strengthen the module's numeric " ++ ctxWord ++ "."))
+
+getErrorText (ESizePolyUnsupported what pnames hint) =
+    (Generate 143, empty,
+     let ps = case pnames of
+                []  -> "synthesized size parameters"
+                [p] -> "synthesized size parameter " ++ quote p
+                _   -> "synthesized size parameters " ++
+                       intercalate ", " (map quote pnames)
+     in  s2par (what ++ " is currently not supported with " ++ ps ++ ".") $+$
+         (if null hint then empty else text "" $+$ s2par hint))
+
+getErrorText (WSizeParamSkipped what pnames) =
+    (Generate 144, empty,
+     let ps = case pnames of
+                []  -> "synthesized size parameters"
+                [p] -> "synthesized size parameter " ++ quote p
+                _   -> "synthesized size parameters " ++
+                       intercalate ", " (map quote pnames)
+     in  s2par ("Skipping " ++ what ++ " for module with " ++ ps ++
+                " (not currently supported)."))
+
+getErrorText (ESizeSpecNameClash spec_name tmpl_name existing_desc) =
+    (Generate 145, empty,
+     s2par ("Bluesim specialization name " ++ quote spec_name ++
+            " (for size-parameterized module " ++ quote tmpl_name ++
+            ") clashes with " ++ existing_desc ++ ".") $+$
+     text "" $+$
+     s2par ("Rename either module to avoid the generated " ++
+            "`<module>_s_<params>' specialization name."))
 
 
 ---------------------------------------------------------------------------

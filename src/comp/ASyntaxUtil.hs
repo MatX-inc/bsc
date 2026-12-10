@@ -10,7 +10,8 @@ import Prim
 import PPrint
 import IntLit
 import SCC(tsort)
-import Util(separate)
+import Util(separate, makePairs)
+import Data.Bits(shiftR)
 import Data.List(nub, genericIndex, genericDrop)
 import Data.Maybe(mapMaybe, fromMaybe)
 import Id(Id)
@@ -18,6 +19,28 @@ import Control.Monad(liftM)
 import PreIds(idInout_)
 
 -- ---------------
+
+-- Lower a PrimCase / PrimPriMux / PrimMux into nested PrimIf expressions
+-- for Verilog-2001 constant-expression contexts (localparam / parameter args)
+-- and parameter-only combinational defs (which cannot use always @(param)).
+aCaseMuxToIf :: AExpr -> AExpr
+aCaseMuxToIf (APrim aid t PrimCase (x : defarm : ces)) =
+    let pairs = makePairs ces
+        fullcase = case aSize x of
+                     SizeConst n -> (2^n * 2) == length ces
+                     _           -> False
+        go [] = defarm
+        go [(_, e)] | fullcase = e
+        go ((c, e) : rest) =
+            APrim aid t PrimIf [APrim aid aTBool PrimEQ [x, c], e, go rest]
+    in  go pairs
+aCaseMuxToIf (APrim aid t op es)
+  | op == PrimPriMux || op == PrimMux =
+    let go []              = ASAny t Nothing
+        go [(_, e)]        = e
+        go ((c, e) : rest) = APrim aid t PrimIf [c, e, go rest]
+    in  go (makePairs es)
+aCaseMuxToIf e = e
 
 -- IsLiteral is a class to check if A or AX expressions are integer or string literals or not
 -- _ is counted as a literal for convenience
@@ -32,11 +55,106 @@ isLiteral (ASAny {}) = True
 isLiteral (APrim {ae_args = es}) = all isLiteral es
 isLiteral _ = False
 
--- utility function to check if you have a bare constant
+-- What counts as a constant when generating Verilog. The Verilog backend
+-- uses these to decide what it may print where Verilog requires a constant
+-- expression (part-select bounds, replication counts, parameter values) and
+-- what may stay inline instead of being bound to a wire.
+--
+--  * isConst: a literal (ASInt) or an unspecified value (ASAny), whose value
+--    bsc knows (or may choose).
+--  * isConstOrParamExpr: a Verilog constant expression: literals and module
+--    parameters (ASParam) combined by primitive operators and $clog2, as
+--    sizeToAExpr produces for a symbolic size. Verilog fixes its value when
+--    the module is elaborated, but bsc does not know it, so a rewrite that
+--    depends on the value (for example, that e[h:l] is h-l+1 bits wide, or
+--    that an operation gives the same result at the wider width Verilog
+--    evaluates it at) has to be justified from the types instead (see
+--    isExactPartSelect and isSameWidthConstArith).
+--  * hasParamExpr: mentions a module parameter.
+--
+-- An ATuple or ATupleSel is never a constant, even when its elements are. A
+-- tuple has no Verilog form: ATuple only carries a method argument that is
+-- split across several ports, and the backend connects each element to its
+-- own port or wire (connectTuplePorts, vDefMpd); ATupleSel is printed as the
+-- selected element or the wire for it (vExpr). So a tuple never appears as a
+-- part-select bound, a replication count or a parameter value, and each
+-- element is checked on its own where it is used. Answering False is also
+-- the safe answer here: it only keeps an expression in a wire or on the
+-- general (non-constant) lowering path.
 isConst :: AExpr -> Bool
 isConst (ASInt _ _ (IntLit {})) = True
 isConst (ASAny {}) = True
 isConst _ = False
+
+-- True when e is a Verilog constant expression built strictly from literals
+-- and size parameters in `spset` (excluding ordinary value parameters).
+isConstOrSizeParamExpr :: S.Set AId -> AExpr -> Bool
+isConstOrSizeParamExpr _     e | isConst e = True
+isConstOrSizeParamExpr spset (ASParam _ i) = S.member i spset
+isConstOrSizeParamExpr spset (AFunCall _ _ fn False es) | fn == clog2FunName =
+    all (isConstOrSizeParamExpr spset) es
+isConstOrSizeParamExpr spset (APrim _ _ _ es) =
+    all (isConstOrSizeParamExpr spset) es
+isConstOrSizeParamExpr _ _ = False
+
+hasSizeParamExpr :: S.Set AId -> AExpr -> Bool
+hasSizeParamExpr spset (ASParam _ i) = S.member i spset
+hasSizeParamExpr spset (AFunCall _ _ _ _ es) = any (hasSizeParamExpr spset) es
+hasSizeParamExpr spset (APrim _ _ _ es) = any (hasSizeParamExpr spset) es
+hasSizeParamExpr _ _ = False
+
+-- Extract static size bounds (hi, lo) from a PrimExtract's index operands,
+-- accepting only literals and sizeToAExpr expressions over `spset`.
+extractBoundsIn :: S.Set AId -> AExpr -> AExpr -> Maybe (ASize, ASize)
+extractBoundsIn spset h l = (,) <$> aExprToSizeExprIn spset h <*> aExprToSizeExprIn spset l
+
+-- Match a canonical static slice (source, hi, lo): both bounds are static size
+-- expressions over `spset` and the extract's result width is provably hi - lo + 1.
+staticSliceIn :: S.Set AId -> AExpr -> Maybe (AExpr, ASize, ASize)
+staticSliceIn spset (APrim _ (ATBit k) PrimExtract [e, h, l])
+  | Just (hi, lo) <- extractBoundsIn spset h l
+  , compareSize k (hi - lo + 1) == SizeEQ = Just (e, hi, lo)
+staticSliceIn _ _ = Nothing
+
+-- Whether e[h:l] :: t may be printed as a Verilog part-select (or folded as a
+-- slice of width hi - lo + 1): the bounds are static size expressions over
+-- `spset` whose slice width hi - lo + 1 provably equals the result width.
+isExactPartSelectIn :: S.Set AId -> AType -> AExpr -> AExpr -> Bool
+isExactPartSelectIn spset (ATBit k) h l
+  | Just (hi, lo) <- extractBoundsIn spset h l = compareSize k (hi - lo + 1) == SizeEQ
+isExactPartSelectIn _ _ _ _ = False
+
+-- True when `v` is in the canonical unsigned range [0, 2^w - 1] for width `w >= 0`.
+isCanonicalBitLit :: Integer -> Integer -> Bool
+isCanonicalBitLit w v
+  | w < 0     = False
+  | v < 0     = False
+  | v == 0    = True
+  | w == 0    = False
+  | w > toInteger (maxBound :: Int) = True
+  | otherwise = shiftR v (fromInteger w) == 0
+
+-- Mask an integer literal value to its canonical unsigned w-bit
+-- representation in [0, 2^w - 1] (0 for w <= 0).
+maskToWidth :: Integer -> Integer -> Integer
+maskToWidth w v
+  | w <= 0                = 0
+  | isCanonicalBitLit w v = v
+  | otherwise             = v `mod` (2 ^ w)
+
+-- Canonical sized bit literal with value masked to [0, 2^w - 1].
+mkSizedLit :: AId -> Integer -> Integer -> AExpr
+mkSizedLit aid w v = ASInt aid (ATBit (SizeConst w)) (ilSizedDec w (maskToWidth w v))
+
+-- Smart constructor for an all-ones bit literal at concrete or symbolic width.
+-- Concrete widths use 2^n - 1 (non-negative, satisfying ACheck); symbolic
+-- widths use -1 (printed with 1-extension in Verilog and masked in Bluesim).
+aAllOnesBase :: AId -> Integer -> ASize -> AExpr
+aAllOnesBase aid b sz@(SizeConst n) = ASInt aid (ATBit sz) (IntLit Nothing b (2^n - 1))
+aAllOnesBase aid b sz               = ASInt aid (ATBit sz) (IntLit Nothing b (-1))
+
+aAllOnes :: AId -> ASize -> AExpr
+aAllOnes aid = aAllOnesBase aid 10
 
 isASAny :: AExpr -> Bool
 isASAny (ASAny {}) = True
@@ -230,8 +348,14 @@ getForeignCallNames apkg =
 -- extract the type and sizes of ASyntax expressions
 class ATypeC a where
     aType :: a -> AType
-    aSize :: a -> Integer
+    aSize :: a -> ASize
     aSize e = aSize (aType e)
+
+aSizeConcrete :: (ATypeC a) => a -> Maybe Integer
+aSizeConcrete = concreteSize . aSize
+
+aSizeInt :: (ATypeC a) => a -> Integer
+aSizeInt e = instantiatedSize "aSizeInt" (aSize e)
 
 instance ATypeC AType where
     aSize e =
@@ -255,9 +379,9 @@ instance ATypeC ADef where
 
 -- The bit range [hi:lo] occupied by element `idx` (1-based) of a tuple type,
 -- whose elements are laid out with the first in the most-significant position.
--- Shared by the Verilog (ATupleSel -> bit-slice) and Bluesim (ATupleSel ->
--- extract) lowerings so they stay in sync.
-tupleElemRange :: AType -> Integer -> (Integer, Integer)
+-- Used by the Bluesim lowering of ATupleSel (SimCCBlock); the Verilog backend
+-- gives each element its own wire instead (vDefMpd).
+tupleElemRange :: AType -> Integer -> (ASize, ASize)
 tupleElemRange (ATTuple ts) idx =
     let sizes = map aSize ts
         lo    = sum (genericDrop idx sizes)          -- bits below the element
@@ -275,6 +399,144 @@ argInputPorts (ATuple _ es) = es
 argInputPorts e = case aType e of
   ATTuple ts -> [ ATupleSel t e idx | (idx, t) <- zip [1..] ts ]
   _          -> [e]
+
+-- ---------------
+
+class ATypes a where
+    mapATypes :: (AType -> AType) -> a -> a
+    findATypes :: (AType -> [b]) -> a -> [b]
+
+instance ATypes AType where
+    mapATypes f = f
+    findATypes f = f
+
+instance (ATypes a) => ATypes [a] where
+    mapATypes f = map (mapATypes f)
+    findATypes f = concatMap (findATypes f)
+
+instance (ATypes a) => ATypes (Maybe a) where
+    mapATypes f = fmap (mapATypes f)
+    findATypes f = maybe [] (findATypes f)
+
+instance ATypes AAbstractInput where
+    mapATypes f (AAI_Port (i, t)) = AAI_Port (i, f t)
+    mapATypes _ ai                = ai
+    findATypes f (AAI_Port (_, t)) = f t
+    findATypes _ _                 = []
+
+instance ATypes ADef where
+    mapATypes f (ADef i t e p) = ADef i (f t) e p
+    findATypes f (ADef _ t _ _) = f t
+
+instance ATypes AAction where
+    mapATypes f a@(ATaskAction { ataskact_value_type = t }) = a { ataskact_value_type = f t }
+    mapATypes _ a = a
+    findATypes f (ATaskAction { ataskact_value_type = t }) = f t
+    findATypes _ _ = []
+
+instance ATypes AAssumption where
+    mapATypes f (AAssumption p acts) = AAssumption p (mapATypes f acts)
+    findATypes f (AAssumption _ acts) = findATypes f acts
+
+instance ATypes ARule where
+    mapATypes f r = r { arule_actions = mapATypes f (arule_actions r)
+                      , arule_assumps = mapATypes f (arule_assumps r) }
+    findATypes f r = findATypes f (arule_actions r) ++ findATypes f (arule_assumps r)
+
+instance ATypes AIFace where
+    mapATypes f ifc@(AIDef {}) =
+        ifc { aif_inputs  = map (map (\(i, t) -> (i, f t))) (aif_inputs ifc)
+            , aif_value   = mapATypes f (aif_value ifc)
+            , aif_assumps = mapATypes f (aif_assumps ifc) }
+    mapATypes f ifc@(AIAction {}) =
+        ifc { aif_inputs = map (map (\(i, t) -> (i, f t))) (aif_inputs ifc)
+            , aif_body   = mapATypes f (aif_body ifc) }
+    mapATypes f ifc@(AIActionValue {}) =
+        ifc { aif_inputs = map (map (\(i, t) -> (i, f t))) (aif_inputs ifc)
+            , aif_body   = mapATypes f (aif_body ifc)
+            , aif_value  = mapATypes f (aif_value ifc) }
+    mapATypes _ ifc = ifc
+    findATypes f ifc@(AIDef {}) =
+        concatMap (concatMap (f . snd)) (aif_inputs ifc) ++
+        findATypes f (aif_value ifc) ++ findATypes f (aif_assumps ifc)
+    findATypes f ifc@(AIAction {}) =
+        concatMap (concatMap (f . snd)) (aif_inputs ifc) ++
+        findATypes f (aif_body ifc)
+    findATypes f ifc@(AIActionValue {}) =
+        concatMap (concatMap (f . snd)) (aif_inputs ifc) ++
+        findATypes f (aif_body ifc) ++ findATypes f (aif_value ifc)
+    findATypes _ _ = []
+
+instance ATypes AVInst where
+    mapATypes f avi =
+        avi { avi_type       = f (avi_type avi)
+            , avi_meth_types = [ (map (map f) ins, fmap f men, map f outs)
+                               | (ins, men, outs) <- avi_meth_types avi ] }
+    findATypes f avi =
+        f (avi_type avi) ++
+        concat [ concatMap (concatMap f) ins ++ maybe [] f men ++ concatMap f outs
+               | (ins, men, outs) <- avi_meth_types avi ]
+
+instance ATypes APackage where
+    mapATypes f pack =
+        pack { apkg_inputs          = mapATypes f (apkg_inputs pack)
+             , apkg_state_instances = mapATypes f (apkg_state_instances pack)
+             , apkg_local_defs      = mapATypes f (apkg_local_defs pack)
+             , apkg_rules           = mapATypes f (apkg_rules pack)
+             , apkg_interface       = mapATypes f (apkg_interface pack) }
+    findATypes f pack =
+        findATypes f (apkg_inputs pack) ++
+        findATypes f (apkg_state_instances pack) ++
+        findATypes f (apkg_local_defs pack) ++
+        findATypes f (apkg_rules pack) ++
+        findATypes f (apkg_interface pack)
+
+substATypeSizes :: M.Map Id ASize -> AType -> AType
+substATypeSizes m = go
+  where
+    go (ATBit sz)         = ATBit (substSizeExpr m sz)
+    go (ATString msz)     = ATString (fmap (substSizeExpr m) msz)
+    go ATReal             = ATReal
+    go (ATArray len ety)  = ATArray (substSizeExpr m len) (go ety)
+    go (ATTuple tys)      = ATTuple (map go tys)
+    go (ATAbstract i szs) = ATAbstract i (map (substSizeExpr m) szs)
+
+aExprSubExprs :: AExpr -> [AExpr]
+aExprSubExprs (APrim _ _ _ es)            = es
+aExprSubExprs (AMethCall _ _ _ es)        = es
+aExprSubExprs (ATuple _ es)               = es
+aExprSubExprs (ATupleSel _ e _)           = [e]
+aExprSubExprs (ANoInlineFunCall _ _ _ es) = es
+aExprSubExprs (AFunCall _ _ _ _ es)       = es
+aExprSubExprs (ASAny _ (Just v))          = [v]
+aExprSubExprs (ASClock _ (AClock o g))    = [o, g]
+aExprSubExprs (ASReset _ (AReset w))      = [w]
+aExprSubExprs (ASInout _ (AInout w))      = [w]
+aExprSubExprs _                           = []
+
+-- Bottom-up map transforming both the AType and sub-expressions of every AExpr node.
+mapAExprWithType :: (AType -> AType) -> (AExpr -> AExpr) -> AExpr -> AExpr
+mapAExprWithType ft fe = go
+  where
+    go (APrim oid ty op es)            = fe (APrim oid (ft ty) op (map go es))
+    go (AMethCall ty oid mid es)       = fe (AMethCall (ft ty) oid mid (map go es))
+    go (AMethValue ty oid mid)         = fe (AMethValue (ft ty) oid mid)
+    go (ATuple ty es)                  = fe (ATuple (ft ty) (map go es))
+    go (ATupleSel ty e idx)            = fe (ATupleSel (ft ty) (go e) idx)
+    go (ANoInlineFunCall ty oid fn es) = fe (ANoInlineFunCall (ft ty) oid fn (map go es))
+    go (AFunCall ty oid fn isC es)     = fe (AFunCall (ft ty) oid fn isC (map go es))
+    go (ATaskValue ty oid fn isC c)    = fe (ATaskValue (ft ty) oid fn isC c)
+    go (ASPort ty oid)                 = fe (ASPort (ft ty) oid)
+    go (ASParam ty oid)                = fe (ASParam (ft ty) oid)
+    go (ASDef ty oid)                  = fe (ASDef (ft ty) oid)
+    go (ASInt oid ty lit)              = fe (ASInt oid (ft ty) lit)
+    go (ASReal oid ty r)               = fe (ASReal oid (ft ty) r)
+    go (ASStr oid ty s)                = fe (ASStr oid (ft ty) s)
+    go (ASAny ty mv)                   = fe (ASAny (ft ty) (fmap go mv))
+    go (ASClock ty (AClock o g))       = fe (ASClock (ft ty) (AClock (go o) (go g)))
+    go (ASReset ty (AReset w))         = fe (ASReset (ft ty) (AReset (go w)))
+    go (ASInout ty (AInout w))         = fe (ASInout (ft ty) (AInout (go w)))
+    go (AMGate ty oid cid)             = fe (AMGate (ft ty) oid cid)
 
 -- ---------------
 

@@ -1,0 +1,26 @@
+checking package dependencies
+compiling BadBdpiActionDpiBSV.bsv
+Foreign import file created: bdpi_act_sym.ba
+Foreign import file created: bdpi_av_sym.ba
+code generation for mkBadBdpiAction starts
+Warning: "BadBdpiActionDpiBSV.bsv", line 11, column 8: (G0020)
+  System functions (e.g., $display) called by interface methods execute in an
+  unpredictable order during Verilog simulations.
+      Top-level interface method `push' calls a system function (e.g.,
+      $display) at "BadBdpiActionDpiBSV.bsv", line 2, column 31
+      Top-level interface method `xfer' calls a system function (e.g.,
+      $display) at "BadBdpiActionDpiBSV.bsv", line 3, column 46
+Error: "BadBdpiActionDpiBSV.bsv", line 2, column 31: (G0143)
+  Polymorphic `import "BDPI"' function called at a symbolic width with
+  `-use-dpi' is currently not supported with synthesized size parameter `w'.
+  
+  Omit `-use-dpi' (VPI supports arbitrary widths at run time), call a
+  fixed-width BDPI import, or remove the synthesize attribute so the module is
+  specialized per call site.
+Error: "BadBdpiActionDpiBSV.bsv", line 3, column 46: (G0143)
+  Polymorphic `import "BDPI"' function called at a symbolic width with
+  `-use-dpi' is currently not supported with synthesized size parameter `w'.
+  
+  Omit `-use-dpi' (VPI supports arbitrary widths at run time), call a
+  fixed-width BDPI import, or remove the synthesize attribute so the module is
+  specialized per call site.

@@ -1,0 +1,7 @@
+checking package dependencies
+compiling ParamOpsAndIfc.bs
+code generation for mkParamOps starts
+Verilog file created: mkParamOps.v
+code generation for sysParamOpsAndIfc starts
+Verilog file created: sysParamOpsAndIfc.v
+All packages are up to date.

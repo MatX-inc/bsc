@@ -33,6 +33,7 @@ import Util(makePairs, flattenPairs, allSame, fst2of3)
 import SCC(tsort)
 
 import Error(internalError, EMsg, ErrMsg(..), ErrorHandle)
+import SizeParamSupport(SizePolyReason(..), sizeParamSkipped)
 import Flags
 import PPrint
 import Id
@@ -75,14 +76,21 @@ lcAPackageProcess errh flags apkg = (
 
 -- XXX This duplicates code in "simExpandParams"
 chkAPackage :: String -> APackage -> Maybe [EMsg]
+chkAPackage dump_name apkg
+    | not (null (apkg_size_params apkg)) =
+        let reason = if dump_name == "SAL" then SPRDumpSAL else SPRDumpLambdaCalc
+        in  Just [sizeParamSkipped (getPosition (apkg_name apkg))
+                                   reason
+                                   (apkg_size_params apkg)]
 chkAPackage dump_name apkg =
     let
         defs = apkg_local_defs apkg
         dmap = M.fromList [ (i, aSubst dmap e) | ADef i _ e _ <- defs ]
         port_ids = [ i | AAI_Port (i,_) <- apkg_inputs apkg ]
 
-        inlineArg (Param {}, expr) = aSubst dmap expr
-        inlineArg (Port {},  expr) = aSubst dmap expr
+        inlineArg (Param {},     expr) = aSubst dmap expr
+        inlineArg (SizeParam {}, expr) = aSubst dmap expr
+        inlineArg (Port {},      expr) = aSubst dmap expr
         inlineArg (_,        expr) = expr
 
         inlineArgs avi =

@@ -1,0 +1,17 @@
+checking package dependencies
+compiling TypeOpDomainBadBSV.bsv
+code generation for mkInner starts
+Verilog file created: mkInner.v
+code generation for mkOuterDiv starts
+Verilog file created: mkOuterDiv.v
+code generation for mkOuterLog starts
+Verilog file created: mkOuterLog.v
+code generation for sysLogZero starts
+Error: "TypeOpDomainBadBSV.bsv", line 31, column 12: (G0140)
+  Instantiation of size-parameterized module `mkOuterLog' violates numeric
+  requirement `w >= 1' (TLog operand must be in domain).
+  
+    Evaluated w = 0, which is less than 1.
+  During elaboration of `o' at "TypeOpDomainBadBSV.bsv", line 31, column 12.
+  During elaboration of `sysLogZero' at "TypeOpDomainBadBSV.bsv", line 30,
+  column 8.

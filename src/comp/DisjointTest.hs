@@ -25,6 +25,7 @@ import ASyntaxUtil(AExprs(..), aAnd)
 import Pragma
 
 import VModInfo(VModInfo)
+import SizeDomain(ReqDomain)
 import AExpr2Util(getMethodOutputPorts)
 --import Debug.Trace(trace)
 
@@ -46,17 +47,17 @@ data DisjointTestState = DTS_Yices DSupportMap Yices.YState
 -- -------------------------
 
 initDisjointTestState ::
-    String -> ErrorHandle -> Flags ->
+    String -> ErrorHandle -> Flags -> ReqDomain ->
     [ADef] -> [AVInst] -> [(ARuleId, [AExpr], Maybe ARuleId)] ->
     IO DisjointTestState
-initDisjointTestState str errh flags ds avis rs = do
+initDisjointTestState str errh flags sd ds avis rs = do
     let supportMap = buildSupportMap ds avis rs
     case (satBackend flags) of
       SAT_Yices -> do
-          yices_state <- Yices.initYState str flags True ds avis rs
+          yices_state <- Yices.initYState str flags True sd ds avis rs
           return (DTS_Yices supportMap yices_state)
       SAT_STP -> do
-          stp_state <- STP.initSState str flags True ds avis rs
+          stp_state <- STP.initSState str flags True sd ds avis rs
           return (DTS_STP supportMap stp_state)
 
 

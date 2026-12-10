@@ -43,13 +43,14 @@ import CFreeVars(getFVDl, getFVE, fvSetToFreeVars)
 import CType(noTyVarNo, getTyVarId, getArrows, isTConArrow, leftTyCon,
              isTypeBit, isTypeString, isTypeUnit, isTypePrimAction, isTVar, isUpdateable,
              isTypeActionValue, isTypeActionValue_, getActionValueArg,
-             splitTAp, tyConArgs, cTVarKind)
+             splitTAp, tyConArgs, cTVarKind, typeclassId)
 import VModInfo(VSchedInfo, VFieldInfo(..), VArgInfo(..), VPort)
 import SchedInfo(SchedInfo(..), MethodConflictInfo(..))
 import SymTab
 import Pragma(PProp(..))
 import CSubst
 import ForeignFunctions(toAVId)
+import GenWrapUtils(isGenId, hasGenTyCon)
 import CFreeVars(getFQTyVarsT)
 -------
 
@@ -621,7 +622,7 @@ tiExpr as td exp@(Cmodule modulePos ms) = do
                         _                             -> err(getPosition exp, EMultipleInterfaces)
       t -> err (getPosition exp, ENoTypeSign (pfpString exp))
 
-tiExpr as td exp@(CmoduleVerilog name ui clks rsts args fields sch ps) = do
+tiExpr as td exp@(CmoduleVerilog name ui clks rsts args fields sch ps reqs) = do
     (nps, name') <- tiExpr as tString name
     v <- newTVar "tiExpr CmoduleVerilog" KStar exp
     eq_ps <- unify exp (TAp tModule v) td
@@ -660,7 +661,8 @@ tiExpr as td exp@(CmoduleVerilog name ui clks rsts args fields sch ps) = do
     -- type-check primitive module argument
     let tiArg (a, e) = do
             ((ps, e'), t) <- case a of
-                          (Param _)    -> tiVerilogParam e
+                          (Param _)     -> tiVerilogParam e
+                          (SizeParam _) -> tiExpr as tInteger e >>= (\res -> return (res, tInteger))
                           (Port _ _ _) -> tiVerilogPort e
                           (ClockArg _) -> tiExpr as tClock e >>= (\res -> return (res, tClock))
                           (ResetArg _) -> tiExpr as tReset e >>= (\res -> return (res, tReset))
@@ -871,7 +873,7 @@ tiExpr as td exp@(CmoduleVerilog name ui clks rsts args fields sch ps) = do
                                         name_str name_pos_str)
                         _ -> do fields' <- mapM (chkVeriIfc self_sb_methods) fields
                                 let e' = CmoduleVerilogT ty name' ui clks rsts
-                                                         ses' fields' sch ps
+                                                         ses' fields' sch ps reqs
                                 return (eq_ps ++ nps {- ++ concat pss -} ++ concat qss, e')
      _ -> err (getPosition exp, ENotAnInterface)
 
@@ -2238,16 +2240,27 @@ tiQual as (CQFilter e) = do
 type Expl = (Id, CQType, [CClause], [CQual])
 
 tiExpl :: [Assump] -> Expl -> TI ([VPred], CDefl)
-tiExpl as expl@(i, cqt, alts, me) =
-    tiRecoveringFromError
-      (tiExpl_1 as expl)
-      (return ([],
-               (CLValueSign (CDefT
-                             i
-                             (S.toList(getFQTyVarsT cqt))
-                             cqt
-                             alts)
-                me)))
+tiExpl as expl@(i, cqt@(CQType _ t), alts, me) = do
+    enclosingAllow <- getAllowSymNonEmptyBits
+    let allowHere = isGenId i || (hasIdProp i IdPDict && hasGenTyCon t)
+        isNonEmptyPred (VPred _ (PredWithPositions (IsIn c _) _ _)) =
+            qualEq (typeclassId (Pred.name c)) idNonEmptyBits
+    withAllowSymNonEmptyBits allowHere $
+      tiRecoveringFromError
+        (do res@(ps, _) <- tiExpl_1 as expl
+            when (enclosingAllow && not allowHere) $ do
+              let leaked = filter isNonEmptyPred ps
+              when (not (null leaked)) $ do
+                addExplPreds []
+                handleContextReduction (Just i) (getPosition i) leaked
+            return res)
+        (return ([],
+                 (CLValueSign (CDefT
+                               i
+                               (S.toList(getFQTyVarsT cqt))
+                               cqt
+                               alts)
+                  me)))
 
 
 tiExpl_1 :: [Assump] -> Expl -> TI ([VPred], CDefl)
@@ -2285,12 +2298,11 @@ tiExpl_1 as (i, cqt, alts, me) = do
     let sc       = quantify vs qt
 
     -- If there any explicit predicates with unsolvable variables,
-    -- report an error
-    -- XXX do we need to apply the subst?
-    --s <- getSubst
-    --let fvs = tv (apSub s as) `union` bs
+    -- report an error (skip GenWrap's generated outer wrapper def since the
+    -- wrapped user definition carries the same explicit predicates with the
+    -- user-facing type and avoids duplicate T0079 diagnostics).
     let fvs = tv as `union` bs
-    checkForAmbiguousPreds i fvs qt
+    when (not (isGenId i)) $ checkForAmbiguousPreds i fvs qt
 
 {-
     -- Make an instance "qt" and get back the names ("ts") of the type

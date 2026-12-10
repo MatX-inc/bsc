@@ -29,6 +29,13 @@ addInternalProp lid = addIdProp lid IdPGeneratedIfc
 isGenId :: Id -> Bool
 isGenId i = hasIdProp i IdPGeneratedIfc
 
+-- True if any type constructor appearing in a CType is a GenWrap-generated
+-- interface/wrapper type (marked with IdPGeneratedIfc).
+hasGenTyCon :: CType -> Bool
+hasGenTyCon (TCon (TyCon tid _ _)) = isGenId tid
+hasGenTyCon (TAp f a)              = hasGenTyCon f || hasGenTyCon a
+hasGenTyCon _                      = False
+
 
 -- ====================
 -- Field and module rename utilities

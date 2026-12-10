@@ -1,0 +1,27 @@
+checking package dependencies
+compiling BadOverflow64BSV.bsv
+code generation for mkMin1Bad starts
+Verilog file created: mkMin1Bad.v
+code generation for mkLogLeaf3 starts
+Verilog file created: mkLogLeaf3.v
+code generation for mkLogMid16 starts
+Verilog file created: mkLogMid16.v
+code generation for mkTExpTop starts
+Verilog file created: mkTExpTop.v
+code generation for mkHalfDynHi starts
+Verilog file created: mkHalfDynHi.v
+code generation for mkHalfDynLo starts
+Verilog file created: mkHalfDynLo.v
+code generation for mkMinMulBad starts
+Verilog file created: mkMinMulBad.v
+code generation for sysBadMul64 starts
+Error: "BadOverflow64BSV.bsv", line 26, column 27: (G0140)
+  Instantiation of size-parameterized module `mkMinMulBad' violates numeric
+  requirement `w * w <= 18446744073709551615' (intermediate integer
+  subexpression must fit in 64 bits).
+  
+    Evaluated w * w = 18446744073709551616, which exceeds 18446744073709551615.
+    Requirement originated at "BadOverflow64BSV.bsv", line 8, column 8.
+  During elaboration of `m' at "BadOverflow64BSV.bsv", line 26, column 27.
+  During elaboration of `sysBadMul64' at "BadOverflow64BSV.bsv", line 25,
+  column 8.

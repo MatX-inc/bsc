@@ -53,6 +53,7 @@ aRenameIO flags pkg =
             ASPackage mi
                       fmod
                       ps
+                      (aspkg_size_reqs pkg)
                       exps
                       imps
                       iomps

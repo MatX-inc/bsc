@@ -155,6 +155,26 @@ proc compare_verilog_bug { filename { bug "" } { expected "" }} {
     }
 }
 
+# Compare each listed generated Verilog module against <mod>.v.expected.
+proc compare_verilog_modules { modules } {
+    foreach m $modules {
+        compare_verilog $m.v
+    }
+}
+
+# Elaborate a generated Verilog module standalone (without main.v) so every
+# parameter takes its default value, catching invalid default widths.
+proc elaborate_verilog_defaults_pass { module } {
+    global vtest verilog_compiler
+    if { $vtest == 1 } {
+        if { [info exists verilog_compiler] && $verilog_compiler == "verilator" } {
+            unsupported "`$module.v' elaborate at default parameter values (verilator has no link-without-main flow)"
+            return
+        }
+        link_verilog_no_main_pass $module.v $module
+    }
+}
+
 # -------------------------
 
 # Run a Verilog simulation (without VCD dumping)

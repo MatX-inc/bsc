@@ -637,6 +637,8 @@ makeModStructDecl modId inps avis =
             Just $ (portFieldId modId i, convAType t)
         mkInputField (AAI_Port (i, t), Param {}) =
             Just $ (paramFieldId modId i, convAType t)
+        mkInputField (AAI_Port (i, t), SizeParam {}) =
+            Just $ (paramFieldId modId i, convAType t)
         mkInputField _ = Nothing
 
         inp_fs = mapMaybe mkInputField inps
@@ -662,6 +664,8 @@ makeModCtor defmap modId inps avis =
         getInputInfo (AAI_Port (i, t), Port {}) =
             Just (modArgId i, convAType t, portFieldId modId i)
         getInputInfo (AAI_Port (i, t), Param {}) =
+            Just (modArgId i, convAType t, paramFieldId modId i)
+        getInputInfo (AAI_Port (i, t), SizeParam {}) =
             Just (modArgId i, convAType t, paramFieldId modId i)
         getInputInfo _ = Nothing
 
@@ -914,11 +918,11 @@ setUniqueNum n = do
 -- -------------------------
 
 convAType :: AType -> SType
-convAType (ATBit width) = bitNType width
+convAType (ATBit width) = bitNType (instantiatedSize "LambdaCalc.convAType" width)
 convAType (ATString Nothing) = stringType
 convAType (ATString (Just width)) = stringType -- XXX ?
 convAType (ATReal) = realType
-convAType (ATArray sz t) = arrType sz (convAType t)
+convAType (ATArray sz t) = arrType (instantiatedSize "LambdaCalc.convAType" sz) (convAType t)
 convAType t | (t == mkATBool) = boolType
 convAType (ATTuple ts) = internalError ("convAType: multi-output methods are not yet supported")
 convAType t@(ATAbstract {}) = internalError ("convAType: " ++ ppReadable t)
@@ -1147,7 +1151,7 @@ convAExpr (ASInt _ t (IntLit _ _ v)) | (t == mkATBool) =
     1 -> return trueCon
     _ -> internalError ("convAExpr: invalid Bool: " ++ ppReadable v)
 convAExpr (ASInt _ (ATBit width) (IntLit _ _ v)) =
-  return $ SBVLit width v
+  return $ SBVLit (instantiatedSize "LambdaCalc.convAExpr" width) v
 convAExpr e@(ASInt {}) =
   internalError ("convAExpr: non-bit ASInt: " ++ ppReadable e)
 
@@ -1256,7 +1260,7 @@ convAPrim PrimArrayDynSelect t [arr, idx] = do
 convAPrim PrimBuildArray t as = do
   a_exprs <- mapM convAExpr as
   let sz = case t of
-             ATArray n _ -> n
+             ATArray n _ -> instantiatedSize "LambdaCalc.convAPrim" n
              _ -> internalError ("convAPrim: PrimBuildArray: " ++ ppReadable t)
   let p_var = SVar (mk_homeless_id ("buildArray" ++ show sz))
   return (sApply p_var a_exprs)

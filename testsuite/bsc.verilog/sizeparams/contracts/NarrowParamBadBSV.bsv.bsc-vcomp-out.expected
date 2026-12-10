@@ -1,0 +1,14 @@
+checking package dependencies
+compiling NarrowParamBadBSV.bsv
+code generation for mkNarrow starts
+Verilog file created: mkNarrow.v
+code generation for sysNarrowBad starts
+Error: "NarrowParamBadBSV.bsv", line 15, column 14: (G0140)
+  Instantiation of size-parameterized module `mkNarrow' violates numeric
+  requirement `w <= 255' (size expression must fit in Bit#(8)).
+  
+    Evaluated w = 300, which exceeds 255.
+    Requirement originated at "NarrowParamBadBSV.bsv", line 8, column 29.
+  During elaboration of `p' at "NarrowParamBadBSV.bsv", line 15, column 14.
+  During elaboration of `sysNarrowBad' at "NarrowParamBadBSV.bsv", line 14,
+  column 8.

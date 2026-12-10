@@ -1,0 +1,41 @@
+checking package dependencies
+compiling ReviewRegressionsBSV.bsv
+code generation for mkSymMem starts
+Verilog file created: mkSymMem.v
+code generation for mkSymBitOps starts
+Verilog file created: mkSymBitOps.v
+code generation for mkSatEdge starts
+Verilog file created: mkSatEdge.v
+code generation for mkCoupled starts
+Verilog file created: mkCoupled.v
+code generation for mkSubRet starts
+Verilog file created: mkSubRet.v
+code generation for mkCustomBitsMod starts
+Verilog file created: mkCustomBitsMod.v
+code generation for mkNormOrder starts
+Verilog file created: mkNormOrder.v
+code generation for mkFlat1 starts
+Verilog file created: mkFlat1.v
+code generation for mkFlat2 starts
+Verilog file created: mkFlat2.v
+code generation for mkPairT starts
+Verilog file created: mkPairT.v
+code generation for mkPairT_s_12_3 starts
+Verilog file created: mkPairT_s_12_3.v
+code generation for mkEither2 starts
+Verilog file created: mkEither2.v
+code generation for mkClampState starts
+Verilog file created: mkClampState.v
+code generation for mkVarR starts
+Verilog file created: mkVarR.v
+code generation for mkSignedDivGate starts
+Verilog file created: mkSignedDivGate.v
+code generation for mkSraConst starts
+Verilog file created: mkSraConst.v
+code generation for mkIntParamCat starts
+Verilog file created: mkIntParamCat.v
+code generation for mkIntParamRegCat starts
+Verilog file created: mkIntParamRegCat.v
+code generation for sysReviewRegressionsBSV starts
+Verilog file created: sysReviewRegressionsBSV.v
+All packages are up to date.

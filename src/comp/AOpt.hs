@@ -21,7 +21,7 @@ import qualified Data.Set as S
 import Util(allSame, flattenPairs, makePairs, remOrdDup, integerToBits,
             itos, eqSnd, cmpSnd, nubByFst, map_insertManyWith,
             headOrErr, initOrErr, lastOrErr, unconsOrErr)
-import IntegerUtil(integerSelect)
+import IntegerUtil(integerSelect, sameBitsAtWidth)
 import PPrint
 import IntLit
 import Error(internalError, ErrorHandle)
@@ -40,7 +40,7 @@ import Flags(Flags,
              keepFires,
              optSched,
              optJoinDefs)
-import VModInfo(VArgInfo(..), vArgs)
+import VModInfo(VArgInfo(..), isParam, vArgs)
 import Position(noPosition)
 import FStringCompat(mkFString)
 import Id
@@ -58,6 +58,7 @@ import Debug.Trace
 import IOUtil(progArgs)
 
 import SAT(SATState, initSATState, checkBiImplication, isConstExpr)
+import SizeDomain(ReqDomain, mkReqDomain)
 
 debug :: Bool
 debug = "-trace-aopt" `elem` progArgs
@@ -96,7 +97,9 @@ aOpt errh flags pkg0 | not (optATS flags) =
 -- when optATS is specified
 aOpt errh flags pkg0 = do
     let
-        bflags = flagsToBFlags flags
+        sizeParams = aspkgSizeParams pkg0
+        spset = S.fromList sizeParams
+        bflags = (flagsToBFlags flags) { ao_sizeParams = spset }
 
         keepF = keepFires flags -- F
         optsch = optSched flags -- T
@@ -172,7 +175,8 @@ aOpt errh flags pkg0 = do
     when debug $
       traceM ("trace defs, pre aAndOrDefs: " ++ ppReadable (aspkg_values pkg5))
     let str = "aopt_" ++ ppString (aspkg_name pkg0)
-    ds2 <- optAndOrDefs str errh flags ( aspkg_values pkg5 )
+        sd = mkReqDomain sizeParams (aspkg_size_reqs pkg0)
+    ds2 <- optAndOrDefs str errh flags sd ( aspkg_values pkg5 )
     when debug $
       traceM ("trace defs, post aAndOrDefs (ds2): " ++ ppReadable ds2)
 
@@ -192,7 +196,7 @@ aOpt errh flags pkg0 = do
                    optsch  -- expnond
                    False   -- expcheap
                    pkg6
-        pkg8 = aOptFinalPass flags pkg7
+        pkg8 = aOptFinalPass flags spset pkg7
     --
     return pkg8
 
@@ -206,7 +210,8 @@ data BFlags = BFlags  { ao_ifmux        :: Bool,
                         ao_keepfires    :: Bool,
                         ao_keepMethIO   :: Bool,
                         ao_aggInline    :: Bool,
-                        ao_ifsToPrimPri :: Bool
+                        ao_ifsToPrimPri :: Bool,
+                        ao_sizeParams   :: S.Set AId
                         }
 
 flagsToBFlags :: Flags -> BFlags
@@ -223,7 +228,8 @@ flagsToBFlags flags = BFlags {
                               ao_aggInline    = optAggInline flags, -- T
                               ao_keepfires    = keepFires flags, -- False
                               ao_keepMethIO   = keepFires flags,
-                              ao_ifsToPrimPri = True
+                              ao_ifsToPrimPri = True,
+                              ao_sizeParams   = S.empty
                              }
 
 optFlagsOff :: BFlags -> BFlags
@@ -248,6 +254,7 @@ optExprBFlag = BFlags {
   ,ao_keepfires    = False
   ,ao_keepMethIO   = False
   ,ao_ifsToPrimPri = False
+  ,ao_sizeParams   = S.empty
                              }
 -----
 
@@ -417,7 +424,7 @@ aOptInstDefs bflgs inst =
       return inst {avi_iargs = newArgs}
 
 aOptInstArg :: BFlags -> VArgInfo -> AExpr -> O AExpr
-aOptInstArg bflgs (Param _) =
+aOptInstArg bflgs ai | isParam ai =
     -- We used to do no optimization on parameters, but we should at least
     -- do constant propagation because don't-care values might have been
     -- replaced with constants; we just need to avoid any opts that might
@@ -581,7 +588,8 @@ aExpandDynSel stringOK findFn = mapAExprs expDynSel
              APrim arr_i arr_ty PrimBuildArray elem_es ->
                let idx_ty = ae_type idx_e
                    max_idx = case idx_ty of
-                               ATBit sz -> (2^sz) - 1
+                               ATBit (SizeConst sz) -> (2^sz) - 1
+                               ATBit sz -> internalError ("AOpt.aExpandDynSel: unexpected symbolic index width (rejected in IExpand): " ++ ppReadable sz)
                                _ -> internalError ("aExpandDynSel: idx_ty")
                    -- number of arms is the min of the elems and the max index
                    arms = zip [0..max_idx] elem_es
@@ -690,20 +698,52 @@ aExp bflags etop@(ASDef t aid) =
     do mexpr <- lookupDef aid
        let e = fromMaybe (internalError("AOpt::aExp ADef lookup failed " ++ ppReadable aid)) mexpr
            aggInline = ao_aggInline bflags
+           spset = ao_sizeParams bflags
        return $
          case (aggInline, e ) of
-           (True,  el@(APrim _ _ PrimExtract [ _, (ASInt {} ), (ASInt {} ) ]))
+           (True,  el@(APrim _ ety PrimExtract [ _, h, l ]))
+             | isExactPartSelectIn spset ety h l
                                         -> el
            (True,  el@(AMethValue {} )) -> el
            (True,  el@(ASPort {} ))     -> el
            (True,  el@(ASParam {} ))    -> el
            (True,  el@(ASDef {} ))      -> el
            (_,     el@(ASInt {} ))      -> el
+           (_,     el) | isInlineableParamExpr spset el
+                                        -> el
            (_,     el@(ASStr {} ))      -> el
            -- Do not inline in other cases.
            -- In particular, ATaskValue must stay toplevel,
            -- with the same def name.
            _                            -> etop
+  where
+    isInlineableParamExpr spset el =
+        exprSizeAtMost 32 el &&
+        hasSizeParamExpr spset el &&
+        isConstOrSizeParamExpr spset el &&
+        isOkOp el
+      where
+        exprSizeAtMost :: Int -> AExpr -> Bool
+        exprSizeAtMost limit e0 = go limit [e0]
+          where
+            go n _ | n < 0 = False
+            go _ [] = True
+            go n (e:es) =
+                case e of
+                  APrim _ _ _ args      -> go (n - 1) (args ++ es)
+                  AFunCall _ _ _ _ args -> go (n - 1) (args ++ es)
+                  ATuple _ args         -> go (n - 1) (args ++ es)
+                  ATupleSel _ a _       -> go (n - 1) (a : es)
+                  _                     -> go (n - 1) es
+        isOkOp (APrim _ ty op es)
+            | op `elem` [PrimMul, PrimQuot, PrimRem] =
+                all ((== aSize ty) . aSize) es && all isOkOp es
+            | op == PrimExtract = case es of
+                [src, h, l] -> isExactPartSelectIn spset ty h l && all isOkOp [src, h, l]
+                _           -> False
+            | otherwise = all isOkOp es
+        isOkOp (AFunCall _ _ _ _ es) = all isOkOp es
+        isOkOp _ = True
 
 aExp bflags etop@(ASPort t aid)  = -- port can be constant,  check here
     do me <- lookupDef aid
@@ -770,7 +810,9 @@ aPrim bflags aid t@(ATBit 1) op es
 -- turn if into a mux
 -- (if optIfMux flag is True)
 -- Note: this can inline
-aPrim bflags aid t PrimIf [cnd, x, y]  | ao_ifmux bflags && not (isStringType t) = do
+aPrim bflags aid t PrimIf [cnd, x, y]
+  | ao_ifmux bflags && not (isStringType t) &&
+    not (any (hasSizeParamExpr spset) [cnd, x, y] && all (isConstOrSizeParamExpr spset) [cnd, x, y]) = do
     let muxSize = ao_ifmuxsize bflags
     c' <- mkDefS cnd
     findD <- findDef
@@ -801,16 +843,20 @@ aPrim bflags aid t PrimIf [cnd, x, y]  | ao_ifmux bflags && not (isStringType t)
     let es' = addToMux c' x' ++ addToMux otherCond y'
     when debug2 $ traceM("optIfMux size: " ++ show (length es'))
     aPrim bflags aid t op es'
+  where spset = ao_sizeParams bflags
 
 
 -- fill case expressions or optimize
 -- is
 -- Optimize if the selection is a const, and all arm conditions are const
+-- (only at concrete width, where literal values denote unique bit patterns).
 aPrim _ aid t PrimCase args@(v:d:ces)
-    | (isConst v) && all (isConst . fst) armpairs =
+    | isConcreteBit (aType v) && (isConst v) && all (isConst . fst) armpairs =
         do when debug2 $ traceM ("aPrim PrimCase 1: " ++ ppReadable args )
            return $ fromMaybe d (lookup v armpairs)
     where armpairs = makePairs ces
+          isConcreteBit (ATBit (SizeConst _)) = True
+          isConcreteBit _                     = False
 
 --- fill case expressions
 aPrim _ aid t PrimCase (v:d:ces) =
@@ -828,7 +874,8 @@ aPrim _ aid t PrimCase (v:d:ces) =
 -- whose value was eventually picked
 aPrim _ sel_i sel_ty PrimArrayDynSelect
               args@[APrim arr_i arr_ty PrimBuildArray elem_es,
-                    ASInt _ _ (IntLit { ilValue = idx })] =
+                    ASInt _ (ATBit (SizeConst _)) (IntLit { ilValue = idx })]
+    | idx >= 0 =
     do when debug2 $ traceM ("aPrim PrimDynSelect: " ++ ppReadable args)
        let dflt = if (isStringType sel_ty)
                   then lastOrErr "aPrim: empty array" elem_es
@@ -840,11 +887,11 @@ aPrim _ sel_i sel_ty PrimArrayDynSelect
        return res
 
 -- flatten concatenation
-aPrim _ aid t PrimConcat es = return $ aConcat es
+aPrim bflags aid t PrimConcat es = return $ aConcat (ao_sizeParams bflags) es
 
 -- optimize bitwise ops with constants
 -- (if optBitConst flag is True)
-aPrim bflags aid t@(ATBit n) p exs
+aPrim bflags aid t@(ATBit (SizeConst n)) p exs
     | ao_bitConst bflags &&  bitwise p && any isInt exs = do
     -- trace (ppReadable (APrim _ t p es)) $ return ()
     let mkBit (ASInt _ _ (IntLit { ilValue = i })) =
@@ -867,15 +914,51 @@ aPrim bflags aid dty op [x,y]
       -- let the chips (e.g. -unspecified-to) fall where they may.
       -- | op == PrimEQ3 && any isASAny [x,y] = return aFalse
       | op `elem` [ PrimEQ, PrimEQ3 ]  && all isConst [x,y] =
-          return $ if (x == y) then aTrue else aFalse
+          case (x, y) of
+            (ASInt _ (ATBit sz) (IntLit _ _ vx), ASInt _ (ATBit sz') (IntLit _ _ vy))
+              | sz == sz' ->
+                  case sz of
+                    SizeConst n ->
+                      return $ if sameBitsAtWidth n vx vy then aTrue else aFalse
+                    _ ->
+                      -- Symbolic-width literals keep their mathematical spelling
+                      -- (e.g. -1 vs 1), which can alias at narrow widths (w=1).
+                      return $ if vx == vy then aTrue else aPrimBool aid dty op [x, y]
+            _ | x == y -> return aTrue
+              | isConcreteSize (aSize (aType x)) && isConcreteSize (aSize (aType y)) ->
+                  return aFalse
+              | otherwise -> return $ aPrimBool aid dty op [x, y]
 
 -- extract of a const can be simplified
-aPrim bflags aid dty PrimExtract [e@(ASInt _ _ c), h@(ASInt _ _ hi), l@(ASInt _ _ lo)]  = do
+aPrim bflags aid dty PrimExtract [e@(ASInt _ _ c), h@(ASInt _ _ hi), l@(ASInt _ _ lo)]
+    | isExactPartSelectIn (ao_sizeParams bflags) dty h l = do
     let
         vhi = ilValue hi
         vlo = ilValue lo
-        finalSize = vhi - vlo + 1
-    return (ASInt aid (ATBit finalSize) (truncateInteger (ilValue c) vhi vlo))
+    return (ASInt aid dty (truncateInteger (ilValue c) vhi vlo))
+aPrim _ aid dty PrimExtract [ASAny _ _, _, _] =
+    return (ASAny dty Nothing)
+aPrim _ aid dty PrimExtract [ASInt _ _ (IntLit _ b 0), _, _] =
+    return (ASInt aid dty (IntLit Nothing b 0))
+aPrim bflags aid dty PrimExtract [ASInt _ _ (IntLit _ b (-1)), h, l]
+    | isExactPartSelectIn (ao_sizeParams bflags) dty h l =
+    return (aAllOnesBase aid b (aSize dty))
+aPrim bflags _ dty PrimExtract [e, h, l]
+    | let spset = ao_sizeParams bflags
+    , isExactPartSelectIn spset dty h l
+    , Just 0 <- aExprToSizeExprIn spset l
+    , Just hi <- aExprToSizeExprIn spset h
+    , compareSize (hi + 1) (aSize e) == SizeEQ && aType e == dty =
+    return e
+aPrim bflags aid dty PrimExtract [inner, h2, l2]
+    | let spset = ao_sizeParams bflags
+    , Just (e, hi1, lo1) <- staticSliceIn spset inner
+    , Just (hi2, lo2) <- extractBoundsIn spset h2 l2
+    , ATBit k <- dty
+    , not (isConcreteSize (aSize inner) && isConcreteSize k)
+    , compareSize k (hi2 - lo2 + 1) == SizeEQ
+    , compareSize (hi1 - lo1) hi2 `elem` [SizeEQ, SizeGT] =
+    aPrim bflags aid dty PrimExtract [e, sizeToAExpr (lo1 + hi2), sizeToAExpr (lo1 + lo2)]
 
 -- Always do bool simplification for 1 bit opt!?
 aPrim _ aid t p es = return $ aPrimBool aid t p es
@@ -884,15 +967,15 @@ aPrim _ aid t p es = return $ aPrimBool aid t p es
 -- final pass optimization.
 -- unnest flatten expressions e.g. (A & B) & C  ==>  A & B & C
 -- concats are handled separately, since bits can be merged as well.
-aOptFinalPass :: (AExprs a) => Flags -> a -> a
-aOptFinalPass flags p | optFinalPass flags == False = p
-                     | otherwise = mapAExprs flattenExprs p
+aOptFinalPass :: (AExprs a) => Flags -> S.Set AId -> a -> a
+aOptFinalPass flags _     p | optFinalPass flags == False = p
+aOptFinalPass _     spset p = mapAExprs flattenExprs p
     where flattenExprs :: AExpr -> AExpr
           flattenExprs  (APrim i e op es) | op `elem` communitiveOps =
                                               let es' = mapAExprs flattenExprs es
                                               in APrim i e op (concatMap (unnest op) es')
                                           | op == PrimConcat =
-                                              aConcat (mapAExprs flattenExprs es)
+                                              aConcat spset (mapAExprs flattenExprs es)
                                           | otherwise =
                                               APrim i e op (mapAExprs flattenExprs es)
           flattenExprs   e = e
@@ -1046,7 +1129,7 @@ aFlattenConc cmuxo getf ex = flatConc ex
             APrim _ _ PrimConcat es -> concatMap flatConc es
             _ -> [e]
         flatConc (APrim _ _ PrimConcat es) = concatMap flatConc es
-        flatConc (ASInt _ (ATBit n) (IntLit { ilValue = i })) | cmuxo = integerToAExprs n i
+        flatConc (ASInt _ (ATBit (SizeConst n)) (IntLit { ilValue = i })) | cmuxo = integerToAExprs n i
         flatConc e = [e]
 
 
@@ -1075,7 +1158,7 @@ isASimple _             = False
 -- XXX this doesn't signal back whether we have made a complete case,
 -- XXX so that it can remove the default arm (or add a pragma)
 complete :: AType -> AExpr -> [(AExpr,AExpr)] -> [(AExpr,AExpr)]
-complete t@(ATBit nx) d cepairs =
+complete t@(ATBit (SizeConst nx)) d cepairs =
   let
       -- the maximum number of cases
       maxlen = 2^nx
@@ -1119,6 +1202,9 @@ complete t@(ATBit nx) d cepairs =
      else
          sortedPairs
 
+-- Preserve source order at symbolic widths so arm priority does not change
+-- if literal widths depend on the parameter.
+complete (ATBit _) _ cepairs = cepairs
 complete _ _ _ = internalError( "AOpt::complete" )
 
 rmDupsInCasePairs :: [(AExpr,AExpr)] ->  [(AExpr,AExpr)]
@@ -1259,23 +1345,19 @@ muxOpt bflgs aidx dty op esIn | ao_muxExpand bflgs  = do
     -- replaced with a reference to that signal).
     --
     ess <- mapM (mapM mkDefS) (map (aFlattenConc cmuxo getf) asIn)
+    ess' <- if all (all (isConcreteSize . aSize)) ess
+            then let szs = (remOrdDup . sort . concatMap (scanr (+) 0 . map aSizeInt)) ess
+                 in  return (map (reverse . splitEs 0 szs . reverse) ess)
+            else let real = filter (not . all isASAny) ess
+                     sameSizes es0 es = map aSize es == map aSize es0
+                     anyPieces es0 = [ ASAny (aType e) Nothing | e <- es0 ]
+                 in case real of
+                   [] -> return ess
+                   (es0:rest)
+                     | all (sameSizes es0) rest ->
+                         return [ if all isASAny es then anyPieces es0 else es | es <- ess ]
+                     | otherwise -> mapM (\a -> (:[]) <$> mkDefS a) asIn
     let
-        -- Concatenations are broken apart to mux the separate pieces?
-        -- For Strings, the aSize function returns string size *8 which is bad in this case
-        -- szs represents all the break points for the various c exprs which are concats.
-        -- for each "es" in "ess" (corresponding to the pieces concatenated
-        -- to form the value for one branch),
-        --   * get the size of each piece
-        --   * produce the list of indices for the start of each piece:
-        --     given the lengths [1,2,3] produces [6,5,3,0]
-        -- from these lengths, one ordered list of all indices is made
-        -- (indicating each location where a concat on some branch starts)
-        --
-        szs = (remOrdDup . sort . concatMap (scanr (+) 0 . map aSize)) ess
-        -- XXX need to CSE expressions that are split
-    let
-        -- lists of the concatenated pieces for each branch of the mux
-        ess' = map (reverse . splitEs 0 szs . reverse) ess
          -- to turn mux of concats into a concat of muxes, transpose the
         -- list into lists for each mux containing the same segment from
         -- each value
@@ -1315,7 +1397,7 @@ muxOpt bflgs aidx dty op esIn | ao_muxExpand bflgs  = do
         joinpes (p:e:pes) (p':e':pes') =
             if p == p' then do
                 pes'' <- joinpes pes pes'
-                return (p:(aConcat [e, e']):pes'')
+                return (p:(aConcat (ao_sizeParams bflgs) [e, e']):pes'')
             else
                 Nothing
         joinpes [] [] = return []
@@ -1328,7 +1410,7 @@ muxOpt bflgs aidx dty op esIn | ao_muxExpand bflgs  = do
         aOptMuxSel (APrim aid t p pes) | p == PrimMux || p == PrimPriMux =
                 APrim aid t p (flattenPairs (mapFst aBoolSimp (makePairs pes)))
         aOptMuxSel _ = internalError "aOptMuxSel"
-        result = aConcat (map (aTransAndOrMux . aTransMux . aOptMuxSel) jms)
+        result = aConcat (ao_sizeParams bflgs) (map (aTransAndOrMux . aTransMux . aOptMuxSel) jms)
     --
     when debug2 $ traceM ("muxOpt result:" ++ ppReadable result)
     return result
@@ -1350,7 +1432,7 @@ splitEs :: Integer -> [Integer] -> [AExpr] -> [AExpr]
 splitEs offs (l:ss@(h:_)) (e:es) =
             let
                 -- the size of the next piece
-                s = aSize e
+                s = aSizeInt e
                 -- the distance from the current index to the next index
                 d = h - l
             in
@@ -1386,54 +1468,63 @@ splitEs _ _ _ = []
 -- and will just use the expr in its entirety, with no extraction.)
 -- If any two neighboring exprs in the concat are constants, then join
 -- them into one constant.
-aConcat :: [AExpr] -> AExpr
-aConcat exs =
+aConcat :: S.Set AId -> [AExpr] -> AExpr
+aConcat spset exs =
     let joinPairs :: [AExpr] -> [AExpr]
-        joinPairs ((APrim aid _ PrimExtract
-                        [e,  ASInt _ _ (IntLit _ _ hi), ASInt _ _ (IntLit _ _ lo) ]) :
-                   (APrim aid' _ PrimExtract
-                        [e', ASInt _ _ (IntLit _ _ hi'), ASInt _ _ (IntLit _ _ lo')]) :
-                as) | e == e' && lo == hi' + 1 =
+        joinPairs (e1 : e2 : as)
+            | Just (e, hi, lo) <- staticSliceIn spset e1
+            , Just (e', hi', lo') <- staticSliceIn spset e2
+            , e == e'
+            , compareSize lo (hi' + 1) == SizeEQ =
                         joinPairs (aExtract e hi lo' : as)
-        joinPairs ((ASInt aid (ATBit s) (IntLit _ b i)) : (ASInt aid' (ATBit s') (IntLit _ _ i')) : as) =
+        joinPairs ((ASInt aid (ATBit (SizeConst s)) (IntLit _ b i)) : (ASInt _ (ATBit (SizeConst s')) (IntLit _ _ i')) : as) =
                         -- XXX the literal has no width
-                        joinPairs ((ASInt aid (ATBit (s+s')) (IntLit Nothing b (i*2^s' + i'))) : as)
+                        let u1 = maskToWidth s i
+                            u2 = maskToWidth s' i'
+                        in  joinPairs ((ASInt aid (ATBit (SizeConst (s+s'))) (IntLit Nothing b (u1*2^s' + u2))) : as)
+        joinPairs ((ASInt aid (ATBit s) (IntLit _ b 0)) : (ASInt _ (ATBit s') (IntLit _ _ 0)) : as) =
+                        joinPairs ((ASInt aid (ATBit (s+s')) (IntLit Nothing b 0)) : as)
+        joinPairs ((ASInt aid (ATBit s) (IntLit _ b (-1))) : (ASInt _ (ATBit s') (IntLit _ _ (-1))) : as) =
+                        joinPairs (aAllOnesBase aid b (s+s') : as)
         joinPairs (a:as) = a : joinPairs as
         joinPairs [] = []
         flat (APrim _ _ PrimConcat es) = concatMap flat es
         flat e = [e]
-    in  case joinPairs (concatMap flat exs) of
+        nonZero = filter ((/= SizeConst 0) . aSize) (concatMap flat exs)
+    in  case joinPairs nonZero of
+        []  -> ASInt defaultAId aTZero (ilDec 0)
         [e] -> e
-        es -> APrim defaultAId (ATBit (sum (map aSize es))) PrimConcat es
+        es  -> APrim defaultAId (ATBit (sum (map aSize es))) PrimConcat es
 
 aSelect :: AExpr -> Integer -> Integer -> AExpr
-aSelect (ASAny _ _) _ d = ASAny (ATBit d) Nothing
+aSelect (ASAny _ _) _ d = ASAny (ATBit (SizeConst d)) Nothing
 aSelect (ASInt aid _ (IntLit w b i)) offs d =
-        ASInt aid (ATBit d) (IntLit Nothing b (integerSelect d offs i))
+        ASInt aid (ATBit (SizeConst d)) (IntLit Nothing b (integerSelect d offs i))
 aSelect (APrim aid _ PrimExtract [e, (ASInt _ _ _), ASInt _ _ (IntLit _ _ lo)]) offs d =
-        APrim aid (ATBit d) PrimExtract [e, aNat (offs+d-1+lo), aNat (offs+lo)]
+        APrim aid (ATBit (SizeConst d)) PrimExtract [e, aNat (offs+d-1+lo), aNat (offs+lo)]
 aSelect e0@(APrim aid _ PrimConcat exs) offs dx =
     let (es', offs') = chopL (reverse exs) offs
-                        where chopL (e:es) o | s <= o = chopL es (o-s) where s = aSize e
+                        where chopL (e:es) o | SizeConst s <- aSize e, s <= o = chopL es (o-s)
                               chopL es o = (es, o)
         es'' = chopH es' (dx+offs')
-                        where chopH (e:es) d | d > 0 = e : chopH es (d - aSize e)
+                        where chopH (e:es) d | d > 0, SizeConst s <- aSize e = e : chopH es (d - s)
+                              chopH (e:es) d | d > 0 = e:es
                               chopH _ _ = []
     in  case reverse es'' of
         [] -> internalError ("aSelect PrimConcat " ++ ppReadable (e0, offs, dx))
         [e] -> aSelect e offs' dx
         ses ->        let ce = APrim aid (ATBit (sum (map aSize ses))) PrimConcat ses
-                in APrim aid (ATBit dx) PrimExtract [ce, aNat (offs'+dx-1), aNat offs']
+                in APrim aid (ATBit (SizeConst dx)) PrimExtract [ce, aNat (offs'+dx-1), aNat offs']
 
-aSelect e offs d = APrim defaultAId (ATBit d) PrimExtract [e, aNat (offs+d-1), aNat offs]
+aSelect e offs d = APrim defaultAId (ATBit (SizeConst d)) PrimExtract [e, aNat (offs+d-1), aNat offs]
 
-aExtract :: AExpr -> Integer -> Integer -> AExpr
-aExtract e hi 0 | hi+1 == aSize e = e
+aExtract :: AExpr -> ASize -> ASize -> AExpr
+aExtract e hi 0 | hi + 1 == aSize e = e
 aExtract e hi lo =
         APrim
             defaultAId
-            (ATBit (hi-lo+1))
-            PrimExtract [e, aNat hi, aNat lo]
+            (ATBit (hi - lo + 1))
+            PrimExtract [e, sizeToAExpr hi, sizeToAExpr lo]
 
 ------------
 
@@ -1450,9 +1541,10 @@ aMakeMux aid t op pexs =
     in  APrim aid t op (flattenPairs pexs')
 
 aIf :: AType -> AExpr -> AExpr -> AExpr -> AExpr
-aIf ty c (ASInt _ _ (IntLit _ _ 1)) (ASInt _ _ (IntLit _ _ 0)) = aZeroExt ty c
-aIf ty c (ASInt _ _ (IntLit _ _ 0)) (ASInt _ _ (IntLit _ _ 1)) =
-        aZeroExt ty (aBoolSimp (APrim dummy_id aTBool PrimBNot [c]))
+aIf ty@(ATBit (SizeConst n)) c (ASInt _ _ (IntLit _ _ 1)) (ASInt _ _ (IntLit _ _ 0))
+    | n >= 1 = aZeroExt ty c
+aIf ty@(ATBit (SizeConst n)) c (ASInt _ _ (IntLit _ _ 0)) (ASInt _ _ (IntLit _ _ 1))
+    | n >= 1 = aZeroExt ty (aBoolSimp (APrim dummy_id aTBool PrimBNot [c]))
 aIf ty@(ATBit 1) c t e = aBoolSimp (APrim dummy_id ty PrimIf [c, t, e])
 aIf ty c t e = APrim dummy_id ty PrimIf [c, t, e]
 
@@ -1575,11 +1667,11 @@ type SIO a = StateT SATState IO a
 
 -- This can pass over each ADef and optimize the expression looking
 -- for redundant and or terms
-optAndOrDefs :: String -> ErrorHandle -> Flags -> [ADef] -> IO [ADef]
-optAndOrDefs str errh flags defs | not $ optAndOr flags = return defs
-optAndOrDefs str errh flags defs = do
+optAndOrDefs :: String -> ErrorHandle -> Flags -> ReqDomain -> [ADef] -> IO [ADef]
+optAndOrDefs str errh flags _ defs | not $ optAndOr flags = return defs
+optAndOrDefs str errh flags sd defs = do
   -- soft fail, no defs
-  s <- initSATState str errh flags False [] []
+  s <- initSATState str errh flags False sd [] []
   evalStateT (mapM optAndOrDef defs) s
 
 optAndOrDef :: ADef -> SIO ADef
@@ -1676,31 +1768,33 @@ aOptAPackageLite errh flags apkg =
     --trace ("Defs -- 2: " ++ ppReadable (apkg_local_defs apkg2)) $
     apkgN
   where
+      spset = S.fromList (apkg_size_params apkg)
       -- Expand to inline some defs
       apkg1 = expandAPackage errh apkg
       -- Optimize expressions
-      (ds1) = aOptPackage1 apkg1
+      (ds1) = aOptPackage1 spset apkg1
       apkg2 = apkg1 { apkg_local_defs = ds1 }
       -- remove unused defs
       apkg3 = apkg2  -- XXX ?
       -- final pass (to merge AND/OR operators)
       -- XXX this doesn't do much, though, because we haven't inlined the ops
       -- XXX (see AExpand::isSeriInline)
-      apkgN = aOptFinalPass flags apkg3
+      apkgN = aOptFinalPass flags spset apkg3
 
-aOptPackage1 :: APackage -> ([ADef])
-aOptPackage1 apkg =
-  let optF = do
-        ds <- mapM aOptDefLite (apkg_local_defs apkg)
+aOptPackage1 :: S.Set AId -> APackage -> ([ADef])
+aOptPackage1 spset apkg =
+  let bflags = optExprBFlag { ao_sizeParams = spset }
+      optF = do
+        ds <- mapM (aOptDefLite bflags) (apkg_local_defs apkg)
         return ds
   in evalState optF initOState
 
 
-aOptDefLite :: ADef -> O ADef
-aOptDefLite adef = do
-  e' <- aOptExprLite (adef_expr adef)
+aOptDefLite :: BFlags -> ADef -> O ADef
+aOptDefLite bflags adef = do
+  e' <- aOptExprLite bflags (adef_expr adef)
   return adef { adef_expr = e' }
 
-aOptExprLite ::AExpr -> O AExpr
-aOptExprLite (APrim aid t p es) = aPrim optExprBFlag aid t p es
-aOptExprLite e = return e
+aOptExprLite :: BFlags -> AExpr -> O AExpr
+aOptExprLite bflags (APrim aid t p es) = aPrim bflags aid t p es
+aOptExprLite _      e = return e

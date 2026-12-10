@@ -27,6 +27,7 @@ import Error(internalError, showWarningList, getErrMsgTag, ErrMsg(..),
              ErrorHandle, bsWarning, emptyContext)
 import Id
 import SAT(initSATState, checkEq)
+import SizeDomain(mkReqDomain)
 import VModInfo(VSchedInfo)
 import SchedInfo(SchedInfo(..), MethodConflictInfo(..))
 import AScheduleInfo
@@ -148,7 +149,8 @@ aDumpSchedule errh flags pps prefix pkg aschedinfo = do
    -- (rule or method will never fire)
    --
    let str = "dumpsched_" ++ ppString (apkg_name pkg)
-   sat_state0 <- initSATState str errh flags True ds ss
+       sd = mkReqDomain (apkg_size_params pkg) (apkg_size_reqs pkg)
+   sat_state0 <- initSATState str errh flags True sd ds ss
 
    -- function to fold over a list of pairs of a rule/method Id and
    -- its condition, returning a list of the bad Ids, threading the state

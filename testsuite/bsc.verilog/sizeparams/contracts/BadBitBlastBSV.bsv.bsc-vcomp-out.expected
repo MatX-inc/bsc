@@ -1,0 +1,9 @@
+checking package dependencies
+compiling BadBitBlastBSV.bsv
+code generation for mkBadBitBlast starts
+Error: "BadBitBlastBSV.bsv", line 6, column 8: (G0143)
+  The `bit_blast' attribute on a module is currently not supported with
+  synthesized size parameter `w'.
+  
+  Remove `bit_blast', or remove the synthesize attribute so the module is
+  specialized to concrete port widths.

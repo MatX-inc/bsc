@@ -5,7 +5,6 @@ import ASyntaxUtil
 import Prim
 import Data.List(partition)
 import PPrint
-import IntLit(IntLit(..))
 import qualified Data.Map as M
 import qualified Data.Set as S
 import BackendNamingConventions
@@ -89,9 +88,9 @@ aInlineCReg pkg@(ASPackage { aspkg_state_instances = vs,
                 i = avi_vname avi
 
                 width =
-                    case (avi_iargs avi) of
-                      (ASInt _ _ (IntLit _ _ n) : _) -> n
-                      as -> internalError ("aInlineCReg: " ++ ppReadable as)
+                    case getInstDataWidth avi of
+                      Just n  -> n
+                      Nothing -> internalError ("aInlineCReg: " ++ ppReadable (avi_iargs avi))
 
                 dataTy = ATBit width
 

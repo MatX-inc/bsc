@@ -1,0 +1,127 @@
+# Contract, name-clash, and boundary-diagnostic tests for size-parameterized
+# module synthesis.
+
+# =========================================================================
+# 1. Size parameter name clashes (P0183, P0184, G0107, G0027, G0145)
+# =========================================================================
+
+compile_verilog_fail_error_output BadSizeValClashBSV.bsv P0183
+compile_verilog_fail_error_output BadSizePortClashBSV.bsv P0183
+compile_verilog_fail_error_output BadSizeKwClash.bs P0184
+compile_verilog_fail_error_output BadSizeIfcPortClashBSV.bsv G0107
+compile_verilog_fail_error_output BadSizeNetClash.bs G0027
+
+# Bluesim specialization name clash (<mod>_s_<params> vs user module) in both
+# instantiation orders.
+compile_object_pass SpecNameClashBSV.bsv
+link_objects_fail_error_output {sysClashA.ba mkLeaf.ba mkLeaf_s_8.ba} sysClashA G0145
+link_objects_fail_error_output {sysClashB.ba mkLeaf_s_8.ba mkLeaf.ba} sysClashB G0145
+
+# =========================================================================
+# 2. Numeric contract enforcement (G0140, G0141) and KNum zero-width domain
+# =========================================================================
+
+# Zero-width port/register and TSub propagation.
+compile_verilog_fail_error_output ZeroWidthBad.bs G0140 1 sysZeroPort "" sysZeroPort.bsc-vcomp-out.expected
+compile_verilog_fail_error_output ZeroWidthBad.bs G0140 1 sysSubZero "" sysSubZero.bsc-vcomp-out.expected
+compile_verilog_fail_error_output ZeroWidthBad.bs G0140 1 sysSubOne "" sysSubOne.bsc-vcomp-out.expected
+
+# Literal-fit requirements (including case-arm patterns).
+compile_verilog_fail_error_output LiteralFitBad.bs G0140 1 sysLitTooSmall "" sysLitTooSmall.bsc-vcomp-out.expected
+compile_verilog_fail_error_output LiteralFitBad.bs G0140 1 sysCaseTooSmall "" sysCaseTooSmall.bsc-vcomp-out.expected
+
+# Narrowing valueOf cast (w <= 255 for Bit#(8)).
+compile_verilog_fail_error_output NarrowParamBadBSV.bsv G0140
+
+# Type-operator domain checks (TLog#(0), TDiv#(8, 0)).
+compile_verilog_fail_error_output TypeOpDomainBadBSV.bsv G0140 1 sysLogZero "" sysLogZero.bsc-vcomp-out.expected
+compile_verilog_fail_error_output TypeOpDomainBadBSV.bsv G0140 1 sysDivZero "" sysDivZero.bsc-vcomp-out.expected
+
+# Unsatisfiable contract (proviso requires w >= 300, body requires w <= 255).
+compile_verilog_fail_error_output ImpossibleReqBadBSV.bsv G0141
+
+# Positive: KNum base domain allows w = 0 when all hardware widths are >= 1
+# (e.g. Bit#(TAdd#(w, 1))), and emits no w >= 1 requirement.
+test_c_veri_bsv_modules ZeroWidthAllowedBSV {mkZeroOk}
+compare_compile_output ZeroWidthAllowedBSV.bsv
+compare_verilog_modules {mkZeroOk sysZeroWidthAllowedBSV}
+compare_bluesim_link_output sysZeroWidthAllowedBSV
+elaborate_verilog_defaults_pass mkZeroOk
+
+# =========================================================================
+# 3. Structural elaboration decisions (G0142) and unsupported constructs
+#    (G0143, G0144)
+# =========================================================================
+
+compile_verilog_fail_error_output BadVecOfRegBSV.bsv G0142
+compile_verilog_fail_error_output BadVecDynIdxBSV.bsv G0143
+compile_verilog_fail_error_output BadBitBlastBSV.bsv G0143
+compile_verilog_fail_error_output BadSynthesizePassBSV.bsv G0143 1 "" "-synthesize"
+compile_verilog_fail_error_output BadBdpiDpiBSV.bsv G0143 1 "" "-use-dpi"
+compile_verilog_fail_error_output BadForeignVerilogFn.bs G0143
+
+compile_verilog_pass_warning WarnDumpSkippedBSV.bsv G0144 2 "" "-ddumpLambdaCalculus -ddumpSAL"
+compare_compile_output WarnDumpSkippedBSV.bsv
+compare_verilog mkWarnDump.v
+
+# =========================================================================
+# 4. Additional contract, diagnostic, and stale-.ba regressions
+# =========================================================================
+
+# Polymorphic parent G0140 contradiction preserving leaf origin position.
+compile_verilog_fail_error_output BadParContradictBSV.bsv G0140
+
+# Non-parameterized post-elab G0141 ("Module", not "Size-parameterized module").
+compile_verilog_fail_error_output BadConcSubBSV.bsv G0141
+
+# Dynamic array update with symbolic index width and symbolic-length Vector select.
+compile_verilog_fail_error_output BadVecDynUpdBSV.bsv G0143
+compile_verilog_fail_error_output BadVecSymLenIdxBSV.bsv G0143
+
+# Action and ActionValue polymorphic BDPI at symbolic width under -use-dpi.
+compile_verilog_fail_error_output BadBdpiActionDpiBSV.bsv G0143 2 "" "-use-dpi"
+
+# Classic invalid Verilog identifier for size param (P0185) and Classic G0142 wording.
+compile_verilog_fail_error_output BadClassicSizeIdent.bs P0185
+compile_verilog_fail_error_output BadClassicCmp.bs G0142
+
+# Diagnostic edge cases (phantom arg, symbolic Vector of subinterfaces, Bits proviso,
+# negative UInt literal, runtime Integer div, dynamic messageM -> G0013, non-linear proviso).
+compile_verilog_fail_error_output ReviewDiagEdgesBSV.bsv T0043 1 mkBadPhantomArg "" mkBadPhantomArg.bsc-vcomp-out.expected
+compile_verilog_fail_error_output ReviewDiagEdgesBSV.bsv T0043 1 mkBadSymVecIfc "" mkBadSymVecIfc.bsc-vcomp-out.expected
+compile_verilog_fail_error_output ReviewDiagEdgesBSV.bsv T0043 1 mkBadBitsProviso "" mkBadBitsProviso.bsc-vcomp-out.expected
+compile_verilog_fail_error_output ReviewDiagEdgesBSV.bsv T0051 1 mkBadNegUInt "" mkBadNegUInt.bsc-vcomp-out.expected
+compile_verilog_fail_error_output ReviewDiagEdgesBSV.bsv G0142 1 mkBadSymDiv "" mkBadSymDiv.bsc-vcomp-out.expected
+compile_verilog_fail_error_output ReviewDiagEdgesBSV.bsv G0013 1 mkBadDynMsg "" mkBadDynMsg.bsc-vcomp-out.expected
+compile_verilog_fail_error_output BadNonLinProvBSV.bsv T0079
+
+# Bluesim relink G0140 re-check and stale-.ba missing/extra param ESizeParamMismatch.
+if { $ctest == 1 } {
+    copy StaleBaChildV1.bsv.keep StaleBaChild.bsv
+    compile_object_pass StaleBaChild.bsv
+    compile_object_pass StaleBaParent.bsv
+
+    foreach variant {Strict Missing Extra} {
+        erase StaleBaChild.bo
+        erase mkStaleChild.ba
+        copy StaleBaChild${variant}.bsv.keep StaleBaChild.bsv
+        compile_object_pass StaleBaChild.bsv
+        link_objects_fail_error_output {sysStaleBaParent.ba mkStaleChild.ba} sysStaleBaParent G0140 sysStaleBaParent_${variant}.bsc-ccomp-out.expected
+    }
+    erase StaleBaChild.bsv
+}
+
+# 64-bit intermediate width overflow, formal [63:0] parameter upper bound,
+# symbolic zero-width parameter argument (G0141), bounded TLog domain
+# preservation, TExp upper limit, and half-static dynamic extract bounds.
+compile_verilog_fail_error_output BadOverflow64BSV.bsv G0140 1 sysBadMul64 "" sysBadMul64.bsc-vcomp-out.expected
+compile_verilog_fail_error_output BadOverflow64BSV.bsv G0140 1 sysBadFormal64 "" sysBadFormal64.bsc-vcomp-out.expected
+compile_verilog_fail_error_output BadOverflow64BSV.bsv G0141 1 mkBadSymZeroParam "" mkBadSymZeroParam.bsc-vcomp-out.expected
+compile_verilog_fail_error_output BadOverflow64BSV.bsv G0140 1 sysBadBoundedLog "" sysBadBoundedLog.bsc-vcomp-out.expected
+compile_verilog_fail_error_output BadOverflow64BSV.bsv G0140 1 sysBadTExp64 "" sysBadTExp64.bsc-vcomp-out.expected
+compile_verilog_fail_error_output BadOverflow64BSV.bsv G0140 1 sysBadHalfDynHi "" sysBadHalfDynHi.bsc-vcomp-out.expected
+compile_verilog_fail_error_output BadOverflow64BSV.bsv G0140 1 sysBadHalfDynLo "" sysBadHalfDynLo.bsc-vcomp-out.expected
+
+# Uninitialized compound symbolic-width values (UInt#(w), Maybe#(Bit#(w))) -> G0028.
+compile_verilog_fail_error BadUninitCompoundBSV.bsv G0028 1 mkBadUninitUInt
+compile_verilog_fail_error BadUninitCompoundBSV.bsv G0028 1 mkBadUninitMaybe

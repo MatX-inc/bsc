@@ -1,0 +1,16 @@
+checking package dependencies
+compiling ZeroWidthBad.bs
+code generation for mkLeaf starts
+Verilog file created: mkLeaf.v
+code generation for mkSubOuter starts
+Verilog file created: mkSubOuter.v
+code generation for sysSubZero starts
+Error: "ZeroWidthBad.bs", line 33, column 4: (G0140)
+  Instantiation of size-parameterized module `mkSubOuter' violates numeric
+  requirement `w >= 2' (required by submodule mkLeaf (signal width must be at
+  least 1 bit)).
+  
+    Evaluated w = 0, which is less than 2.
+    Requirement originated at "ZeroWidthBad.bs", line 7, column 0.
+  During elaboration of `u' at "ZeroWidthBad.bs", line 33, column 4.
+  During elaboration of `sysSubZero' at "ZeroWidthBad.bs", line 30, column 0.

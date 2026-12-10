@@ -36,7 +36,9 @@ aDropUndet errh flags apkg =
     let defmap = M.fromList $
                    map (\d -> (adef_objid d, adef_expr d)) $
                      apkg_local_defs apkg
-    in  mapAExprs (fixUndet errh flags defmap) apkg
+        apkg' = mapAExprs (fixUndet errh flags defmap) apkg
+        fixed_unspec = if optUndet flags then Nothing else Just (unSpecTo flags)
+    in  apkg' { apkg_unspec_to = fixed_unspec }
 
 
 fixUndet :: ErrorHandle -> Flags -> M.Map AId AExpr -> AExpr -> AExpr
@@ -77,17 +79,24 @@ fixUndet errh flags defmap = g
 
 mkUnspec :: ErrorHandle -> String -> AType -> AExpr
 mkUnspec errh tgt t =
-    let sz = aSize t
-        val = case tgt of
-                "0" -> 0
-                "1" -> (2^sz) -1
-                "A" -> aaaa sz
-                _   -> -- this situation should have been rejected when
-                       -- we checked command-line flags
-                       bsErrorUnsafe errh
-                           [(noPosition, ENoOptUndetNoXZ tgt)]
-    in
-        ASInt defaultAId t (ilHex val)
+    case aSize t of
+      SizeConst sz ->
+        let val = case tgt of
+                    "0" -> 0
+                    "1" -> (2^sz) -1
+                    "A" -> aaaa sz
+                    _   -> -- this situation should have been rejected when
+                           -- we checked command-line flags
+                           bsErrorUnsafe errh
+                               [(noPosition, ENoOptUndetNoXZ tgt)]
+        in  ASInt defaultAId t (ilHex val)
+      _ ->
+        case tgt of
+          "0" -> ASInt defaultAId t (ilHex 0)
+          "1" -> ASInt defaultAId t (ilHex (-1))
+          "A" -> ASAny t Nothing
+          _   -> bsErrorUnsafe errh
+                     [(noPosition, ENoOptUndetNoXZ tgt)]
 
 
 canFixUndet :: Flags -> M.Map AId Bool -> AExpr -> Bool

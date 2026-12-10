@@ -1,0 +1,46 @@
+package ZeroWidthBad(Ifc(..), mkLeaf, mkSubOuter, sysZeroPort, sysSubZero, sysSubOne) where
+
+interface Ifc w =
+    get :: Bit w
+
+{-# verilog mkLeaf #-}
+mkLeaf :: Module (Ifc w)
+mkLeaf =
+  module
+    interface
+      get = 0
+
+{-# verilog mkSubOuter #-}
+mkSubOuter :: Module (Ifc w)
+mkSubOuter =
+  module
+    inner :: Ifc (TSub w 1) <- mkLeaf
+    interface
+      get = 0
+
+sysZeroPort :: Module Empty
+sysZeroPort =
+  module
+    u :: Ifc 0 <- mkLeaf
+    rules
+      "r": when True ==> do
+             $display "%h" u.get
+             $finish 0
+
+sysSubZero :: Module Empty
+sysSubZero =
+  module
+    u :: Ifc 0 <- mkSubOuter
+    rules
+      "r": when True ==> do
+             $display "%h" u.get
+             $finish 0
+
+sysSubOne :: Module Empty
+sysSubOne =
+  module
+    u :: Ifc 1 <- mkSubOuter
+    rules
+      "r": when True ==> do
+             $display "%h" u.get
+             $finish 0

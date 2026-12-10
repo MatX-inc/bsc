@@ -1,0 +1,12 @@
+checking package dependencies
+compiling ReviewDiagEdgesBSV.bsv
+code generation for mkBadDynMsg starts
+Error: "ReviewDiagEdgesBSV.bsv", line 55, column 20: (G0013)
+  Compile time expression did not evaluate:
+  Type: Prelude.Position__
+  PrimIf ·Prelude.Position__ (PrimEQ ·w (.Prelude.read ·w r) 0) _ _
+
+  During elaboration of `messageM' at "ReviewDiagEdgesBSV.bsv", line 55,
+  column 4.
+  During elaboration of `mkBadDynMsg' at "ReviewDiagEdgesBSV.bsv", line 52,
+  column 8.

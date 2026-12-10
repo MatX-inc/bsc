@@ -50,6 +50,8 @@ module ISyntax(
         ftVars,
         aVars,
         mkNumConT,
+        iTypeDiff,
+        iTypeSubNonNeg,
         showTypeless,
         showTypelessRules,
         getIExprPosition,
@@ -75,7 +77,7 @@ module ISyntax(
         getInoutClock,
         getInoutReset,
         getWireInfo,
-        isIConInt, isIConReal, isIConParam,
+        isIConInt, isIConReal, isIConParam, isIConSize,
         IATFCache, mergeIATFCaches
         ) where
 
@@ -113,6 +115,7 @@ import Error(internalError, EMsg, ErrMsg(..))
 import PFPrint
 import IStateLoc(IStateLoc)
 import IType
+import ASize(ASize, SizeReq, SizeFact)
 
 -- ============================================================
 -- IPackage, IModule
@@ -167,7 +170,11 @@ data IModule a
                 imod_interface :: [IEFace a],           -- package interface
                 imod_ffcallNo :: Int,                    -- next available unique ffcalNo
                 -- comments on submodule instantiations
-                imod_instance_comments :: [(Id, [String])]
+                imod_instance_comments :: [(Id, [String])],
+                -- numeric size parameter requirements accumulated during elaboration
+                imod_size_reqs :: [SizeReq],
+                -- immutable numeric proviso facts carried from elaboration
+                imod_size_facts :: [SizeFact]
           }
          deriving (Show)
 
@@ -188,7 +195,7 @@ data IAbstractInput =
         -- clock osc and maybe gate
         IAI_Clock Id (Maybe Id) |
         IAI_Reset Id |
-        IAI_Inout Id Integer
+        IAI_Inout Id IType
         -- room to add other types here, like:
         --   IAI_Struct [(Id, IType)]
     deriving (Eq, Show)
@@ -229,6 +236,7 @@ data IStateVar a = IStateVar {
     isv_uid :: Int,               -- unique number
     isv_vmi :: VModInfo,          -- foreign module info
     isv_iargs :: [IExpr a],       -- params + arguments
+    isv_size_args :: [(VName, ASize)], -- exact SizeParam arguments
     isv_type :: IType,            -- type of the svar (like "Prelude.VReg")
     -- The next list corresponds to vFields in the VModInfo, but cannot be
     -- stored there, because VModInfo is created before types are known:
@@ -851,6 +859,10 @@ data IConInfo a =
         | ICPosition { iConType :: IType, iPosition :: [Position] }
         | ICType { iConType :: IType, iType :: IType }
         | ICPred { iConType :: IType, iPred :: Pred a }
+        -- symbolic integer expression over numeric type parameters
+        -- (created by PrimValueOf and symbolic integer ops in IExpand;
+        -- never serialized to .bo files)
+        | ICSize { iConType :: IType, iSizeVal :: !ASize }
         deriving (Show)
 
 ordC :: IConInfo a -> Int
@@ -889,6 +901,7 @@ ordC (ICPred { }) = 31
 ordC (ICMethod { }) = 32
 ordC (ICLazyPack { }) = 33
 ordC (ICLazyUnpack { }) = 34
+ordC (ICSize { }) = 35
 
 instance Eq (IConInfo a) where
     x == y  =  cmpC x y == EQ
@@ -906,7 +919,7 @@ cmpC c1 c2 =
         case c1 of
         ICDef { } -> EQ
         ICPrim { } -> EQ
-        ICForeign { } -> compare (fcallNo c1) (fcallNo c2)
+        ICForeign { iConType = t1 } -> compare (fcallNo c1, t1) (fcallNo c2, iConType c2)
         -- XXX ICCon should check conNo and numCon instead of relying
         -- on the identifier equality from ICon
         ICCon { iConType = t1 } -> compare t1 (iConType c2)
@@ -929,7 +942,7 @@ cmpC c1 c2 =
         ICValue { } -> EQ
         ICMethArg { } -> EQ
         ICModPort { } -> EQ
-        ICModParam { } -> EQ
+        ICModParam { iConType = t1 } -> compare t1 (iConType c2)
         ICIFace { ifcTyId = ti1, ifcIds = is1 } -> compare (ti1, is1) (ifcTyId c2, ifcIds c2)
         ICRuleAssert { iAsserts = asserts } -> compare asserts (iAsserts c2)
         ICSchedPragmas { iPragmas = pragmas } -> compare pragmas (iPragmas c2)
@@ -958,8 +971,9 @@ cmpC c1 c2 =
         ICPosition { iPosition = p1 } -> compare p1 (iPosition c2)
         ICType {iType = t1 } -> compare t1 (iType c2)
         ICPred {iPred = p1 } -> compare p1 (iPred c2)
+        ICSize {iConType = t1, iSizeVal = s1} -> compare (t1, s1) (iConType c2, iSizeVal c2)
 
-isIConInt, isIConReal, isIConParam :: IExpr a -> Bool
+isIConInt, isIConReal, isIConParam, isIConSize :: IExpr a -> Bool
 isIConInt (ICon _ (ICInt { })) = True
 isIConInt _ = False
 
@@ -968,6 +982,9 @@ isIConReal _ = False
 
 isIConParam (ICon _ (ICModParam { })) = True
 isIConParam _ = False
+
+isIConSize (ICon _ (ICSize { })) = True
+isIConSize _ = False
 
 -- ============================================================
 -- value/type substitution, free value/type variables
@@ -1047,7 +1064,7 @@ instance PPrint (IPackage a) where
   where sep a b c = b $+$ a $+$ c
 
 instance PPrint (IModule a) where
- pPrint d p (IModule mi fmod be wi ps ks as clks rsts vs pts ds rs ifc ffcalNo cmap) =
+ pPrint d p (IModule mi fmod be wi ps ks as clks rsts vs pts ds rs ifc ffcalNo cmap sreqs _sd) =
         (text "IModule" <+> ppId d mi <> if fmod then text " -- function" else text "") $+$
         (case be of
              Nothing -> empty
@@ -1058,6 +1075,9 @@ instance PPrint (IModule a) where
         foldr (($+$) . pPrint d 0) (text "") ps $+$
         text "-- imod parameters" $+$
         foldr (($+$) . ppMV d) (text "") ks $+$
+        (if null sreqs then empty
+         else text "-- imod size requirements" $+$
+              foldr (($+$) . pPrint d 0) (text "") sreqs) $+$
         text "-- imod args" $+$
         foldr (($+$) . pPrint d 0) (text "") as $+$
         text "-- imod clock domains" $+$
@@ -1120,7 +1140,7 @@ instance PPrint IAbstractInput where
         text "inout {" <+> pPrint d 0 r <> text"[" <> pPrint d 0 n <> text"]" <+> text "}"
 
 instance PPrint (IStateVar a) where
-    pPrint d p sv@(IStateVar _ _ _ vi xs t _ _ _ _) =
+    pPrint d p sv@(IStateVar _ _ _ vi xs _sargs t _ _ _ _) =
         let ps = [e | (i,e) <- zip (vArgs vi) xs, isParam i]
             as = [(v,e) | (Port (v,_) _ _, e) <- zip (vArgs vi) xs]
             ppPortConnection (VName s,e) =
@@ -1211,6 +1231,8 @@ instance PPrint (IExpr a) where
     pPrint d p (ICon _ (ICChar _ c)) = text (show c)
     pPrint d@PDDebug p (ICon _ (ICInt { iConType = t, iVal = i })) = pPrint d p i <> text "::" <> pPrint d maxPrec t
     pPrint d p (ICon _ (ICInt { iConType = t, iVal = i })) = pPrint d p i
+    pPrint d@PDDebug p (ICon _ (ICSize { iConType = t, iSizeVal = s })) = pPrint d p s <> text "::" <> pPrint d maxPrec t
+    pPrint d p (ICon _ (ICSize { iSizeVal = s })) = pPrint d p s
     pPrint d p (ICon _ (ICReal { iConType = t, iReal = r })) = pPrint d p r
     pPrint d@PDDebug p (ICon i ict) = ppId d i <> text "::" <> pPrint d maxPrec (iConType ict)
     pPrint d p ict@(ICon i (ICForeign {fcallNo = (Just n)})) = ppId d i <> text ("#" ++ show n)
@@ -1224,8 +1246,8 @@ instance NFData (IPackage a) where
     rnf (IPackage i lps ps ds atfCache) = rnf5 i ps lps ds atfCache
 
 instance NFData (IModule a) where
-    rnf (IModule x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16) =
-        rnf16 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16
+    rnf (IModule x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18) =
+        rnf17 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 `seq` rnf x18
 
 instance NFData (IEFace a) where
     rnf (IEFace x1 x2 x3 x4 x5 x6) = rnf6 x1 x2 x3 x4 x5 x6
@@ -1286,6 +1308,7 @@ instance NFData (IConInfo a) where
     rnf (ICPosition x1 x2) = rnf2 x1 x2
     rnf (ICType x1 x2) = rnf2 x1 x2
     rnf (ICPred x1 x2) = rnf2 x1 x2
+    rnf (ICSize x1 x2) = rnf2 x1 x2
 
 instance NFData (IStateVar a) where
     rnf x = (x==x) `seq` ()                -- XXX (does not evaluate IStateVar components)
@@ -1468,9 +1491,10 @@ showTypelessCI (ICLazyArray {iConType = t, iArray = arr}) = "(ICLazyArray _ " ++
 showTypelessCI (ICPosition {iConType = t, iPosition = pos}) = "(ICPosition _ " ++ (show pos) ++ ")"
 showTypelessCI (ICType {iType = t}) = "(ICType _ " ++ (show t) ++ ")"
 showTypelessCI (ICPred {iPred = p}) = "(ICPred _ " ++ (show p) ++ ")"
+showTypelessCI (ICSize {iSizeVal = s}) = "(ICSize _ " ++ (show s) ++ ")"
 
 showTypelessStateVar :: IStateVar a -> String
-showTypelessStateVar (IStateVar b ui i v es ts mts ncs nrs l) =
+showTypelessStateVar (IStateVar b ui i v es _sargs ts mts ncs nrs l) =
     "(IStateVar " ++ (show b) ++ " "
     ++ (show i)
     ++ " <vmodinfo> "

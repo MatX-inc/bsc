@@ -1,0 +1,12 @@
+package BadSizeNetClash(mkBadSizeNetClash) where
+
+interface Ifc w =
+    get :: Bit w
+
+{-# verilog mkBadSizeNetClash #-}
+mkBadSizeNetClash :: (Add 1 _w w) => Module (Ifc w)
+mkBadSizeNetClash =
+  module
+    w :: Reg (Bit w) <- mkReg 0
+    interface
+      get = w

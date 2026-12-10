@@ -1,0 +1,48 @@
+package LiteralFitBad(Ifc(..), mkLitLeaf, mkCaseLeaf, sysLitTooSmall, sysCaseTooSmall) where
+
+interface Ifc w =
+    get  :: Bit w
+    set  :: Bit w -> Action
+    tag  :: Bit 8
+
+{-# verilog mkLitLeaf #-}
+mkLitLeaf :: (Add 1 _w w) => Module (Ifc w)
+mkLitLeaf =
+  module
+    r :: Reg (Bit w) <- mkReg 6
+    interface
+      get = 5
+      set v = r := v
+      tag = 0
+
+{-# verilog mkCaseLeaf #-}
+mkCaseLeaf :: (Add 1 _w w) => Module (Ifc w)
+mkCaseLeaf =
+  module
+    r :: Reg (Bit w) <- mkReg 0
+    interface
+      get = r
+      set v = r := v
+      tag = case r of
+              0 -> 0x10
+              1 -> 0x11
+              2 -> 0x12
+              _ -> 0xFF
+
+sysLitTooSmall :: Module Empty
+sysLitTooSmall =
+  module
+    u :: Ifc 2 <- mkLitLeaf
+    rules
+      "r": when True ==> do
+             $display "%h" u.get
+             $finish 0
+
+sysCaseTooSmall :: Module Empty
+sysCaseTooSmall =
+  module
+    u :: Ifc 1 <- mkCaseLeaf
+    rules
+      "r": when True ==> do
+             $display "%h" u.tag
+             $finish 0

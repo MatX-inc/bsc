@@ -11,7 +11,7 @@ import System.FilePath(takeDirectory)
 import System.IO(hFlush, stdout, hPutStr, stderr, hGetContents, hClose, hSetBuffering, BufferMode(LineBuffering))
 import System.IO(hSetEncoding, utf8)
 import System.Posix.Files(fileMode,  unionFileModes, ownerExecuteMode, groupExecuteMode, setFileMode, getFileStatus, fileAccess)
-import System.Directory(getDirectoryContents, doesFileExist, getCurrentDirectory)
+import System.Directory(getDirectoryContents, doesFileExist, getCurrentDirectory, removeFile)
 import System.Time(getClockTime, ClockTime(TOD)) -- XXX: from old-time package
 import Data.Char(isSpace, toLower, ord)
 import Data.List(intersect, nub, partition, intersperse, sort,
@@ -27,6 +27,9 @@ import Control.Concurrent.MVar(newEmptyMVar, putMVar, takeMVar)
 import qualified Control.Exception as CE
 import qualified Data.Map as M
 import qualified Data.Set as S
+import qualified Data.Text.Lazy as TL
+import qualified Data.Text.Lazy.Encoding as TLE
+import qualified Data.ByteString.Lazy as BL
 
 import ListMap(lookupWithDefault)
 import SCC(scc)
@@ -44,8 +47,9 @@ import FileNameUtil(baseName, hasDotSuf, dropSuf, dirName, mangleFileName, remap
                     objSuffix, useSuffix,
                     genFileName, createEncodedFullFilePath,
                     getFullFilePath, getRelativeFilePath)
-import FileIOUtil(writeFileCatch, readFileMaybe, removeFileCatch,
-                  readFilePath)
+import FileIOUtil(writeFileCatch, writeFileAtomicCatch, readFileMaybe,
+                  readBinaryFileMaybe, removeFileCatch, readFilePath,
+                  sameContentIgnoringHeaderTimestamp)
 import TopUtils
 import SystemCheck(doSystemCheck)
 import BuildSystem
@@ -78,12 +82,14 @@ import CVPrint
 import Id
 import Backend
 import Pragma
-import VModInfo(VPathInfo, VPort)
+import VModInfo(VPathInfo, VPort, VWireInfo(..), VArgInfo(..), VName(..))
 import Deriving(derive)
 import SymTab
 import MakeSymTab(mkSymTab, mkSymTabWithWarnings, cConvInst,
-                  getPackagesUsedInTypes)
-import TypeCheck(cCtxReduceIO, cTypeCheck, mergeCATFCaches)
+                  getPackagesUsedInTypes, convCQType)
+import Pred(Qual(..))
+import Subst(tv)
+import TypeCheck(cCtxReduceIO, cCtxReduceWrapperIO, cTypeCheck, cTypeCheckWrapper, mergeCATFCaches)
 import PoisonUtils(mkPoisonedCDefn)
 import GenSign(genUserSign, genEverythingSign)
 import Simplify(simplify)
@@ -99,7 +105,7 @@ import ISyntaxCheck(tCheckIPackage, tCheckIModule)
 import ISimplify(iSimplify)
 import BinUtil(BinMap, HashMap, readImports, replaceImportedSignatures)
 import GenBin(genBinFile)
-import GenWrap(genWrap, WrapInfo(..))
+import GenWrap(genWrap, checkGenWrapPostDerive, WrapInfo(..))
 import GenFuncWrap(genFuncWrap, addFuncWrap)
 import GenForeign(genForeign)
 import IExpand(iExpand)
@@ -114,6 +120,7 @@ import ASyntax(APackage(..), ASPackage(..),
 import ASyntaxUtil(getForeignCallNames)
 import ACheck(aMCheck, aSMCheck, aSignalCheck, aSMethCheck)
 import AConv(aConv)
+import SizeParamSupport(chkSizeParamSupport)
 import IDropRules(iDropRules)
 import ARankMethCalls(aRankMethCalls)
 import AState(aState)
@@ -410,6 +417,7 @@ compilePackage
     start flags DFsympostderiving
     symt11 <- mkSymTab errh mder
     t <- dump errh flags t DFsympostderiving dumpnames symt11
+    when generating $ checkGenWrapPostDerive errh flags symt11 gens
 
     -- Extract packages used in type constructors from the parsed package
     -- (before any transformations that might expand synonyms or change types)
@@ -738,7 +746,11 @@ genModule
 
     -- "run" it
     start flags DFexpanded
-    imod0 <- iExpand errh flags symt alldefs atf_cache fwrapper pps def
+    let orig_size_order =
+            case convCQType symt (orig_cqt wi) of
+              Right (_ :=> orig_t) -> [ v | TyVar v _ KNum <- tv orig_t ]
+              Left _               -> []
+    imod0 <- iExpand errh flags symt alldefs atf_cache fwrapper pps orig_size_order def
     iMCheck flags symt imod0 "expanded"
     t <- dump errh flags t DFexpanded dumpnames imod0
     when (showIESyntax flags) (putStrLnF (show imod0))
@@ -813,6 +825,8 @@ genModule
     start flags DFATS
     amod <- aConv errh pps flags imod_drop
     aCheck flags amod "ATS"
+    let spErrs = chkSizeParamSupport flags pps amod
+    when (not (null spErrs)) $ bsError errh spErrs
     t <- dump errh flags t DFATS dumpnames amod
     amod == amod `seq` return ()
     t <- if (isJust $ lookup DFATSexpand $ dumps flags)
@@ -958,8 +972,11 @@ genModule
     -- the amod doesn't change beyond this point
     let amod_final = amod_no_undet
 
-    -- save wireinfo
-    let wireinfo = apkg_external_wires amod_final
+    -- save wireinfo (including synthesized size parameters and their requirements for the wrapper's CmoduleVerilog)
+    let raw_wireinfo = apkg_external_wires amod_final
+        size_param_wargs = [ SizeParam (VName (getIdBaseString p)) | p <- apkg_size_params amod_final ]
+        wireinfo = raw_wireinfo { wArgs = size_param_wargs ++ wArgs raw_wireinfo
+                                , wSizeReqs = apkg_size_reqs amod_final }
     let fieldinfo = getAPackageFieldInfos amod_final
 
     blurb <- mkGenFileHeader flags
@@ -1340,6 +1357,23 @@ genModuleC errh flags dumpnames time0 toplevel abis =
        sim_system <- simExpand errh flags toplevel abis
        time <- dump errh flags time0 DFsimExpand dumpnames sim_system
 
+       -- When invoked in -c mode on an uninstantiated size-parameterized
+       -- template .ba, simExpand returns an empty package map; skip codegen
+       -- because concrete specializations are generated when linking the
+       -- enclosing design.
+       if (M.null (ssys_packages sim_system))
+       then return (time, [], [], time)
+       else genModuleC' errh flags dumpnames time prefix sim_system
+
+genModuleC' :: ErrorHandle
+            -> Flags
+            -> DumpNames
+            -> TimeInfo
+            -> String
+            -> SimSystem
+            -> IO (TimeInfo, [String], [String], TimeInfo)
+genModuleC' errh flags dumpnames time prefix sim_system =
+    do
        -- extract file dependency structure and determine if any
        -- existing bluesim packages can reuse existing object files
        -- (in -c mode, all files are always regenerated)
@@ -1375,7 +1409,7 @@ genModuleC errh flags dumpnames time0 toplevel abis =
 
        blurb <- mkGenFileHeader flags
        let mkEncodedName s = genFileName mkNameWithoutSuffix (cdir flags) prefix s
-           -- write CCSyntax to file and return the relative file name
+           -- write CCSyntax to file atomically and return the relative file name
            writeFileC :: String -> String -> IO String
            writeFileC name file = do
              t_start <- getNow
@@ -1383,7 +1417,26 @@ genModuleC errh flags dumpnames time0 toplevel abis =
              encoded_name <- mkEncodedName name
              let full_name = getFullFilePath encoded_name
                  rel_name = getRelativeFilePath encoded_name
-             writeFileCatch errh full_name ((commentC blurb) ++ file)
+                 content = (commentC blurb) ++ file
+                 contentBS = BL.toStrict (TLE.encodeUtf8 (TL.pack content))
+                 ignoreIO :: CE.IOException -> IO ()
+                 ignoreIO _ = return ()
+             mOldBS <- readBinaryFileMaybe full_name
+             let unchanged =
+                   case mOldBS of
+                     Just oldBS -> sameContentIgnoringHeaderTimestamp oldBS contentBS
+                     Nothing    -> False
+             -- In -c mode, skip rewriting files whose contents are unchanged
+             -- (apart from the header timestamp) so shared specializations
+             -- keep their timestamps and compiled .o files.
+             unless (unchanged && blockCodegen flags) $
+               writeFileAtomicCatch errh full_name content
+             -- Whenever codegen changes a .h or .cxx file, remove any companion
+             -- .o so a subsequent link cannot reuse a stale object written in
+             -- the same second.
+             when (not unchanged && (hasDotSuf hSuffix full_name || hasDotSuf cxxSuffix full_name)) $ do
+               let o_name = dropSuf full_name ++ "." ++ objSuffix
+               CE.catch (removeFile o_name) ignoreIO
              _<- dumpStr errh flags t_start DFwriteC dumpnames name
              return rel_name
 
@@ -2322,11 +2375,20 @@ compileCDefToIDef errh flags dumpnames symt ipkg def =
     t <- getNow
 
     start flags DFwrapper_ctxreduce
-    (cpkg_ctx, _, _) <- cCtxReduceIO errh flags symt cpkg0
+    (cpkg_ctx0, _, _) <- cCtxReduceWrapperIO errh flags symt cpkg0
+    -- The wrapper's top-level CQType was already context-reduced once in
+    -- GenWrap.getDef (matching the SymTab entry). Restore it so the second
+    -- cCtxReduceIO pass (needed for the wrapper body) does not reverse the
+    -- predicate list and alter dictionary/type-variable ordering in tiExpl.
+    let cpkg_ctx = case (def, cpkg_ctx0) of
+                     (CValueSign (CDef _ orig_cqt _),
+                      CPackage nm exps imps sigs fixs [CValueSign (CDef i _ cs)] incs) ->
+                         CPackage nm exps imps sigs fixs [CValueSign (CDef i orig_cqt cs)] incs
+                     _ -> cpkg_ctx0
     t <- dump errh flags t DFwrapper_ctxreduce dumpnames cpkg_ctx
 
     start flags DFwrapper_typecheck
-    (cpkg_chk, tcErrors, _usedPkgs, _wrapperATFCache) <- cTypeCheck errh flags symt cpkg_ctx
+    (cpkg_chk, tcErrors, _usedPkgs, _wrapperATFCache) <- cTypeCheckWrapper errh flags symt cpkg_ctx
     t <- dump errh flags t DFwrapper_typecheck dumpnames cpkg_chk
 
     start flags DFwrapper_simplified

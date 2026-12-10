@@ -1,0 +1,6 @@
+Error: "SpecNameClashBSV.bsv", line 20, column 10: (G0145)
+  Bluesim specialization name `mkLeaf_s_8' (for size-parameterized module
+  `mkLeaf') clashes with existing module `mkLeaf_s_8'.
+  
+  Rename either module to avoid the generated `<module>_s_<params>'
+  specialization name.

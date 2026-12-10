@@ -1,0 +1,6 @@
+checking package dependencies
+compiling ShiftRegBSV.bsv
+code generation for mkShiftReg starts
+Verilog file created: mkShiftReg.v
+Elaborated module file created: mkShiftReg.ba
+All packages are up to date.

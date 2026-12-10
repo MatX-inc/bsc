@@ -1,0 +1,13 @@
+checking package dependencies
+compiling BadVecSymLenIdxBSV.bsv
+code generation for mkBadSymLenIdx starts
+Error: "BadVecSymLenIdxBSV.bsv", line 9, column 8: (G0143)
+  Dynamic indexing into a Vector whose length depends on a synthesized size
+  parameter is currently not supported with synthesized size parameter `n'.
+  
+  A Vector of symbolic length can be stored and passed whole, or remove the
+  synthesize attribute so the module is specialized per call site.
+  During elaboration of the interface method `sel' at
+  "BadVecSymLenIdxBSV.bsv", line 9, column 8.
+  During elaboration of `mkBadSymLenIdx' at "BadVecSymLenIdxBSV.bsv", line 9,
+  column 8.

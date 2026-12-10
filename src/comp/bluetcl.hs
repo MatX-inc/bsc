@@ -1172,6 +1172,7 @@ tclModule ["methodconditions", modname] = do
            doProp (DefP_Method i) = [ tagStr "method" (getIdBaseString i) ]
            doProp (DefP_Instance i) = [ tagStr "instance" (getIdBaseString i) ]
            doProp DefP_NoCSE = []
+           doProp DefP_LocalParam = []
            -- lifted-dictionary evidence props live on IDefs, not ADefs
            doProp (DefP_DictRendering {}) = []
            doProp (DefP_DictKids {}) = []
@@ -3564,7 +3565,7 @@ data PortArgInfo =
   | PAPort Id AType (String, IType) (Maybe Id) (Maybe Id)
   | PAClock Id (Maybe ((String, IType), Maybe (String, IType)))
   | PAReset Id (Maybe (String, IType)) (Maybe Id)
-  | PAInout Id Integer (String, IType) (Maybe Id) (Maybe Id)
+  | PAInout Id ASize (String, IType) (Maybe Id) (Maybe Id)
 
 
 getModPortInfo :: APackage -> [PProp] -> Type ->
@@ -3614,6 +3615,9 @@ getModPortInfo apkg pps tifc = do
 
     -- construct port info for a module argument
     let
+        sizeParamArgs =
+            [ getPortsModArgParam p aTSize (VName (getIdBaseString p))
+            | p <- apkg_size_params apkg ]
         getModArg (AAI_Port (i,t), Param v) =
             [getPortsModArgParam i t v]
         getModArg (AAI_Port (i,t), Port v mclk mrst) =
@@ -3628,7 +3632,7 @@ getModPortInfo apkg pps tifc = do
                                      ppReadable a)
 
     return
-        (concatMap getModArg inps,
+        (sizeParamArgs ++ concatMap getModArg inps,
          concatMap getIfcHier ifc_hier)
 
 
@@ -3681,6 +3685,9 @@ getSubmodPortInfo mtifc avi = do
     -- construct port info for a module argument
     let
         getModArg t (Param v) =
+            let i = vName_to_id v
+            in  [getPortsModArgParam i t v]
+        getModArg t (SizeParam v) =
             let i = vName_to_id v
             in  [getPortsModArgParam i t v]
         getModArg t (Port v mclk mrst) =
@@ -3929,7 +3936,7 @@ getPortsModArgReset in_rstinfo i =
 
 getPortsModArgInout ::
     M.Map VName IType ->
-    Id -> Integer -> VName -> Maybe Id -> Maybe Id -> [PortArgInfo]
+    Id -> ASize -> VName -> Maybe Id -> Maybe Id -> [PortArgInfo]
 getPortsModArgInout ptmap i sz vn mclk mrst =
     if (sz == 0)
     then []
@@ -4092,12 +4099,13 @@ dispMPortWithType s mport =
 
 -- display AType
 dispSize :: AType -> [HTclObj]
-dispSize (ATBit sz) = [tagInt "size" (fromInteger sz)]
-dispSize _          = []
+dispSize (ATBit sz)                         = [dispNSize sz]
+dispSize _                                  = []
 
 -- display a numeric size
-dispNSize :: Integer -> HTclObj
-dispNSize sz = tagInt "size" (fromInteger sz)
+dispNSize :: ASize -> HTclObj
+dispNSize (SizeConst sz) = tagInt "size" (fromInteger sz)
+dispNSize sz             = tagStr "size" (ppString sz)
 
 
 -- display module arguments

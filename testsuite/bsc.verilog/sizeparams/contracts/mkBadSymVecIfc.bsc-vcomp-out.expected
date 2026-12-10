@@ -1,0 +1,6 @@
+checking package dependencies
+compiling ReviewDiagEdgesBSV.bsv
+Error: "ReviewDiagEdgesBSV.bsv", line 22, column 8: (T0043)
+  Cannot synthesize `mkBadSymVecIfc': Its interface field `subs' is a Vector
+  of subinterfaces with non-constant length `n'; the length of a Vector of
+  interfaces must be a numeric literal.

@@ -1,0 +1,9 @@
+checking package dependencies
+compiling ZeroWidthAllowedBSV.bsv
+code generation for mkZeroOk starts
+Verilog file created: mkZeroOk.v
+Elaborated module file created: mkZeroOk.ba
+code generation for sysZeroWidthAllowedBSV starts
+Verilog file created: sysZeroWidthAllowedBSV.v
+Elaborated module file created: sysZeroWidthAllowedBSV.ba
+All packages are up to date.

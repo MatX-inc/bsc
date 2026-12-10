@@ -34,7 +34,7 @@ import qualified Data.ByteString as B
 -- .ba file tag -- change this whenever the .ba format changes
 -- See also GenBin.header
 header :: [Byte]
-header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-ba-20260715-6"
+header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-ba-20261209-2"
 
 headerBS :: B.ByteString
 headerBS = B.pack header
@@ -137,6 +137,8 @@ instance Bin APackage where
                apkg_is_wrapped = is_wrap,
                apkg_backend = be,
                apkg_size_params = ps,
+               apkg_size_reqs = sreqs,
+               apkg_unspec_to = unspec,
                apkg_inputs = inps,
                apkg_clock_domains = clks,
                apkg_external_wires = wi,
@@ -156,6 +158,8 @@ instance Bin APackage where
                         toBin is_wrap
                         toBin be
                         toBin ps
+                        toBin sreqs
+                        toBin unspec
                         toBin inps
                         toBin clks
                         toBin wi
@@ -174,6 +178,8 @@ instance Bin APackage where
                    is_wrap <- fromBin
                    be <- fromBin
                    ps <- fromBin
+                   sreqs <- fromBin
+                   unspec <- fromBin
                    inps <- fromBin
                    clks <- fromBin
                    wi <- fromBin
@@ -191,6 +197,8 @@ instance Bin APackage where
                              apkg_is_wrapped = is_wrap,
                              apkg_backend = be,
                              apkg_size_params = ps,
+                             apkg_size_reqs = sreqs,
+                             apkg_unspec_to = unspec,
                              apkg_inputs = inps,
                              apkg_clock_domains = clks,
                              apkg_external_wires = wi,
@@ -265,13 +273,13 @@ instance Bin ForeignFunction where
 -- Bin AVInst
 
 instance Bin AVInst where
-    writeBytes (AVInst i t ui ms pts vmi ias iarr) =
+    writeBytes (AVInst i t ui ms pts vmi ias sargs iarr) =
         section "AVInst" $
         do toBin i; toBin t; toBin ui; toBin ms; toBin pts;
-           toBin vmi; toBin ias; toBin iarr
+           toBin vmi; toBin ias; toBin sargs; toBin iarr
     readBytes = do i <- fromBin; t <- fromBin; ui <- fromBin; ms <- fromBin;
-                   pts <- fromBin; vmi <- fromBin; ias <- fromBin; iarr <- fromBin;
-                   return (AVInst i t ui ms pts vmi ias iarr)
+                   pts <- fromBin; vmi <- fromBin; ias <- fromBin; sargs <- fromBin; iarr <- fromBin;
+                   return (AVInst i t ui ms pts vmi ias sargs iarr)
 
 -- ----------
 -- Bin ARule
@@ -822,6 +830,8 @@ instance Bin VExpr where
     writeBytes (VEIf c t f)       = do putI 14; toBin c; toBin t; toBin f
     writeBytes (VEFctCall i es)   = do putI 15; toBin i; toBin es
     writeBytes (VEMacro m)        = do putI 16; toBin m;
+    writeBytes (VEWConstSym w b v) = do putI 17; toBin w; toBin b; toBin v
+    writeBytes (VEUnknownSym w s)  = do putI 18; toBin w; toBin s
     readBytes = do
       i <- getI
       case i of
@@ -845,6 +855,9 @@ instance Bin VExpr where
         14 -> do c <- fromBin; t <- fromBin; f <- fromBin; return (VEIf c t f)
         15 -> do i <- fromBin; es <- fromBin; return (VEFctCall i es)
         16 -> do m <- fromBin;  return (VEMacro m);
+        17 -> do w <- fromBin; b <- fromBin; v <- fromBin;
+                 return (VEWConstSym w b v)
+        18 -> do w <- fromBin; s <- fromBin; return (VEUnknownSym w s)
         n -> internalError $ "GenABin(VExpr).readBytes: " ++ show n
 
 instance Bin VTri where
@@ -886,6 +899,7 @@ instance Bin VMItem where
 instance Bin VVDecl where
     writeBytes (VVDecl t r vs) = do putI 0; toBin t; toBin r; toBin vs
     writeBytes (VVDWire r v e) = do putI 1; toBin r; toBin v; toBin e
+    writeBytes (VVLocalParam r i e) = do putI 2; toBin r; toBin i; toBin e
     readBytes = do
       i <- getI
       case i of
@@ -893,6 +907,8 @@ instance Bin VVDecl where
                 return (VVDecl t r vs)
         1 -> do r <- fromBin; v <- fromBin; e <- fromBin;
                 return (VVDWire r v e)
+        2 -> do r <- fromBin; i' <- fromBin; e <- fromBin;
+                return (VVLocalParam r i' e)
         n -> internalError $ "GenABin(VVDecl).readBytes: " ++ show n
 
 instance Bin VDType where

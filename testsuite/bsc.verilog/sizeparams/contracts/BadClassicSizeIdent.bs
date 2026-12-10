@@ -1,0 +1,12 @@
+-- Classic size parameter that is not a valid Verilog identifier -> P0185.
+package BadClassicSizeIdent(Ifc(..), mkBadClassicIdent) where
+
+interface Ifc w' =
+    get :: Bit w'
+
+{-# verilog mkBadClassicIdent #-}
+mkBadClassicIdent :: Module (Ifc w')
+mkBadClassicIdent =
+  module
+    interface
+      get = 0

@@ -1,10 +1,10 @@
 {-# LANGUAGE CPP #-}
 {-# LANGUAGE DeriveDataTypeable #-}
-module VModInfo(VModInfo, mkVModInfo,
-                vName, vClk, vRst, vArgs, vFields, vSched, vPath,
+module VModInfo(VModInfo, mkVModInfo, mkVModInfoWithReqs,
+                vName, vClk, vRst, vArgs, vFields, vSched, vPath, vSizeReqs,
                 VName(..), VPort, VSchedInfo, VMethodConflictInfo,
                 VPathInfo(..), VeriPortProp(..),
-                VArgInfo(..), isParam, isPort, isClock, isReset, isInout,
+                VArgInfo(..), isParam, isSizeParam, isPort, isClock, isReset, isInout,
                 VFieldInfo(..), vfMethodArgPorts,
                 VClockInfo(..), InputClockInf, OutputClockInf,
                 VOscPort, VInputGatePort, VOutputGatePort,
@@ -39,13 +39,14 @@ import qualified Data.Map as M
 import qualified Data.Set as S
 import qualified Data.Generics as Generic
 
+import ASize(SizeReq)
 import ErrorUtil
 import Id
 import IdPrint()
 import Position
 import SchedInfo
 import Util
-import Eval(NFData(..), rnf, rnf2, rnf3, rnf4, rnf7)
+import Eval(NFData(..), rnf, rnf2, rnf3, rnf4, rnf7, rnf8)
 import PPrint
 
 -- VMODINFO AND SUBSIDIARIES:
@@ -175,7 +176,8 @@ instance NFData VPathInfo where
 -- describes what an argument to a Verilog module is
 -- note that because of Param vs. Port, vNParam is no longer required
 -- XXX Port could contain field for the default value?
-data VArgInfo = Param VName    -- named module parameter
+data VArgInfo = Param VName      -- named value module parameter
+              | SizeParam VName  -- named numeric type (size) module parameter
               -- named module port, with associated clock and reset
               | Port VPort (Maybe Id) (Maybe Id)
               | ClockArg Id    -- named clock
@@ -185,8 +187,13 @@ data VArgInfo = Param VName    -- named module parameter
               deriving (Show, Ord, Eq, Generic.Data, Generic.Typeable)
 
 isParam :: VArgInfo -> Bool
-isParam (Param {}) = True
-isParam _ = False
+isParam (Param {})     = True
+isParam (SizeParam {}) = True
+isParam _              = False
+
+isSizeParam :: VArgInfo -> Bool
+isSizeParam (SizeParam {}) = True
+isSizeParam _              = False
 
 isPort :: VArgInfo -> Bool
 isPort (Port {}) = True
@@ -205,10 +212,11 @@ isInout (InoutArg {}) = True
 isInout _ = False
 
 getVArgInfoName :: VArgInfo -> Id
-getVArgInfoName (Param vn)    = vName_to_id vn
-getVArgInfoName (Port vp _ _) = vName_to_id (fst vp)
-getVArgInfoName (ClockArg i)  = i
-getVArgInfoName (ResetArg i)  = i
+getVArgInfoName (Param vn)        = vName_to_id vn
+getVArgInfoName (SizeParam vn)    = vName_to_id vn
+getVArgInfoName (Port vp _ _)     = vName_to_id (fst vp)
+getVArgInfoName (ClockArg i)      = i
+getVArgInfoName (ResetArg i)      = i
 getVArgInfoName (InoutArg vn _ _) = vName_to_id vn
 
 getVArgPortClock :: VArgInfo -> Maybe Id
@@ -230,6 +238,7 @@ getVArgInoutReset _ = internalError ("getVArgInoutReset: not an inout")
 
 instance NFData VArgInfo where
     rnf (Param x) = rnf x
+    rnf (SizeParam x) = rnf x
     rnf (Port x1 x2 x3) = rnf3 x1 x2 x3
     rnf (ClockArg x) = rnf x
     rnf (ResetArg x) = rnf x
@@ -237,6 +246,7 @@ instance NFData VArgInfo where
 
 instance PPrint VArgInfo where
     pPrint d p (Param x) = text "param " <> pPrint d 0 x <> text ";"
+    pPrint d p (SizeParam x) = text "sizeparam " <> pPrint d 0 x <> text ";"
     pPrint d p (Port x mclk mrst) =
         text "port " <> pPrint d 0 x <+>
         ppMClk d mclk <+> ppMRst d mrst <>
@@ -574,21 +584,29 @@ data VModInfo = VModInfo {
         vArgs  :: [VArgInfo],
         vFields :: [VFieldInfo],
         vSched :: VSchedInfo,
-        vPath  :: VPathInfo
+        vPath  :: VPathInfo,
+        -- numeric parameter requirements recorded during synthesis
+        vSizeReqs :: [SizeReq]
         }
         deriving (Show, Ord, Eq, Generic.Data, Generic.Typeable)
 
 mkVModInfo :: VName -> VClockInfo -> VResetInfo ->
               [VArgInfo] -> [VFieldInfo] ->
               VSchedInfo -> VPathInfo -> VModInfo
-mkVModInfo vName vClk vRst
-           vArgs vFields
-           vSched vPath | check = vm
-                        | otherwise = internalError ("VModInfo: " ++ ppReadable vm ++
-                                                     ppReadable sched_pairs ++
-                                                     ppReadable meth_pairs)
+mkVModInfo vName vClk vRst vArgs vFields vSched vPath =
+    mkVModInfoWithReqs vName vClk vRst vArgs vFields vSched vPath []
 
- where vm = VModInfo vName vClk vRst vArgs vFields vSched vPath
+mkVModInfoWithReqs :: VName -> VClockInfo -> VResetInfo ->
+                      [VArgInfo] -> [VFieldInfo] ->
+                      VSchedInfo -> VPathInfo -> [SizeReq] -> VModInfo
+mkVModInfoWithReqs vName vClk vRst
+                   vArgs vFields
+                   vSched vPath vSizeReqs | check = vm
+                                          | otherwise = internalError ("VModInfo: " ++ ppReadable vm ++
+                                                                       ppReadable sched_pairs ++
+                                                                       ppReadable meth_pairs)
+
+ where vm = VModInfo vName vClk vRst vArgs vFields vSched vPath vSizeReqs
        -- ----------
        -- check the method conflict info for consistency and completeness
        -- XXX check the rest of the SchedInfo fields?
@@ -650,7 +668,7 @@ instance PPrint VModInfo where
             pShowVPathInfo d 10 (vPath v)])
 
 instance NFData VModInfo where
-    rnf x@(VModInfo x1 x2 x3 x4 x5 x6 x7) = rnf7 x1 x2 x3 x4 x5 x6 x7
+    rnf (VModInfo x1 x2 x3 x4 x5 x6 x7 x8) = rnf8 x1 x2 x3 x4 x5 x6 x7 x8
 
 
 -- ===============
@@ -658,20 +676,22 @@ instance NFData VModInfo where
 
 -- data that needs to be piped from the evaluator to wrapper generation
 data VWireInfo = WireInfo {
-                  wClk  :: VClockInfo,
-                  wRst  :: VResetInfo,
-                  wArgs :: [VArgInfo]
+                  wClk      :: VClockInfo,
+                  wRst      :: VResetInfo,
+                  wArgs     :: [VArgInfo],
+                  wSizeReqs :: [SizeReq]
                  } deriving (Eq, Show, Generic.Data, Generic.Typeable)
 
 
 instance NFData VWireInfo where
-  rnf (WireInfo clk rst args) = rnf3 clk rst args
+  rnf (WireInfo clk rst args reqs) = rnf4 clk rst args reqs
 
 instance PPrint VWireInfo where
-  pPrint d p (WireInfo clk rst args) =
+  pPrint d p (WireInfo clk rst args reqs) =
     text "clock info " <+> pPrint d p clk $+$
     text "reset info " <+> pPrint d p rst $+$
-    text "arg info "   <+> pPrint d p args
+    text "arg info "   <+> pPrint d p args $+$
+    (if null reqs then empty else text "size reqs " <+> pPrint d p reqs)
 
 
 -- #############################################################################
@@ -679,9 +699,9 @@ instance PPrint VWireInfo where
 -- #############################################################################
 
 getIfcIdPosition :: VModInfo -> Position
-getIfcIdPosition (VModInfo _ clk _ _ [] _ _) = getPosition clk
-getIfcIdPosition (VModInfo mod_name clk reset args fields schedule path)
-                                             = getPosition fields
+getIfcIdPosition (VModInfo _ clk _ _ [] _ _ _) = getPosition clk
+getIfcIdPosition (VModInfo mod_name clk reset args fields schedule path _)
+                                               = getPosition fields
 
 -- #############################################################################
 -- #

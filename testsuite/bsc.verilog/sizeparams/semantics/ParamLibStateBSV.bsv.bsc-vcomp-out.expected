@@ -1,0 +1,12 @@
+checking package dependencies
+compiling ParamLibStateBSV.bsv
+code generation for mkRevPair starts
+Verilog file created: mkRevPair.v
+Elaborated module file created: mkRevPair.ba
+code generation for mkParamLibState starts
+Verilog file created: mkParamLibState.v
+Elaborated module file created: mkParamLibState.ba
+code generation for sysParamLibStateBSV starts
+Verilog file created: sysParamLibStateBSV.v
+Elaborated module file created: sysParamLibStateBSV.ba
+All packages are up to date.

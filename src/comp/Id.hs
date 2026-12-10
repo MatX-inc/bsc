@@ -88,6 +88,7 @@ module Id(
         getIdTuple,
         dummy_id,
         cmpIdByName,
+        cmpIdDet,
         Longname,
         createPositionString,
         genUniqueIdsAndMap,
@@ -269,6 +270,14 @@ idCompareWithPos a b = case (compare a b) of
 
 cmpIdByName :: Id -> Id -> Ordering
 i `cmpIdByName` i' = getIdString i `compare` getIdString i'
+
+-- Deterministic Id comparison by base and qualifier name parts (independent of
+-- intern order), with an O(1) equality fast path.
+cmpIdDet :: Id -> Id -> Ordering
+cmpIdDet i1 i2
+    | i1 == i2  = EQ
+    | otherwise = compare (getIdBaseString i1, getIdQualString i1)
+                          (getIdBaseString i2, getIdQualString i2)
 
 cmpSuffixedIdByName :: Id -> Id -> Ordering
 cmpSuffixedIdByName x y =

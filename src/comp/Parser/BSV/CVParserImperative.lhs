@@ -1927,6 +1927,7 @@ Extract each type of statement, making sure to preserve the order
 >                    methods'
 >                    vsi
 >                    (VPathInfo paths)
+>                    []
 >            mod' = cVApply idLiftModule [mod]
 >            ifc = Cinterface pos Nothing ((methodClauses methods)++(ifcClauses ifcs))
 >        -- (*A*) Note: this next expression is recognised by GenWrap and the

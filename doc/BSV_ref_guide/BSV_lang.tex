@@ -3124,13 +3124,17 @@ Bluesim), it is necessary to indicate to the compiler which module(s)
 are to be synthesized. A {\BSV} module that is marked for code
 generation is said to be a \emph{synthesized} module.
 
-Polymporphic modules cannot be synthesized as-is (since hardware
-datapaths, register sizes, etc. will depend on the particular types in
-each instance).  A common pattern is: we define a complex, polymorphic
-module $M$; we define one or more very short (2-3 lines each) module
-definitions $M_1$, $M_2$, ... each of which \emph{instantiates} $M$ at
-a specific type.  These module, then, can be synthesized into
-hardware.
+A polymorphic module defines a family of modules, one for each choice of
+its type parameters.  When every remaining type parameter of a module is a
+numeric type (a size), the module can be synthesized once, as a single
+{\veri} module whose sizes are {\veri} parameters (see Section
+\ref{sec-synth-type-poly}).  A module that is polymorphic in a type that is
+not numeric cannot be synthesized as-is, since the hardware datapaths,
+register sizes, etc. depend on the particular type in each instance.  A
+common pattern is: we define a complex, polymorphic module $M$; we define
+one or more very short (2-3 lines each) module definitions $M_1$, $M_2$,
+... each of which \emph{instantiates} $M$ at a specific type.  These
+modules, then, can be synthesized into hardware.
 
 In order to be synthesizable, a module must meet the following 
 characteristics:
@@ -3140,8 +3144,11 @@ characteristics:
   module type that can be defined with \te{ModuleCollect} (see
   {\LibRefGuide});
 
-\item Its interface must be fully specified; there can be no
-polymorphic types in the interface;
+\item Its interface must be fully specified, except for numeric types:
+the only type variables allowed in its interface, arguments and
+parameters are numeric types, and the only provisos allowed are the
+numeric provisos \te{Add}, \te{Mul}, \te{Div}, \te{Log}, \te{Max},
+\te{Min} and \te{NumEq} (see Section \ref{sec-synth-type-poly});
 
 \item Its interface is a type whose methods and subinterfaces are all
 convertible to wires (see Section \ref{sec-modargument}).
@@ -3196,6 +3203,10 @@ synthesis boundary can restrict behaviors.
 
 
 \subsubsection{Type Polymorphism}
+\label{sec-synth-type-poly}
+\index{synthesize@\te{synthesize}!polymorphic modules}
+\index{synthesize@\te{synthesize}!size parameters}
+\index{numeric type!as a {\veri} parameter}
 
 As discussed in section \ref{sec-polymorphism-brief}, {\BSV} supports
 polymorphic types, including interfaces (which are themselves types).
@@ -3203,8 +3214,7 @@ Thus, a single {\BSV} module definition, which provides a polymorphic
 interface, in effect defines a family of different modules with
 different characteristics based on the specific parameter(s) of the
 polymorphic interface.  Consider the module definition presented in
-section
-\ref{sec-module-examples}.
+section \ref{sec-module-examples}.
 
 \begin{verbatim}
    module mkGCD (ArithIO#(Bit#(size_t)));
@@ -3214,26 +3224,178 @@ section
 
 Based on the specific type parameter given to the \texttt{ArithIO}
 interface, the code required to implement \texttt{mkGCD} will differ.
-Since the {\bsc} compiler does not create "parameterized" Verilog, in
-order for a module to be synthesizable, the associated interface must
-be fully specified (i.e not polymorphic).  If the \texttt{mkGCD}
-module is annotated for code generation \emph{as is}
+Here the only type parameter is \texttt{size\_t}, which is a numeric
+type (the width of the operands).  A module whose remaining type
+parameters are all numeric types can be synthesized \emph{as is}:
 
 \begin{verbatim}
    (* synthesize *)
-   module mkGCD (ArithIO#(Bit#(size_t)));
+   module mkGCD (ArithIO#(Bit#(size_t)))
+       provisos (Add#(1, _s, size_t));
    ...
    endmodule
 \end{verbatim}
 
-and we then run the compiler, we get the following error message.
+(Standard library state constructors such as \te{mkReg}, \te{mkRegU}, and
+\te{mkFIFO} test \te{valueOf(n) == 0} during elaboration to elide zero-width
+hardware; adding \te{Add\#(1, \_s, size\_t)} tells the compiler that
+\te{size\_t} is non-zero.  Compound types whose packed width is already
+structurally positive, such as \te{Bit\#(TAdd\#(w, 1))} or
+\te{Maybe\#(Bit\#(w))}, do not need an extra proviso.)
+
+The compiler generates a single {\veri} module \texttt{mkGCD}.  Each
+independent numeric type parameter becomes a 64-bit {\veri} parameter with
+the same name (we call these \emph{size parameters}; parameters equated by
+\te{NumEq} fold into a single {\veri} parameter using the first-declared
+name, whereas arithmetic provisos such as \te{Add\#(a, 0, b)} retain both
+{\veri} parameters and record the equality constraint), and the widths of ports,
+registers and wires are expressions over the size parameters:
 
 \begin{verbatim}
-   Error: "GCD.bsv", line 7, column 8: (T0043)
-      "Cannot synthesize `mkGCD': Its interface is polymorphic"     
+   // Size parameter requirements:
+   //   size_t <= 4294967295 (size expression must fit in Bit#(32))
+   //   size_t >= 1 (required by module proviso)
+   module mkGCD(CLK,
+                RST_N,
+
+                start_x,
+                start_y,
+                EN_start,
+                RDY_start,
+
+                result,
+                RDY_result);
+     parameter [63 : 0] size_t = 1;
+     input  CLK;
+     input  RST_N;
+
+     // action method start
+     input  [size_t - 1 : 0] start_x;
+     input  [size_t - 1 : 0] start_y;
+     input  EN_start;
+     output RDY_start;
+
+     // value method result
+     output [size_t - 1 : 0] result;
+     output RDY_result;
+     ...
 \end{verbatim}
 
-If however we instead re-write the
+(The \texttt{size\_t <= 4294967295} requirement comes from library state
+primitives such as \te{mkReg} and \te{mkFIFO}, which pass the element width
+as a 32-bit value to the underlying hardware primitive.)
+
+When another synthesized module instantiates \texttt{mkGCD}, the compiler
+supplies the sizes in the instantiation.  For example, an instance that
+provides \texttt{ArithIO\#(Bit\#(32))} is generated as
+\verb|mkGCD #(.size_t(64'd32)) the_gcd(...)|.  If the instantiating
+module is itself size-parameterized, the value is an expression over its
+own size parameters, such as \verb|mkLeaf #(.n(a * b))|.  Each size
+parameter's default value in the generated {\veri} is chosen to satisfy
+the module's recorded numeric requirements (for example \texttt{1} when
+only $w \ge 1$ is required, or larger when literals or bit slices demand a
+wider minimum); when the module is instantiated from hand-written {\veri},
+an explicit value should always be given for every size parameter.  Note
+that modules whose widths or expressions use \te{TLog} emit \te{\$clog2}
+in {\veri}, which requires a Verilog-2005 (IEEE 1364-2005) or later tool.
+
+A value parameter (Section \ref{sec-module-decl}) may have a type that
+depends on a size parameter: \verb|parameter Bit#(w) init| becomes the
+{\veri} parameter \verb|parameter [w - 1 : 0] init|.
+
+For Bluesim, the module is compiled once to a single \te{.ba} template and
+specialized when the simulation is linked (\te{bsc -sim -e}) or when an
+enclosing non-template module is code-generated (\te{bsc -sim -c}): the
+compiler makes one concrete copy of the module for each distinct
+combination of sizes used in the design, named after the module and its
+sizes (for example \texttt{mkGCD\_s\_32}).
+
+The following can be used in a size-parameterized synthesized module:
+\begin{itemize}
+\item numeric type parameters in the interface (including subinterfaces
+  and \te{Inout} fields), in module arguments, and in the types of module
+  parameters;
+\item the numeric type functions \te{TAdd}, \te{TSub}, \te{TMul},
+  \te{TDiv}, \te{TLog}, \te{TExp}, \te{TMax} and \te{TMin} applied to the
+  size parameters, both in types and in \te{valueOf}.  Symbolic
+  \te{TExp\#(e)} is currently limited to $e \le 62$ so the result stays
+  within 64-bit signed intermediate arithmetic.  When a pointer
+  width uses \te{TLog\#(n)} and must support $n = 1$, write
+  \te{Bit\#(TMax\#(1, TLog\#(n)))} so the port or register width stays at
+  least 1 bit (otherwise \te{TLog\#(n) >= 1} records $n \ge 2$);
+\item the numeric provisos \te{Add}, \te{Mul}, \te{Div}, \te{Log},
+  \te{Max}, \te{Min} and \te{NumEq}.  A proviso may introduce another
+  numeric type variable only if the size parameters determine its value;
+  for example \te{k} in \te{Add\#(1, k, w)} is \te{w - 1};
+\item expressions that use the value of a size parameter, such as
+  \te{fromInteger(valueOf(w))}, in ring arithmetic (\te{+}, \te{-},
+  \te{*}), constants and register initial values.  To compare a size
+  parameter at run time in hardware, convert it to a bit vector first,
+  for example \te{Bit\#(32) wv = fromInteger(valueOf(w));};
+\item rule and method conditions that compare values of symbolic width;
+\item instantiating other size-parameterized synthesized modules at sizes
+  that are expressions over the size parameters.
+\end{itemize}
+
+Numeric type parameters range over non-negative integers ($w \ge 0$),
+while specific hardware constructs inside the module record the numeric
+requirements they need: ports, hardware primitives (such as registers and
+FIFOs), and bit slices require widths of at least 1 bit; constants and
+narrowing casts require the target width to hold the value (for example
+\te{mkReg(6)} for a \te{Reg\#(Bit\#(w))} requires $w \ge 3$); and type
+operators such as \te{TLog} and \te{TDiv} require in-domain operands.
+The compiler records these requirements in the module's interface metadata,
+prints them in the generated {\veri} header under
+\texttt{Size parameter requirements:}, rejects unsatisfiable requirements
+when synthesizing the module (error G0141), and checks them at every
+{\BSV}/{\BH} instantiation site and Bluesim specialization (error G0140).
+To make a requirement visible in the module's type signature as well, you
+can add an explicit numeric proviso such as \te{Add\#(3, a\_\_, w)} for
+$w \geq 3$.  No check is possible when the module is instantiated from
+hand-written {\veri} or imported with \te{import "BVI"}.
+
+The following are currently not supported for synthesized
+size-parameterized modules:
+\begin{itemize}
+\item type parameters that are not numeric, provisos other than the
+  numeric provisos listed above (for example \te{Bits\#(Req\#(w), sz)};
+  compute the packed size via \te{SizeOf\#(Req\#(w))} or numeric provisos
+  instead), numeric type variables that occur only in the type of a module
+  argument and do not affect its width, \te{Vector\#(n, Sub)} subinterfaces
+  of non-constant length, and interface methods whose types are themselves
+  polymorphic (error T0043);
+\item numeric type variables in provisos whose values the size
+  parameters do not determine (error T0079), such as \te{k1} and
+  \te{k2} in \te{Add\#(k1, k2, w)};
+\item elaboration-time expressions and decisions that depend on the value
+  of a size parameter unless determined by the module's provisos (error
+  G0142): any \te{Integer} comparison (\te{==}, \te{<}, \te{<=}, etc.) on
+  \te{valueOf(w)}, runtime \te{Integer} \te{div}/\te{mod}/\te{quot}/\te{rem}
+  over \te{valueOf(w)} (use \te{valueOf(TDiv\#(...))} or convert to
+  \te{Bit\#(k)} first), \te{String} formatting of \te{valueOf(w)}, a
+  static \te{for} loop whose bound depends on \te{valueOf(w)}, or a
+  \te{Vector\#(w, Reg\#(t))} of state.  As with the \te{parameter}
+  keyword (Section \ref{sec-module-decl}), such structural decisions are
+  currently taken by {\bsc} during elaboration and cannot be postponed
+  into the {\veri};
+\item linking a size-parameterized module directly as the top-level module
+  of a Bluesim simulation (error G0143).  Instantiate it inside a
+  top-level wrapper module that fixes its sizes;
+\item calling a polymorphic \te{import "BDPI"} function at a symbolic
+  width with \te{-use-dpi} (omit \te{-use-dpi} or wrap with fixed widths),
+  classic \te{foreign} {\veri} functions with a port list at symbolic
+  widths, dynamic indexing into a \te{Vector} with a symbolic index width
+  or symbolic length, the \te{bit\_blast} attribute, and the
+  \te{-synthesize} pass (error G0143); the \te{-ddumpLambdaCalculus} and
+  \te{-ddumpSAL} dumps emit warning G0144 and are skipped;
+\item name clashes between a size parameter and a module parameter, port,
+  or internal net (errors P0183, P0184, G0107, G0027), or a Bluesim
+  specialization name \texttt{<mod>\_s\_<sizes>} colliding with an
+  existing module or primitive (error G0145).
+\end{itemize}
+
+If a module cannot be synthesized with its size parameters, it can
+still be synthesized at particular sizes.  We can re-write the
 definition of \texttt{mkGCD} such that all the references to the type
 parameter \texttt{size\_t} are replaced by a specific value, in other
 words if we write something like,
@@ -3251,10 +3413,10 @@ words if we write something like,
 \end{verbatim}
 
 then the compiler will complete successfully and provide code for a
-\texttt{32}-bit version of the module (called \texttt{mkGCD32}). Equivalently, 
-we can leave the code for \texttt{mkGCD} unchanged and instantiate it
-inside another synthesized module which fully specifies the provided
-interface.
+\texttt{32}-bit version of the module (called \texttt{mkGCD32}).
+Equivalently, we can leave the code for \texttt{mkGCD} unchanged, without
+the \te{synthesize} attribute, and instantiate it inside another
+synthesized module which fully specifies the provided interface.
 
 \begin{verbatim}
    (* synthesize *)
@@ -3264,6 +3426,14 @@ interface.
       return (ifc);
    endmodule
 \end{verbatim}
+
+Structural decisions that depend on a size can be handled the same way:
+move the part of the design whose structure depends on the size into a
+module that is not synthesized, and synthesize wrappers like
+\texttt{mkGCD32} for the sizes you need.  For a module that is polymorphic
+in a type that is not numeric, the \te{InstSynth} package of Bluetcl
+(see the \emph{BSC User Guide}) can generate such wrappers for the
+instances used in a design.
 
 
 \subsubsection{Module Interfaces and Arguments}
@@ -3373,10 +3543,6 @@ separately synthesized.
 %% with synthesized modules are maintained during code generation. Not
 %% all BSV modules can be synthesized modules (\ie can maintain a module
 %% boundary during code generation). 
-
-%% The {\bsc} compiler does not create "parametrized" Verilog, in order
-%% for a module to be synthesizable, the associated interface must be
-%% fully specified (i.e not polymorphic).
 
 % ----------------------------------------------------------------
 

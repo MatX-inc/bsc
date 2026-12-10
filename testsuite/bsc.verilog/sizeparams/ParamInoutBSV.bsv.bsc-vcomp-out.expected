@@ -1,0 +1,7 @@
+checking package dependencies
+compiling ParamInoutBSV.bsv
+code generation for mkParamInoutConnect starts
+Verilog file created: mkParamInoutConnect.v
+code generation for mkDualInoutThru starts
+Verilog file created: mkDualInoutThru.v
+All packages are up to date.
