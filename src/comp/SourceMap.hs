@@ -3,6 +3,8 @@ module SourceMap(
                  SourceFile(..),
                  Segment,
                  registerSegment,
+                 FileSegments,
+                 registerFiles,
                  segmentOffset,
                  resolveOffset
                 ) where
@@ -15,11 +17,13 @@ module SourceMap(
 -- Offsets mean nothing outside the run that assigned them, so they are
 -- never written to a file.
 
+import Control.Monad(foldM)
 import Data.Array.Unboxed(UArray, listArray, bounds, (!))
 import Data.IORef(IORef, newIORef, readIORef, atomicModifyIORef')
 import qualified Data.Generics as Generic
 import qualified Data.IntMap.Strict as IM
 import qualified Data.IntSet as IS
+import qualified Data.Map as M
 import System.IO.Unsafe(unsafePerformIO, unsafeDupablePerformIO)
 
 import ErrorUtil(internalError)
@@ -36,12 +40,14 @@ data SourceFile = SourceFile {
 -- A run of text that is lexed as one unit: a whole file, or the part of a
 -- file that follows a line directive.
 --
--- Lines are numbered from seg_first_line and columns from 0.  A tab moves
--- to the next multiple of tabStop, as the lexer counts it.
+-- Lines are numbered from seg_first_line and columns from seg_first_col:
+-- the Classic lexer counts columns from 0 and the BSV scanner from 1.  A
+-- tab moves to the next tab stop, which both count the same way.
 data Segment = Segment {
     seg_base :: !Int,                 -- absolute offset of the first character
     seg_file :: !SourceFile,
     seg_first_line :: !Int,
+    seg_first_col :: !Int,
     -- offset within the segment of the start of each line, followed by
     -- the length of the text
     seg_line_starts :: !(UArray Int Int),
@@ -68,14 +74,15 @@ sourceMap :: IORef SourceMap
 sourceMap = unsafePerformIO $ newIORef (SourceMap 1 IM.empty)
 
 -- Add a segment of text to the source map
-registerSegment :: SourceFile -> Int -> String -> IO Segment
-registerSegment sf first_line text =
+registerSegment :: SourceFile -> Int -> Int -> String -> IO Segment
+registerSegment sf first_line first_col text =
     let (starts, tabs, irregular, len) = scan 0 0 [0] [] [] text
         nlines = length starts
         arr = listArray (0, nlines) (reverse (len : starts))
         mk base = Segment { seg_base = base,
                             seg_file = sf,
                             seg_first_line = first_line,
+                            seg_first_col = first_col,
                             seg_line_starts = arr,
                             seg_tabs = IS.fromDistinctAscList (reverse tabs),
                             seg_irregular = IS.fromList irregular }
@@ -97,10 +104,23 @@ registerSegment sf first_line text =
         | c == '\r' || c == '\v' || c == '\f' = scan (o + 1) n ss ts (n : is) cs
         | otherwise = let o' = o + 1 in o' `seq` scan o' n ss ts is cs
 
+-- The segments that hold whole files, by the file's name and kind
+type FileSegments = M.Map (FString, Bool) Segment
+
+-- Add the text of whole files to the source map.  A file that is given
+-- twice gets one segment, for its first text.
+registerFiles :: Int -> Int -> [(SourceFile, String)] -> IO FileSegments
+registerFiles first_line first_col files = foldM add M.empty files
+  where add segs (sf, text)
+            | M.member key segs = return segs
+            | otherwise = do seg <- registerSegment sf first_line first_col text
+                             return (M.insert key seg segs)
+          where key = (sf_name sf, sf_is_stdlib sf)
+
 -- The absolute offset of the character at a line and column of a segment,
 -- if the line and column identify one
 segmentOffset :: Segment -> Int -> Int -> Maybe Int
-segmentOffset seg line col
+segmentOffset seg line col_in
     | col < 0 || n < 0 || n >= nlines || IS.member n (seg_irregular seg)
         = Nothing
     | otherwise = fmap (seg_base seg +) (go start 0)
@@ -108,6 +128,7 @@ segmentOffset seg line col
     arr = seg_line_starts seg
     (_, nlines) = bounds arr
     n = line - seg_first_line seg
+    col = col_in - seg_first_col seg
     start = arr ! n
     end = arr ! (n + 1)
     -- "pos" is the offset of the character at column "c"
@@ -157,4 +178,5 @@ resolveOffset off =
                         _ -> c + (rel - pos)
               in  if rel > arr ! nlines
                   then internalError ("SourceMap.resolveOffset: " ++ show off)
-                  else (seg_file seg, seg_first_line seg + n, col (arr ! n) 0)
+                  else (seg_file seg, seg_first_line seg + n,
+                        seg_first_col seg + col (arr ! n) 0)

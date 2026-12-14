@@ -27,10 +27,19 @@ Should we present comments as tokens?
 
 Scan is not in a monad because of laziness requirements (space efficiency)
 
-> scan :: Position  -- initial position
+The scanner itself works with positions that name their file, line and
+column.  The first argument is applied to the two positions of each token
+it returns, to give them the form the rest of the compiler is to see.
+
+> scan :: (Position -> Position)  -- for the positions of the tokens
+>      -> Position  -- initial position
 >      -> String    -- input
 >      -> [SV_Token]
-> scan initPos input = scanMain (ScannerState (initPos, input))
+> scan conv initPos input = map convToken (scanMain (ScannerState (initPos, input)))
+>   where convToken t =
+>             let s = conv (start_position t)
+>                 e = conv (end_position t)
+>             in  s `seq` e `seq` t { start_position = s, end_position = e }
 
 Toplevel scanner function
 

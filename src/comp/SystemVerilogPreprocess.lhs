@@ -24,7 +24,8 @@ Preprocessor for SystemVerilog
 >                      env_pos      :: Position
 >                     }
 >             | EnvInclude {
->                           env_inc :: String
+>                           env_inc :: String,      -- the file's name
+>                           env_inc_text :: String  -- and its contents
 >                          } deriving( Show )
 
 The state contains
@@ -58,7 +59,7 @@ Scan is not in a monad because of laziness requirements (space efficiency)
 >            -> Flags
 >            -> Position  -- initial position
 >            -> String    -- input
->            -> IO (String,[String])
+>            -> IO (String,[String],[(String,String)])
 > preprocess errh flags initPos file0 = do
 >     -- perform cpp if requested
 >     let file1 = if (cpp flags)
@@ -72,9 +73,14 @@ Scan is not in a monad because of laziness requirements (space efficiency)
 >                     then prescanMain state0
 >                     else return (file1, [])
 >     let include_files = map env_inc [ei | ei@(EnvInclude {} ) <- eis ]
->     -- return the (possibly processed) contents
->     -- and a list of the included files (for dependency checking)
->     return (file2, include_files)
+>         -- the included files with their contents, in the order they
+>         -- were first included (the environment has the last one first)
+>         include_texts = reverse [ (env_inc ei, env_inc_text ei)
+>                                 | ei@(EnvInclude {} ) <- eis ]
+>     -- return the (possibly processed) contents,
+>     -- a list of the included files (for dependency checking)
+>     -- and the contents of those files (for the source map)
+>     return (file2, include_files, include_texts)
 
 > populateEnvFromFlags :: Flags ->  [EnvVal]
 > populateEnvFromFlags  flags = map processFlagString (splitStrings ++ extras)
@@ -194,7 +200,7 @@ Toplevel scanner function
 >               (fileContents, fileName) <-
 >                   fromMaybeM missingFileErr $
 >                       readFilePathOrAbs errh pos (verbose flgs) filestr (ifcPath flgs)
->               let env' = (EnvInclude fileName):env
+>               let env' = (EnvInclude fileName fileContents):env
 >               (str,newEnv) <- prescanMain (PreState(emptyOutput, initialPosition fileName,
 >                                                     fileContents, env', errh, flgs))
 >               prescanMain (enstring ((emitLine (initialPosition fileName) 1) ++ str ++

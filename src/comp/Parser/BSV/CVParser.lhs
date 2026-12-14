@@ -29,7 +29,8 @@
 > import Error(internalError, EMsg, WMsg, ErrMsg(..),
 >              ErrorHandle, bsError, exitOK)
 > import Flags(Flags, DumpFlag(..),
->              stdlibNames, disableAssertions, preprocessOnly, genName)
+>              stdlibNames, disableAssertions, preprocessOnly, genName, cpp)
+> import SourceMap(registerFiles)
 > import Util
 > import Parser.BSV.CVParserCommon
 > import Parser.BSV.CVParserImperative
@@ -5438,11 +5439,13 @@ Handle port attributes associated with a function/method argument.
 >  do
 >    errh <- getErrHandle
 >    pFlags <- getParserFlags
+>    conv <- getAbsPos
 >    ioToParser $ do
 >       let startPos = updatePosChar pos '\"'
->           tokens = scan startPos s
->       result <- runParser pragmaParser (emptyParserState errh pFlags)
->                                          startPos tokens
+>           tokens = scan conv startPos s
+>       result <- runParser pragmaParser
+>                           ((emptyParserState errh pFlags) { absPos = conv })
+>                           (conv startPos) tokens
 >       case result of
 >          Left  errs -> bsError errh errs
 >          Right prs  -> return prs
@@ -5935,14 +5938,15 @@ get current "Position"
 
 parse tokens into CSyntax
 
-> bsvParseTokens :: ErrorHandle -> Flags ->
+> bsvParseTokens :: ErrorHandle -> Flags -> (Position -> Position) ->
 >                   String -> String -> [SV_Token] ->
 >                   IO (CPackage, [WMsg])
-> bsvParseTokens errh flags filename defaultPkgName tokens =
->     do let initPos | null tokens = initialPosition filename
+> bsvParseTokens errh flags conv filename defaultPkgName tokens =
+>     do let initPos | null tokens = conv (initialPosition filename)
 >                    | otherwise = start_position (head tokens)
 >        result <- runParser (pPackageWithWarnings defaultPkgName)
->                  (emptyParserState errh flags) initPos tokens
+>                  ((emptyParserState errh flags) { absPos = conv })
+>                  initPos tokens
 >        case result of
 >          Left  errs         -> bsError errh errs
 >          Right (pkg, warns) -> return (pkg, warns)
@@ -5959,21 +5963,37 @@ tokenize and parse string into CSyntax
 >                   (SourceFile (mkFString filename) (stdlibNames flags))
 >       t <- getNow
 >       start flags DFvpp
->       vppOut@(ppsource, includes)  <- preprocess errh flags initpos source
+>       (ppsource, includes, includeTexts) <- preprocess errh flags initpos source
+>       let vppOut = (ppsource, includes)
 >       let dumpnames = (Just (baseName (dropSuf filename)), Nothing, Nothing)
 >       t <- dump errh flags t DFvpp dumpnames (VPPOut vppOut)
 >       when ( preprocessOnly flags ) $ do putStrLn ppsource
 >                                          exitOK errh
 >
 >       start flags DFbsvlex
->       let tokens = scan initpos ppsource
+>       -- The file and the files it includes are added to the source map,
+>       -- and a token whose position is a character of one of them gets an
+>       -- absolute position.  The scanner gives a position in the file a
+>       -- kind of its own after the first line directive that names a file
+>       -- (see scanLineDirective), so a standard library file is added
+>       -- once for each kind.  The output of the C preprocessor is not the
+>       -- text of the files its positions name, so it is not added.
+>       let fname = mkFString filename
+>           fileTexts =
+>               [ (SourceFile fname k, source)
+>               | k <- nub [stdlibNames flags, False] ] ++
+>               [ (SourceFile (mkFString f) False, text)
+>               | (f, text) <- includeTexts ]
+>       segs <- registerFiles 1 1 (if cpp flags then [] else fileTexts)
+>       let conv = absPositionIn segs
+>           tokens = scan conv initpos ppsource
 >       t <- dump errh flags t DFbsvlex dumpnames tokens
 
 parsing is done after we return
 
 >       start flags DFparsed
 >       (CPackage name exports imports impsigs fixs defs _, warns)
->            <- bsvParseTokens errh flags filename defaultPkgName tokens
+>            <- bsvParseTokens errh flags conv filename defaultPkgName tokens
 >       let package = (CPackage name exports imports impsigs fixs defs (map CInclude includes))
 >       t <- vdump errh flags t DFparsed dumpnames package
 >       return (package, t, warns)
@@ -5985,7 +6005,7 @@ XXX should fixup positions here
 >                   (SV_Parser a) -> [String]  -> IO (Either [EMsg] a)
 > pStringWrapper errh flags pf srcs = do
 >   let initPos = initialPosition "Commandline"
->       tokens = scan initPos (unwords srcs)
+>       tokens = scan id initPos (unwords srcs)
 >   runParser wrapped (emptyParserState errh flags) initPos tokens
 >       where -- wrapped :: (SV_Parser a)
 >             wrapped = do

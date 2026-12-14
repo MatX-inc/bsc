@@ -2,6 +2,7 @@
 module Position(module Position, SourceFile(..)) where
 
 import Data.List(partition)
+import qualified Data.Map as M
 import qualified Data.Generics as Generic
 
 import Eval(NFData(..))
@@ -10,7 +11,7 @@ import PVPrint
 import FStringCompat
 import PreStrings(fsEmpty)
 import FileNameUtil(getRelativeFilePath, remapPath)
-import SourceMap(SourceFile(..), resolveOffset)
+import SourceMap(SourceFile(..), FileSegments, segmentOffset, resolveOffset)
 
 -- A position has one of two forms.
 --
@@ -42,6 +43,16 @@ mkPositionIn sf l c = Position sf l c
 -- The position at an absolute offset in the source map
 mkPositionAbs :: Int -> Position
 mkPositionAbs off = PosAbs off
+
+-- The absolute form of a position that names a character of one of the
+-- given files.  Any other position is returned as it is.
+absPositionIn :: FileSegments -> Position -> Position
+absPositionIn segs p@(Position sf l c) =
+    case M.lookup (sf_name sf, sf_is_stdlib sf) segs >>=
+             \ seg -> segmentOffset seg l c of
+      Just off -> PosAbs off
+      Nothing -> p
+absPositionIn _ p = p
 
 -- Apply -remap-path-prefix mappings to the position's file name
 -- (used when serializing positions into .bo/.ba files, so that the

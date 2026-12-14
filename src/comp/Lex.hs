@@ -177,7 +177,7 @@ nextTab c = ((c+tabStop-1) `div` tabStop) * tabStop
 -- of it is lexed.
 lexStart :: LFlags -> FString -> String -> IO [Token]
 lexStart lflags file cs = do
-    seg <- registerSegment (SourceFile file (lf_is_stdlib lflags)) 1 cs
+    seg <- registerSegment (SourceFile file (lf_is_stdlib lflags)) 1 0 cs
     return (lx lflags (FileName file (Just seg)) 1 0 cs)
 
 lexStartWithPos :: LFlags -> Position -> String -> [Token]
