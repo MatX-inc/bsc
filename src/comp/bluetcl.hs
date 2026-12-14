@@ -628,7 +628,7 @@ packageGrammar = (tclcmd "bpackage" namespace helpStr "") .+.
 tclPackage :: [String] -> IO HTclObj
 tclPackage ("load":args) = do
   g <- readIORef globalVar
-  let ids = nub $ map mk_homeless_id args
+  let ids = nub $ map mkCmdId args
 
   -- load the packages and every package that they depend on
   let loadFn (binmap, hashmap, ps_read) p = do
@@ -1628,8 +1628,8 @@ tclRule ["rel", modname, rule1, rule2] =
                                               quote modname)
                  when (rule1 `notElem` rule_names) $ mkRuleErr rule1
                  when (rule2 `notElem` rule_names) $ mkRuleErr rule2
-                 let rId1 = mk_homeless_id rule1
-                     rId2 = mk_homeless_id rule2
+                 let rId1 = mkCmdId rule1
+                     rId2 = mkCmdId rule2
                      (disj, rinfo) = getRuleRelation rrdb rId1 rId2
                  return $ TStr (ppDoc (printRuleRelationInfo rId1 rId2 disj rinfo))
 ----------
@@ -1655,7 +1655,7 @@ tclRule ["full",modname,rule] =
                   (rule `notElem` ifc_rule_names)) $
                  ioError $ userError (quote rule ++ " is not a rule in module " ++
                                       quote modname)
-            let rId = mk_homeless_id rule
+            let rId = mkCmdId rule
             let isARule r = (arule_id r == rId)
                 (attrs, pos, predicate) =
                     if (isIfcRule)

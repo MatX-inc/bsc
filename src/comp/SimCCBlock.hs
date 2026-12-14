@@ -46,6 +46,7 @@ import Prelude hiding ((<>))
 #endif
 
 import Id
+import Position(Position, getPosition)
 import Prim
 import ASyntax
 import ASyntaxUtil
@@ -643,8 +644,8 @@ getWDataTest = do
 isWideDef :: (AType, AId) -> Bool
 isWideDef (t, _) = wideDataType t
 
-mkUndetVal :: AType -> State ConvState CCExpr
-mkUndetVal ty = do
+mkUndetVal :: Position -> AType -> State ConvState CCExpr
+mkUndetVal pos ty = do
   tgt <- gets undet_type
   let n = aSize ty
       v = case tgt of
@@ -656,7 +657,7 @@ mkUndetVal ty = do
                    internalError $
                      "SimCCBlock.mkUndetVal: unexpected undet type: "
                      ++ show tgt
-  aExprToCExpr noRet $ ASInt dummy_id (ATBit n) (ilSizedHex n v)
+  aExprToCExpr noRet $ ASInt (defaultAIdAt pos) (ATBit n) (ilSizedHex n v)
 
 -- ----------------------
 -- Support for primitives
@@ -806,7 +807,7 @@ wideExtractPrim ret out_width e hi lo =
                                                             , mkUInt32 32, mkUInt32 lo
                                                             ] ++ w_ret)
          else if (out_width > 32)
-              then mkPrimCall ret out_width "Extract" [e, aNat hi, aNat lo]
+              then mkPrimCall ret out_width "Extract" [e, aNatAt (getPosition e) hi, aNatAt (getPosition e) lo]
               else if (((lo `rem` 32) == 0) && (out_width == 32))
                    then return $ (v `cDot` "get_whole_word") `cCall` [ mkUInt32 (lo `quot` 32) ]
                    else if ((lo `quot` 32) == (hi `quot` 32))
@@ -819,7 +820,7 @@ wideExtractPrim ret out_width e hi lo =
                                                                                    , mkUInt32 (lo `rem` 32)
                                                                                    , mkUInt32 (hi - lo + 1)
                                                                                    ]
-                        else mkPrimCall ret out_width "Extract" [e, aNat hi, aNat lo]
+                        else mkPrimCall ret out_width "Extract" [e, aNatAt (getPosition e) hi, aNatAt (getPosition e) lo]
 
 -- Generate an expression for a wide concatenation operator.
 -- Wide concats are special because we need to handle 2, 3 or more
@@ -1123,7 +1124,7 @@ aExprToCExpr ret f@(AFunCall {}) =
                   otherwise -> Nothing
      args <- convertArgList arg_list
      return $ wrapReturn ret' ((var name) `cCall` args)
-aExprToCExpr _ (ASAny ty _) =
+aExprToCExpr _ (ASAny _ ty _) =
   internalError "ASAny should not exist past SimExpand"
 aExprToCExpr _ x = internalError ("Unhandled expr: " ++ (show x))
 
@@ -1229,7 +1230,7 @@ simFnStmtToCStmt s@(SFSAssignAction isPort aid act ty) =
        Direct    -> do let dst = if isPort
                                  then aPortIdToCLval aid
                                  else aDefIdToCLval aid
-                       undet <- mkUndetVal ty
+                       undet <- mkUndetVal (getPosition aid) ty
                        return $ if_cond cond
                                   (dst `assign` call)
                                   (Just (dst `assign` undet))
@@ -1720,9 +1721,9 @@ simCCBlockToClassDeclaration genVCD sb_map sb =
 -- does that).
 mkCtorInit :: S.Set AId -> (AType,AId) -> Maybe (AId,[AExpr])
 mkCtorInit task_id_set (aty@(ATBit sz),aid)
-  | sz > 64     = Just (aid,[aNat sz])
+  | sz > 64     = Just (aid,[aNatAt (getPosition aid) sz])
   | (S.member aid task_id_set)
-                = let val = ASInt defaultAId aty (ilHex (aaaa sz))
+                = let val = ASInt (defaultAIdAt (getPosition aid)) aty (ilHex (aaaa sz))
                   in  Just (aid,[val])
   | otherwise   = Nothing
 mkCtorInit _ (aty@(ATTuple _),aid) =

@@ -5,6 +5,7 @@ import ASyntaxUtil
 import Data.List(partition)
 import PFPrint
 import IntLit(IntLit(..))
+import Position(getPosition)
 import qualified Data.Map as M
 import qualified Data.Set as S
 import BackendNamingConventions
@@ -183,7 +184,7 @@ aInlineWires flags pkg@(ASPackage { aspkg_state_instances = vs,
                     else if (rw_data_id `S.member` defset) then
                         ([], [(rw_data_id, rw_get_id)])
                     else
-                        ([ADef rw_get_id (ATBit sz) (ASAny (ATBit sz) Nothing) []],
+                        ([ADef rw_get_id (ATBit sz) (aAnyAt (getPosition rw_get_id) (ATBit sz) Nothing) []],
                          [])
                 -- the output names
                 outputs =

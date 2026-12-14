@@ -8,5 +8,6 @@ import CSyntax
 
 mkPoisonedCDefn :: Id -> CQType -> CDefn
 mkPoisonedCDefn i cqt = CValueSign (CDef i cqt [body])
-  where body = CClause [] [] (CApply (CVar idPrimPoisonedDef) [name_expr])
-        name_expr = CApply (CVar idPrimGetName) [CVar i]
+  where pos = getPosition i
+        body = CClause [] [] (CApply (CVar (idPrimPoisonedDefAt pos)) [name_expr])
+        name_expr = CApply (CVar (idPrimGetNameAt pos)) [CVar i]

@@ -51,10 +51,10 @@ import Util(fst3)
 -- generate a qualified ID from the string Foo::x
 genId :: String -> Id
 genId s =  case (elemIndices ':' s)  of
-             [] -> mk_homeless_id s
+             [] -> mkCmdId s
              [a,b] -> let q = take (a) s
                           n = drop (b+1) s
-                      in setIdQualString  (mk_homeless_id n) q
+                      in setIdQualString  (mkCmdId n) q
              _  -> error $ "Ill formed identifier name: '" ++ s ++ "'"
 
 --------------------------------------------------------------------------------

@@ -8,6 +8,7 @@ import Flags(Flags(..), quiet)
 import FileNameUtil(mkVPICName, mkVPIHName, mkVPIArrayCName,
                     getRelativeFilePath, dropSuf, baseName)
 import AVerilogUtil(vNameToTask)
+import Position(cmdPosition)
 import FileIOUtil(writeFileCatch)
 import PPrint (ppReadable)
 import TopUtils(putStrLnF, commentC)
@@ -114,8 +115,8 @@ writeWrapper errh flags prefix blurb ff =
                       (ppReadable (protect_header h_file_tag h_segments))
 
      -- write the file contents
-     writeFileCatch errh c_filename c_contents
-     writeFileCatch errh h_filename h_contents
+     writeFileCatch errh cmdPosition c_filename c_contents
+     writeFileCatch errh cmdPosition h_filename h_contents
      -- report the file to the user with relative path
      unless (quiet flags) $ putStrLnF $ "VPI wrapper files created: " ++
                                         (dropSuf h_filename_rel) ++ ".{c,h}"
@@ -315,7 +316,7 @@ genVPIRegistrationArray errh flags prefix blurb ffs =
                       (ppReadable (comment "registration array" reg_array))
 
      -- write the file contents
-     writeFileCatch errh c_filename c_contents
+     writeFileCatch errh cmdPosition c_filename c_contents
      -- report the file to the user with relative path
      unless (quiet flags) $ putStrLnF $ "VPI registration array file created: " ++ c_filename_rel
      -- return the file name

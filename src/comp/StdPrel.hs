@@ -55,8 +55,10 @@ mkImpliedInst p' p = Inst r [] ([pp'] :=> p) (Just idPrelude)
   where pp' = mkPredWithPositions [] p'
         instTy = predToType p
         ty = predToType p' `fn` instTy
-        def = CDefT id_fun [] (CQType [] ty) [CClause [CPAny noPosition] [] (mkNumInstBody instTy)]
-        r = Cletseq [CLValueSign def []] (CVar id_fun)
+        pos = getPosition instTy
+        f = id_funAt pos
+        def = CDefT f [] (CQType [] ty) [CClause [CPAny pos] [] (mkNumInstBody instTy)]
+        r = Cletseq [CLValueSign def []] (CVar f)
 
 -- the DVS are the type variables in the concrete type of a type signature
 -- (i.e.  without provisos)
@@ -195,8 +197,8 @@ genAddInsts symT _ _ p@(IsIn c [t1, t2, t3])
         b1_b2_intersection = intersectionAddTerms b1 b2
         b1_rem = differenceAddTerms b1 b1_b2_intersection
         b2_rem = differenceAddTerms b2 b1_b2_intersection
-        t12' = fromAddTerms b1_rem
-        t3' = fromAddTerms b2_rem
+        t12' = fromAddTerms (getPosition [t1, t2]) b1_rem
+        t3' = fromAddTerms (getPosition t3) b2_rem
         -- look up the class, rather than construct it, for better sharing
         clsNumEq = mustFindClass symT (CTypeclass idNumEq)
 
@@ -292,21 +294,22 @@ toAddTerms (TAp (TAp tc t1) t2)
     | tc == tSub = unionAddTerms (toAddTerms t1) (invertAddTerms (toAddTerms t2))
 toAddTerms t = singletonAddTerms t
 
-fromAddTerms :: AddTerms -> Type
-fromAddTerms (AddTerms 0 add_b sub_b) =
-    mkAddType (B.toList add_b) (B.toList sub_b)
-fromAddTerms (AddTerms i add_b sub_b) =
-    let it = cTNum (abs i) noPosition  -- XXX better position?
+-- The position is for the numeric literals the terms need
+fromAddTerms :: Position -> AddTerms -> Type
+fromAddTerms pos (AddTerms 0 add_b sub_b) =
+    mkAddType pos (B.toList add_b) (B.toList sub_b)
+fromAddTerms pos (AddTerms i add_b sub_b) =
+    let it = cTNum (abs i) pos
     in  if (i > 0)
-        then mkAddType (it : B.toList add_b) (B.toList sub_b)
-        else mkAddType (B.toList add_b)      (it : B.toList sub_b)
+        then mkAddType pos (it : B.toList add_b) (B.toList sub_b)
+        else mkAddType pos (B.toList add_b)      (it : B.toList sub_b)
 
-mkAddType :: [Type] -> [Type] -> Type
-mkAddType add_ts sub_ts =
+mkAddType :: Position -> [Type] -> [Type] -> Type
+mkAddType pos add_ts sub_ts =
     let mkTAdd t1 t2 = TAp (TAp tAdd t1) t2
         mkTSub t1 t2 = TAp (TAp tSub t1) t2
         add_val = case add_ts of
-                     [] -> cTNum 0 noPosition  -- XXX better position?
+                     [] -> cTNum 0 pos
                      ts -> foldr1 mkTAdd add_ts
     in  foldl mkTSub add_val sub_ts
 
@@ -794,8 +797,8 @@ genMulInsts symT _ _ p@(IsIn c [t1, t2, t3])
        common_divisor = constIntersectionMulTerms b1 b2
        b1_rem = constDifferenceMulTerms b1 common_divisor
        b2_rem = constDifferenceMulTerms b2 common_divisor
-       t12' = fromMulTerms b1_rem
-       t3' = fromMulTerms b2_rem
+       t12' = fromMulTerms (getPosition [t1, t2]) b1_rem
+       t3' = fromMulTerms (getPosition t3) b2_rem
        -- look up the class, rather than construct it, for better sharing
        clsNumEq = mustFindClass symT (CTypeclass idNumEq)
 
@@ -880,16 +883,17 @@ toMulTerms (TAp (TAp tc t1) t2)
     | tc == tMul = unionMulTerms (toMulTerms t1) (toMulTerms t2)
 toMulTerms t = singletonMulTerms t
 
-fromMulTerms :: MulTerms -> Type
-fromMulTerms (MulTerms 1 mul_b) =
-    mkMulType (B.toList mul_b)
-fromMulTerms (MulTerms i mul_b) =
-    let it = cTNum i noPosition  -- XXX better position?
-    in  mkMulType (it : B.toList mul_b)
+-- The position is for the numeric literals the terms need
+fromMulTerms :: Position -> MulTerms -> Type
+fromMulTerms pos (MulTerms 1 mul_b) =
+    mkMulType pos (B.toList mul_b)
+fromMulTerms pos (MulTerms i mul_b) =
+    let it = cTNum i pos
+    in  mkMulType pos (it : B.toList mul_b)
 
-mkMulType :: [Type] -> Type
-mkMulType [] = cTNum 1 noPosition  -- XXX better position?
-mkMulType mul_ts =
+mkMulType :: Position -> [Type] -> Type
+mkMulType pos [] = cTNum 1 pos
+mkMulType _ mul_ts =
     let mkTMul t1 t2 = TAp (TAp tMul t1) t2
     in  foldr1 mkTMul mul_ts
 

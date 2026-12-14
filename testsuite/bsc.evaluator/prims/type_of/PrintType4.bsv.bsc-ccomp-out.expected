@@ -1,6 +1,6 @@
 checking package dependencies
 compiling PrintType4.bsv
 code generation for sysPrintType4 starts
-Compilation message: Integer
+Compilation message: "PrintType4.bsv", line 4, column 12: Integer
 Elaborated module file created: sysPrintType4.ba
 All packages are up to date.

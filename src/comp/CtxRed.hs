@@ -6,7 +6,9 @@ import Control.Monad(when)
 import PFPrint
 import Id
 import PreIds(tmpTyVarIds)
-import Error(internalError, EMsg, ErrorHandle, bsWarning, bsError)
+import Control.Monad.Except(catchError, throwError)
+import Error(internalError, EMsg, EMsgs(..), ErrorHandle, bsWarning, bsError)
+import Deriving(derivedInstances, addDerivedInstanceNote)
 import Flags(Flags)
 import CSyntax
 import Type
@@ -39,7 +41,12 @@ cCtxReduceIO :: ErrorHandle -> Flags -> SymTab -> CPackage ->
 cCtxReduceIO errh flags s (CPackage mi exps imps impsigs fixs ds includes) = do
     -- The False argument to 'runTI' indicates that incoherent instances should not be matched at this time
     -- We want to preserve those contexts to be handled in typecheck (XXX why?)
-    let ti_res = runTI flags False s (mapM ctxRed ds)
+    let derived = derivedInstances s mi ds
+        ctxRedTop d@(Cinstance (CQType _ t) _) =
+            ctxRed d `catchError` \ (EMsgs emsgs) ->
+                throwError (EMsgs (addDerivedInstanceNote s derived t emsgs))
+        ctxRedTop d = ctxRed d
+    let ti_res = runTI flags False s (mapM ctxRedTop ds)
     when (not (null (tiWarnings ti_res))) $ bsWarning errh (tiWarnings ti_res)
     case tiResult ti_res of
       Left emsgs -> bsError errh emsgs

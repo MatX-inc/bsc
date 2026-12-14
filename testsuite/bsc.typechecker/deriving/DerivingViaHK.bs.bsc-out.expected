@@ -8,3 +8,5 @@ Error: "DerivingViaHK.bs", line 4, column 2: (T0030)
     DerivingViaHK.Weird a
       Introduced at the following locations:
 	"DerivingViaHK.bs", line 4, column 2
+  In the instance of `DerivingViaHK.Weird' derived for `DerivingViaHK.I'',
+  requested at "DerivingViaHK.bs", line 12, column 11.

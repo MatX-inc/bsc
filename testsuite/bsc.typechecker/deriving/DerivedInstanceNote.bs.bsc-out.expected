@@ -1,0 +1,14 @@
+checking package dependencies
+compiling DerivedInstanceNote.bs
+Error: "DerivedInstanceNote.bs", line 11, column 12: (T0031)
+  The contexts for this expression could not be resolved because there are no
+  instances of the form:
+    Prelude.Eq DerivedInstanceNote.Foo
+  In the instance of `Prelude.Eq' derived for `DerivedInstanceNote.Bar'.
+Error: "DerivedInstanceNote.bs", line 11, column 12: (T0032)
+  This expression requires the following context which could not be resolved:
+    Prelude.Eq DerivedInstanceNote.Bar
+  An instance for this context exists, but it depends on the following context
+  for which there is no instance:
+    Prelude.Eq DerivedInstanceNote.Foo
+  In the instance of `Prelude.Eq' derived for `DerivedInstanceNote.Bar'.

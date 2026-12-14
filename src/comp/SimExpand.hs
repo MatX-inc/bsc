@@ -12,7 +12,7 @@ import qualified Data.Set as S
 import IOUtil(progArgs)
 import Error (internalError, EMsg, ErrMsg(..), ErrorHandle, bsError,
               convExceptTToIO)
-import Position (noPosition, getPosition)
+import Position (getPosition)
 import PPrint
 import Flags
 import FStringCompat(mkFString)
@@ -83,16 +83,16 @@ simExpand errh flags topname fabis = do
                Nothing     -> internalError ("simExpand: topmodId not found")
     when ((not (genSysC flags)) && (not (blockCodegen flags)) &&
           (hasEnabledMethod topModInfo)) $
-        bsError errh [(noPosition, EBSimEnablePragma)]
+        bsError errh [(getPosition topmodId, EBSimEnablePragma)]
 
     -- reject top-level modules with arguments or params in Bluesim or SystemC
     let (top_args, top_params) = getArgsAndParams topModInfo
     when (not (blockCodegen flags)) $
      if (genSysC flags)
      then when ((not (null top_args)) || (not (null top_params))) $
-               bsError errh [(noPosition, EBSimTopLevelArgOrParam True (top_args ++ top_params))]
+               bsError errh [(getPosition topmodId, EBSimTopLevelArgOrParam True (top_args ++ top_params))]
      else when ((not (null top_args)) || (not (null top_params))) $
-               bsError errh [(noPosition, EBSimTopLevelArgOrParam False (top_args ++ top_params))]
+               bsError errh [(getPosition topmodId, EBSimTopLevelArgOrParam False (top_args ++ top_params))]
 
     simpkgs <- mapM (simExpandABin errh flags) (map snd modinfos_used_by_name)
     let pkg_map = M.fromList (map (\p -> (sp_name p,p)) simpkgs)
@@ -2025,7 +2025,7 @@ eDomain m (ASDef _ d) = M.findWithDefault err d m
 eDomain _ (ASInt _ _ _) = []
 eDomain _ (ASReal _ _ _) = []
 eDomain _ (ASStr _ _ _) = []
-eDomain _ (ASAny _ _) = []
+eDomain _ (ASAny _ _ _) = []
 -- the uses are counted on the action side
 eDomain _ (ATaskValue { }) = []
 eDomain _ e@(ASClock { }) =

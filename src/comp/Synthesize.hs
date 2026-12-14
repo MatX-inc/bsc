@@ -11,7 +11,7 @@ import PPrint
 import IntLit
 import ErrorUtil
 import Flags(Flags, synthesize)
-import Position(noPosition)
+import Position(Position, getPosition)
 import FStringCompat(mkFString)
 import Id
 import Prim
@@ -125,12 +125,12 @@ getDefs = do
   put $ state { defs = [], cse_map = M.empty }
   return $ reverse ds
 
-newName :: S AId
-newName = do
+newName :: Position -> S AId
+newName pos = do
   state <- get
   i <- gets uniqueId
   put $ state { uniqueId = (i+1) }
-  return $ mkId noPosition (mkFString ("_ds" ++ itos i))
+  return $ mkId pos (mkFString ("_ds" ++ itos i))
 
 --------
 
@@ -164,7 +164,7 @@ toE (APrim aid t p [x,y]) | p == PrimSLE || p == PrimSLT =
             n = case ty of
                   (ATBit sz) -> sz
                   _ -> internalError "Synthesize.toE PrimSLx: n"
-            c = ASInt defaultAId ty (ilHex (2^(n-1)))
+            c = ASInt (defaultAIdAt (getPosition aid)) ty (ilHex (2^(n-1)))
             x' = APrim aid ty PrimXor [x, c]
             y' = APrim aid ty PrimXor [y, c]
         in  toE (APrim aid t (if p == PrimSLE then PrimULE else PrimULT) [x',y'])
@@ -174,22 +174,23 @@ toE (APrim aid t@(ATBit n) PrimExtract [e, h, l]) | h /= l && not (isConst h && 
             m = case te of
                   (ATBit sz) -> sz
                   _ -> internalError "Synthesize.toE PrimExtract: m"
+            lit_id = defaultAIdAt (getPosition aid)
             e1 | m > n     = APrim aid t PrimExtract
                                 [e1f,
-                                 ASInt defaultAId aTNat (ilDec (n-1)),
-                                 ASInt defaultAId (aType h) (ilDec 0)]
+                                 ASInt lit_id aTNat (ilDec (n-1)),
+                                 ASInt lit_id (aType h) (ilDec 0)]
                | n < m     = APrim aid t PrimZeroExt [e1f]
                | otherwise = e1f
             e1f = APrim aid te PrimSRL [e, l]
             e2 = APrim aid t PrimSub
                         [onesh,
-                        ASInt defaultAId t (ilDec 1)]
+                        ASInt lit_id t (ilDec 1)]
             onesh = APrim aid t PrimSL
-                        [ASInt defaultAId t (ilDec 1),
+                        [ASInt lit_id t (ilDec 1),
                          shft]
             shft = APrim aid (aType h) PrimAdd
                         [hml,
-                         ASInt defaultAId (aType h) (ilDec 1)]
+                         ASInt lit_id (aType h) (ilDec 1)]
             hml = APrim aid (aType h) PrimSub [h, l]
             e' = aOptBoolExpr (APrim aid t PrimAnd [e1, e2])
         in  toE e'
@@ -199,7 +200,7 @@ toE (AFunCall t i f isC es) = mapM toSE es >>= return . AFunCall t i f isC
 toE e = return e
 
 toSE :: AExpr -> S AExpr
-toSE (ASAny t _) = return (ASInt defaultAId t (ilDec 0))
+toSE e@(ASAny _ t _) = return (ASInt (defaultAIdAt (getPosition e)) t (ilDec 0))
 toSE e@(ASInt {}) = return e
 toSE e@(ASStr {}) = return e
 toSE e@(ASDef {}) = return e
@@ -217,7 +218,7 @@ addExpr e = do
     case mi of
      Just i -> return i
      Nothing -> do
-        i <- newName
+        i <- newName (getPosition e')
         addDef i e' []
         return i
 
@@ -269,12 +270,12 @@ synDef (i, e, props) = do
 synExp :: AExpr -> S [AExpr]
 synExp (APrim aid t p es) = synPrim aid t p es
 synExp e@(ANoInlineFunCall t _ _ _) = do
-        i <- newName
+        i <- newName (getPosition e)
         addDef i e []
         --trace ("synExp: ANoInlineFunCall " ++ ppReadable (i, e)) $ return ()
         return (splitASDef t i)
 synExp e@(AFunCall t _ _ _ _) = do
-        i <- newName
+        i <- newName (getPosition e)
         addDef i e []
         --trace ("synExp: AFunCall " ++ ppReadable (i, e)) $ return ()
         return (splitASDef t i)
@@ -292,7 +293,7 @@ synExp v@(ASDef (ATBit 1) i) = return [ v ]
 synExp (ASDef (ATBit n) i) = return [ ASDef aTBool (wireId i k) | k <- [0..fromInteger n-1] ]
 synExp (ASInt aid (ATBit n) (IntLit _ _ i)) = return [ ASInt aid aTBool (ilSizedBin 1 b) | b <- reverse (integerToBits n i) ]
 synExp (ASStr _ _ _) = internalError "Synthesize.synExp: ASStr"
-synExp (ASAny t _) = internalError "Synthesize.synExp: ASAny"
+synExp (ASAny _ t _) = internalError "Synthesize.synExp: ASAny"
 synExp _ = internalError( "Synthesize::synExp" )
 
 synExpS :: AExpr -> S [AExpr]
@@ -311,7 +312,7 @@ splitASPort t i = splitVar t i (ASPort t i)
 splitVar :: AType -> AId -> AExpr -> [AExpr]
 splitVar t@(ATBit 1) i v = [v]
 splitVar t@(ATBit n) i v =
-    [ APrim i aTBool PrimExtract [v, aj, aj] | j <- [0..n-1], let aj = aNat j ]
+    [ APrim i aTBool PrimExtract [v, aj, aj] | j <- [0..n-1], let aj = aNatAt (getPosition i) j ]
 splitVar _ _ _ = internalError( "Synthesize::splitVar" )
 
 -- ---------------
@@ -477,7 +478,7 @@ synPrim aid t@(ATBit n) p es =
         trace ("synPrim: unimplemented " ++ ppReadable (p,t,es)) $
         return (map (const unknown) [1..n])
   where -- XXX using a fake port reference to create a reference to 'z' value
-        unknown = ASPort aTBool (mkId noPosition (mkFString "z"))
+        unknown = ASPort aTBool (mkId (getPosition aid) (mkFString "z"))
 
 synPrim aid t p es = internalError ("synPrim: not bit: " ++ ppReadable (p,t,es))
 

@@ -119,7 +119,7 @@ wrapFun errh pkgId d@(CDef i qt@(CQType [] t) cs) =
         -- propagate arguments names, if possible
         -- XXX names are a little uglier for classic defs
         -- XXX do we need to propagate type-info as well?
-        argNames = map fst (getDefArgs cs t)
+        argNames = map fst (getDefArgs pos cs t)
 
         -- ----------
         -- generate a new interface

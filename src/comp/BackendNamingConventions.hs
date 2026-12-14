@@ -350,17 +350,15 @@ regReadId, regWriteId :: Position -> Id
 regReadId  pos = mkId pos (mkFString regReadStr)
 regWriteId pos = mkId pos (mkFString regWriteStr)
 
--- XXX no position?
 regReadResId, regWriteEnId, regWriteArgId :: Id -> Id
-regReadResId  i = mkMethId i (regReadId noPosition)  Nothing (MethodResult Nothing)
-regWriteEnId  i = mkMethId i (regWriteId noPosition) Nothing MethodEnable
-regWriteArgId i = mkMethId i (regWriteId noPosition) Nothing (MethodArg 1 Nothing)
+regReadResId  i = mkMethId i (regReadId (getPosition i))  Nothing (MethodResult Nothing)
+regWriteEnId  i = mkMethId i (regWriteId (getPosition i)) Nothing MethodEnable
+regWriteArgId i = mkMethId i (regWriteId (getPosition i)) Nothing (MethodArg 1 Nothing)
 
-regSchedInfo :: SchedInfo Id
-regSchedInfo =
-    let r = regReadId noPosition -- XXX hopefully the pos doesn't matter
-        w = regWriteId noPosition -- XXX
-        cfs = [(r,r)]
+-- the scheduling annotations of a register with the given read and write methods
+regSchedInfo :: Id -> Id -> SchedInfo Id
+regSchedInfo r w =
+    let cfs = [(r,r)]
         sbs = [(r,w)]
         sbrs = [(w,w)]
     in  SchedInfo { methodConflictInfo =
@@ -378,18 +376,21 @@ cregToReg old_avi =
 
         updVPort new_vn (_, ps) = (new_vn, ps)
 
+        -- the register's methods, at the positions of the CReg methods they replace
+        oldMethodPos i = getPosition [ nm | Method { vf_name = nm } <- vFields old_vmi, nm == i ]
+        read_id  = regReadId  $ oldMethodPos $ cregReadId 0
+        write_id = regWriteId $ oldMethodPos $ cregWriteId 0
+
         (new_vFields, new_meth_types) =
             let convField (Method nm c r m [] [res] Nothing, ts)
                     | (nm == cregReadId 0)
-                    = let nm' = regReadId (getPosition nm)
-                          res' = updVPort qoutPortName res
-                      in  Just (Method nm' c r m [] [res'] Nothing, ts)
+                    = let res' = updVPort qoutPortName res
+                      in  Just (Method read_id c r m [] [res'] Nothing, ts)
                 convField (Method nm c r m [[arg]] [] (Just en), ts)
                     | (nm == cregWriteId 0)
-                    = let nm' = regWriteId (getPosition nm)
-                          arg' = updVPort dinPortName arg
+                    = let arg' = updVPort dinPortName arg
                           en' = updVPort enPortName en
-                      in  Just (Method nm' c r m [[arg']] [] (Just en'), ts)
+                      in  Just (Method write_id c r m [[arg']] [] (Just en'), ts)
                 convField _ = Nothing
             in  unzip $
                   mapMaybe convField $
@@ -416,7 +417,7 @@ cregToReg old_avi =
                            (vRst old_vmi)
                            (vArgs old_vmi)
                            new_vFields
-                           regSchedInfo
+                           (regSchedInfo read_id write_id)
                            (VPathInfo [])
     in
         AVInst { avi_vname = avi_vname old_avi

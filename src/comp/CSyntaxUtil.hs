@@ -44,8 +44,8 @@ pMkTuple pos (p:ps) = CPCon (setIdPosition pos idComma) [p, pMkTuple pos ps]
 mkEitherTree :: Position -> Int -> Int -> CExpr -> CExpr
 mkEitherTree pos 0 1 e = e
 mkEitherTree pos i n e
-  | i < leftSize = CCon idLeft  [mkEitherTree pos i leftSize e]
-  | i < n        = CCon idRight [mkEitherTree pos (i - leftSize) rightSize e]
+  | i < leftSize = CCon (idLeftAt pos)  [mkEitherTree pos i leftSize e]
+  | i < n        = CCon (idRightAt pos) [mkEitherTree pos (i - leftSize) rightSize e]
   | otherwise    = error $ "Index " ++ show i ++ " out of range for Either tree of size " ++ show n
   where leftSize = (n + 1) `div` 2
         rightSize = n `div` 2
@@ -53,8 +53,8 @@ mkEitherTree pos i n e
 pMkEitherTree :: Position -> Int -> Int -> CPat -> CPat
 pMkEitherTree pos 0 1 e = e
 pMkEitherTree pos i n e
-  | i < leftSize = CPCon idLeft  [pMkEitherTree pos i leftSize e]
-  | i < n        = CPCon idRight [pMkEitherTree pos (i - leftSize) rightSize e]
+  | i < leftSize = CPCon (idLeftAt pos)  [pMkEitherTree pos i leftSize e]
+  | i < n        = CPCon (idRightAt pos) [pMkEitherTree pos (i - leftSize) rightSize e]
   | otherwise    = error $ "Index " ++ show i ++ " out of range for Either tree of size " ++ show n
   where leftSize = (n + 1) `div` 2
         rightSize = n `div` 2
@@ -66,6 +66,10 @@ isCPVar _ = False
 mkMaybe :: (Maybe CExpr) -> CExpr
 mkMaybe Nothing = CCon idInvalid []
 mkMaybe (Just e) = CCon idValid [e]
+
+mkMaybeAt :: Position -> Maybe CExpr -> CExpr
+mkMaybeAt pos Nothing = CCon (idInvalidAt pos) []
+mkMaybeAt pos (Just e) = CCon (idValidAt pos) [e]
 
 mkList :: Position -> [CExpr] -> CExpr
 mkList pos [] = CCon (idNil pos) []
@@ -81,14 +85,14 @@ numLiteralAt pos num = CLit $ num_to_cliteral_at pos num
 stringLiteralAt :: Position -> String -> CExpr
 stringLiteralAt pos s = CLit $ CLiteral pos $ LString s
 
-typeLiteral :: CType -> CExpr
-typeLiteral t = cVApply idTypeOf [CHasType anyExpr (CQType [] t)]
+typeLiteral :: Position -> CType -> CExpr
+typeLiteral pos t = cVApply (idTypeOfAt pos) [CHasType (anyExprAt pos) (CQType [] t)]
 
 posLiteral :: Position -> CExpr
 posLiteral pos = CLit $ CLiteral pos LPosition
 
 noRead :: CExpr -> CExpr
-noRead e = (CApply (CVar idAsIfc) [e])
+noRead e = (CApply (CVar (idAsIfcAt (getPosition e))) [e])
 
 data SizeGuess = Guess CType
                | NoGuess

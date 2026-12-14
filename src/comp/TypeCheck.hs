@@ -26,6 +26,10 @@ import TIMonad
 import TCMisc
 import TCheck
 import CtxRed
+import Deriving(derivedInstances, addDerivedInstanceNote)
+import GenWrapUtils(isGenId, hasGenSuffix, dropGenSuffixId)
+import PreIds(idModule)
+import CType(getArrows)
 import SymTab
 import Assump
 import CSubst(cSubstN)
@@ -35,7 +39,7 @@ import Util(separate, apFst, quote)
 cTypeCheck :: ErrorHandle -> Flags -> SymTab -> CPackage ->
              IO (CPackage, Bool, S.Set Id, CATFCache)
 cTypeCheck errh flags symtab (CPackage name exports imports impsigs fixs defns includes) = do
-    (typecheckedDefns, typeWarns, usedPkgs, haveErrors, atfCache) <- tiDefns errh symtab flags defns
+    (typecheckedDefns, typeWarns, usedPkgs, haveErrors, atfCache) <- tiDefns errh symtab flags name defns
 
     -- Issue type warnings
     when (not (null typeWarns)) $ bsWarning errh typeWarns
@@ -47,14 +51,20 @@ cTypeCheck errh flags symtab (CPackage name exports imports impsigs fixs defns i
 
 
 -- type check top-level definitions in parallel (since they are independent)
-tiDefns :: ErrorHandle -> SymTab -> Flags -> [CDefn] ->
+tiDefns :: ErrorHandle -> SymTab -> Flags -> Id -> [CDefn] ->
            IO ([CDefn], [WMsg], S.Set Id, Bool, CATFCache)
-tiDefns errh s flags ds = do
+tiDefns errh s flags mi ds = do
   let ai = allowIncoherentMatches flags
+  let derived = derivedInstances s mi ds
+      -- instances have become dictionary definitions (see convInst)
+      noteDerived (CValueSign (CDef i (CQType _ t) _)) emsgs
+          | hasIdProp i IdPDict = addDerivedInstanceNote s derived t emsgs
+      noteDerived _ emsgs = emsgs
   let checkDef d = (defErr, warns, usedPkgs, atfCache)
         where ti_res = runTI flags ai s $ tiOneDef d
               (warns, usedPkgs, atfCache) = (tiWarnings ti_res, tiUsedPackages ti_res, tiATFCache ti_res)
-              defErr = case tiResult ti_res of
+              defErr = either (Left . noteDerived d) Right $
+                       case tiResult ti_res of
                           (Left emsgs)  -> Left emsgs
                           (Right cdefn) -> rmFreeTypeVars cdefn
   let (checks, wss, pkgss, atfCaches) = unzip4 (map checkDef ds)
@@ -83,8 +93,10 @@ nullAssump = []
 tiOneDef :: CDefn -> TI CDefn
 tiOneDef d@(CValueSign (CDef i t s)) = do
         --trace ("TC " ++ ppReadable i) $ return ()
+        let mi = reportedDefName i t
+        setDefName mi
         (rs, ~(CLValueSign d' _)) <- tiExpl nullAssump (i, t, s, [])
-        checkTopPreds (Just i) d rs
+        checkTopPreds mi d rs
         s <- getSubst'
         clearSubst
         return (CValueSign (apSub s d'))
@@ -117,6 +129,16 @@ tiOneDef d@(Cclass incoh cps ik is fd ats fs) = do
     return d
 tiOneDef d@(CValue i s) = errorAtId ENoTopTypeSign i
 tiOneDef d = return d
+
+-- The definition named in context errors from inside "i": a module that
+-- GenWrap renamed is named as the user wrote it, and GenWrap's other
+-- definitions (the interface conversions) are not named.
+reportedDefName :: Id -> CQType -> Maybe Id
+reportedDefName i (CQType _ t)
+    | not (isGenId i) = Just i
+    | isModule && hasGenSuffix (getIdBaseString i) = Just (dropGenSuffixId i)
+    | otherwise = Nothing
+  where isModule = leftCon (snd (getArrows t)) == Just idModule
 
 -- Force the substitution to make sure we don't drag around cruft.
 getSubst' :: TI Subst

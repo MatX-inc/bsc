@@ -9,7 +9,7 @@ import IntLit
 import Undefined
 import PPrint(ppReadable, ppString)
 import ErrorUtil(internalError)
-import Position(noPosition, Position)
+import Position(noPosition, Position, firstPos)
 import StdPrel
 import Prim
 import Id
@@ -232,10 +232,12 @@ isActionType x = (x == itAction) || (isitActionValue_ x) || (isitAction x)
 iMkLit :: IType -> Integer -> IExpr a
 iMkLit t i = ICon idIntLit (ICInt { iConType = t, iVal = ilDec i })
 
+-- (the position is forced, so that a constant folded from larger
+-- expressions does not keep them alive)
 iMkLitAt :: Position -> IType -> Integer -> IExpr a
 iMkLitAt pos t i =
     let ci = setIdPosition pos idIntLit
-    in  ICon ci (ICInt { iConType = t, iVal = ilDec i })
+    in  ci `seq` ICon ci (ICInt { iConType = t, iVal = ilDec i })
 
 iMkLitWB :: IType -> Maybe Integer -> Integer -> Integer -> IExpr a
 iMkLitWB t w b i =
@@ -300,14 +302,12 @@ iMkName id name = ICon id (ICName itName name)
 icType :: Id -> IType -> IExpr a
 icType i t = ICon i (ICType { iConType = itType, iType = t })
 
-icPred :: Pred a -> IExpr a
-icPred p = ICon idPredLit (ICPred { iConType = itPred, iPred = p })
+icPredAt :: Position -> Pred a -> IExpr a
+icPredAt pos p = ICon (setIdPosition pos idPredLit) (ICPred { iConType = itPred, iPred = p })
 
-icUndet :: IType -> UndefKind -> IExpr a
-icUndet t u = icUndetAt noPosition t u
-
+-- (the position is forced, as in iMkLitAt)
 icUndetAt :: Position -> IType -> UndefKind -> IExpr a
-icUndetAt pos t u = ICon (dummyId pos) (ICUndet t u Nothing)
+icUndetAt pos t u = let i = dummyId pos in i `seq` ICon i (ICUndet t u Nothing)
 
 iMkString :: String -> IExpr a
 iMkString s = ICon idStringLit (ICString itString s)
@@ -329,34 +329,34 @@ iMkCharAt pos c = ICon (setIdPosition pos idCharLit) (ICChar itChar c)
 iMkHandle :: Handle -> IExpr a
 iMkHandle h = ICon idHandleLit (ICHandle itHandle h)
 
-iMkBufferMode :: BufferMode -> IExpr a
-iMkBufferMode NoBuffering =
-  IAps icPrimChr [mkNumConT 2, itBufferMode] [iMkLitSize 2 0]
-iMkBufferMode LineBuffering =
-  IAps icPrimChr [mkNumConT 2, itBufferMode] [iMkLitSize 2 1]
-iMkBufferMode (BlockBuffering msz) =
+iMkBufferMode :: Position -> BufferMode -> IExpr a
+iMkBufferMode pos NoBuffering =
+  IAps icPrimChr [mkNumConT 2, itBufferMode] [iMkLitSizeAt pos 2 0]
+iMkBufferMode pos LineBuffering =
+  IAps icPrimChr [mkNumConT 2, itBufferMode] [iMkLitSizeAt pos 2 1]
+iMkBufferMode pos (BlockBuffering msz) =
   let ic_ty = (itMaybe itInteger) `itFun` itBufferMode
       cti = ConTagInfo { conNo = 2, numCon = 3, conTag = 2, tagSize = 2 }
-      ic = ICon idBlockBuffering
+      ic = ICon (setIdPosition pos idBlockBuffering)
              (ICCon { iConType = ic_ty, conTagInfo = cti })
       e = case msz of
-             Nothing -> iMkInvalid itInteger
-             Just sz -> iMkValid itInteger (iMkLit itInteger (toInteger sz))
+             Nothing -> iMkInvalid pos itInteger
+             Just sz -> iMkValid pos itInteger (iMkLitAt pos itInteger (toInteger sz))
   in  IAps ic [] [e]
 
-iMkInvalid :: IType -> IExpr a
-iMkInvalid t = IAps icPrimChr [mkNumConT 1, itMaybe t] [iMkLitSize 1 0]
+iMkInvalid :: Position -> IType -> IExpr a
+iMkInvalid pos t = IAps icPrimChr [mkNumConT 1, itMaybe t] [iMkLitSizeAt pos 1 0]
 
-iMkValid :: IType -> IExpr a -> IExpr a
-iMkValid t e =
+iMkValid :: Position -> IType -> IExpr a -> IExpr a
+iMkValid pos t e =
   let a = take1tmpVarIds
       ic_ty = ITForAll a IKStar $ (ITVar a) `itFun` (itMaybe (ITVar a))
       cti = ConTagInfo { conNo = 1, numCon = 2, conTag = 1, tagSize = 1 }
-      ic = ICon idValid (ICCon { iConType = ic_ty, conTagInfo = cti })
+      ic = ICon (setIdPosition pos idValid) (ICCon { iConType = ic_ty, conTagInfo = cti })
   in  IAps ic [t] [e]
 
-iMkNil :: IType -> IExpr a
-iMkNil t = IAps icPrimChr [mkNumConT 1, itList t] [iMkLitSize 1 0]
+iMkNil :: Position -> IType -> IExpr a
+iMkNil pos t = IAps icPrimChr [mkNumConT 1, itList t] [iMkLitSizeAt pos 1 0]
 
 -- The Cons constructor's internal struct type, matching the frontend's
 -- anonymous struct (List_$Cons with fields _1, _2) from CParser.  The
@@ -371,24 +371,24 @@ itListCons t =
       ti = TIstruct (SDataCon idList False) [id_1, id_2]
   in  ITAp (ITCon tc_id (IKFun IKStar IKStar) ti) t
 
-iMkCons :: IType -> IExpr a -> IExpr a -> IExpr a
-iMkCons t e_hd e_tl =
+iMkCons :: Position -> IType -> IExpr a -> IExpr a -> IExpr a
+iMkCons pos t e_hd e_tl =
   let a = take1tmpVarIds
       ic_ty = ITForAll a IKStar $
               itListCons (ITVar a) `itFun` (itList (ITVar a))
       cti = ConTagInfo { conNo = 1, numCon = 2, conTag = 1, tagSize = 1 }
-      ic = ICon (idCons noPosition)
+      ic = ICon (idCons pos)
                 (ICCon { iConType = ic_ty, conTagInfo = cti })
       (id_1:id_2:_) = tupleIds
-      tc_id = mkTCId idList (idCons noPosition)
+      tc_id = mkTCId idList (idCons pos)
       tup_ty = ITForAll a IKStar $
                (ITVar a) `itFun` itList (ITVar a) `itFun` itListCons (ITVar a)
       tup = ICon tc_id (ICTuple tup_ty [id_1, id_2])
       e = IAps tup [t] [e_hd, e_tl]
   in  IAps ic [t] [e]
 
-iMkList :: IType -> [IExpr a] -> IExpr a
-iMkList t xs = foldr (iMkCons t) (iMkNil t) xs
+iMkList :: Position -> IType -> [IExpr a] -> IExpr a
+iMkList pos t xs = foldr (iMkCons pos t) (iMkNil pos t) xs
 
 iMkBool :: Bool -> IExpr a
 iMkBool True  = iTrue
@@ -401,6 +401,11 @@ iMkBoolAt pos False = iFalseAt pos
 iMkRealBool :: Bool -> IExpr a
 iMkRealBool b = IAps (ICon i (ICPrim t PrimChr)) [] [iMkBool b]
   where i = if b then idTrue else idFalse
+        t = itBit1 `itFun` itBool
+
+iMkRealBoolAt :: Position -> Bool -> IExpr a
+iMkRealBoolAt pos b = IAps (ICon i (ICPrim t PrimChr)) [] [iMkBoolAt pos b]
+  where i = setIdPosition pos (if b then idTrue else idFalse)
         t = itBit1 `itFun` itBool
 
 iTrue :: IExpr a
@@ -428,14 +433,14 @@ ieAnd :: IExpr a -> IExpr a -> IExpr a
 --ieAnd e1 e2@(IAps (ICon _ (ICPrim _ PrimBAnd)) _ [a,b]) | e1 == a || e1 == b = e2
 ieAnd e1 e2 | isTrue e1      = e2
 ieAnd e1 e2 | isTrue e2      = e1
-ieAnd e1 e2 | isFalse e1     = iFalse
-ieAnd e1 e2 | isFalse e2     = iFalse
+ieAnd e1 e2 | isFalse e1     = iFalseAt (iePosition [e1, e2])
+ieAnd e1 e2 | isFalse e2     = iFalseAt (iePosition [e1, e2])
 ieAnd e1 e2                  = IAps iAnd [] [e1, e2]
 
 -- Versions of ieAnd with some optimization -- more expensive call
 ieAndOpt :: IExpr a -> IExpr a -> IExpr a
 ieAndOpt e1 e2 | e1 == e2       = e1
-ieAndOpt e1 e2 | e1 == ieNot e2 = iFalse
+ieAndOpt e1 e2 | e1 == ieNot e2 = iFalseAt (iePosition [e1, e2])
 ieAndOpt e1 e2 = ieAnd e1 e2
 
 
@@ -443,8 +448,8 @@ ieOr :: IExpr a -> IExpr a -> IExpr a
 --ieOr e1 e2@(IAps (ICon _ (ICPrim _ PrimBAnd)) _ [a,b]) | e1 == a || e1 == b = e1
 ieOr e1 e2 | isFalse e1     = e2
 ieOr e1 e2 | isFalse e2     = e1
-ieOr e1 e2 | isTrue e1      = iTrue
-ieOr e1 e2 | isTrue e2      = iTrue
+ieOr e1 e2 | isTrue e1      = iTrueAt (iePosition [e1, e2])
+ieOr e1 e2 | isTrue e2      = iTrueAt (iePosition [e1, e2])
 ieOr e1 e2                  = IAps iOr [] [e1, e2]
 
 ieOrOpt :: IExpr a -> IExpr a -> IExpr a
@@ -454,16 +459,20 @@ ieOrOpt e1 e2@(IAps (ICon _ (ICPrim _ PrimBAnd)) _ [a,b]) | e1 == a || e1 == b =
 ieOrOpt e1 e2@(IAps (ICon _ (ICPrim _ PrimBAnd)) _ [a,b]) | e1 == ieNot a = ieOrOpt e1 b
 ieOrOpt e1 e2@(IAps (ICon _ (ICPrim _ PrimBAnd)) _ [a,b]) | e1 == ieNot b = ieOrOpt e1 a
 ieOrOpt e1 e2 | e1 == e2       = e1
-ieOrOpt e1 e2 | e1 == ieNot e2 = iTrue
+ieOrOpt e1 e2 | e1 == ieNot e2 = iTrueAt (iePosition [e1, e2])
 ieOrOpt e1 e2 = ieOr e1 e2
 
 
 ieNot :: IExpr a -> IExpr a
 ieNot (IAps (ICon _ (ICPrim _ PrimBNot)) _ [e]) = e
 ieNot (IAps p@(ICon _ (ICPrim _ PrimIf)) ts [c,t,e]) = IAps p ts [c, ieNot t, ieNot e]
-ieNot e | isFalse e = iTrue
-ieNot e | isTrue e  = iFalse
+ieNot e | isFalse e = iTrueAt (getIExprPosition e)
+ieNot e | isTrue e  = iFalseAt (getIExprPosition e)
 ieNot e = IAps iNot [] [e]
+
+-- the position of an operator applied to the given expressions
+iePosition :: [IExpr a] -> Position
+iePosition es = firstPos (map getIExprPosition es)
 
 ieIf :: IType -> IExpr a -> IExpr a -> IExpr a -> IExpr a
 --ieIf ty (IAps (ICon _ (ICPrim _ PrimBNot)) _ [c]) t e = ieIf ty c e t
@@ -489,7 +498,8 @@ ieCase :: IType -> Integer -> IExpr a -> [IExpr a] -> IExpr a -> IExpr a
 ieCase elem_ty idx_sz idx es dflt =
   let idx_ty = itBitN idx_sz
       max_idx = (2 ^ idx_sz) - 1
-      mkArm c e = (iMkLit idx_ty c, e)
+      idx_pos = getIExprPosition idx
+      mkArm c e = (iMkLitAt idx_pos idx_ty c, e)
       arms = zipWith mkArm [0..max_idx] es
       n = length arms
       ces = flattenPairs arms
@@ -517,7 +527,7 @@ iePrimWhenPred :: IType -> Pred a -> IExpr a -> IExpr a
 iePrimWhenPred t p e =
   if p == pTrue then
       e
-  else IAps icPrimWhenPred [t] [icPred p, e]
+  else IAps icPrimWhenPred [t] [icPredAt (getIExprPosition e) p, e]
 
 ieJoinR :: IExpr a -> IExpr a -> IExpr a
 ieJoinR e1 e2 | e1 == icNoRules = e2
@@ -704,8 +714,8 @@ icPrimInv = ICon idPrimSL (ICPrim t PrimInv)
         i = take1tmpVarIds
         ty = itBit `ITAp` ITVar i
 
-icPrimIntegerToBit :: IExpr a
-icPrimIntegerToBit = ICon (idFromInteger noPosition) (ICPrim t PrimIntegerToBit)
+icPrimIntegerToBit :: Position -> IExpr a
+icPrimIntegerToBit pos = ICon (idFromInteger pos) (ICPrim t PrimIntegerToBit)
   where t  = ITForAll i IKNum (itInteger `itFun` (aitBit ty))
         ty = ITVar i
         i  = take1tmpVarIds

@@ -262,7 +262,7 @@ doShowSchedule errh flags prefix pkg
     let schedName :: String
         schedName  = mkSchedName (infoDir flags) prefix modstr
     --
-    schedFileH <- openFileCatch errh emptyContext schedName WriteMode
+    schedFileH <- openFileCatch errh emptyContext cmdPosition schedName WriteMode
     unless (quiet flags) $ putStrLn $ "Schedule dump file created: " ++
                                       (getRelativeFilePath schedName )
     let   outputHandles = schedFileH : [stdout | hasDump flags DFschedule]

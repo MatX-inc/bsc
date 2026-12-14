@@ -80,7 +80,7 @@ genIdFromAExpr expr = do
         oldId <- gets uniqueId
         put state{ uniqueId = oldId + 1 }
         return $ mkId
-            noPosition -- XXX aexpr should have an instance of HasPosition
+            (getPosition expr)
             (mkFString (signalNameFromAExpr expr ++
                         aVeriQuirksPref ++ itos oldId))
 
@@ -155,7 +155,7 @@ aQForeignCall (AForeignCall id fun es ids resets) = do
       fixupZeroBit e@(AFunCall { ae_type = t, ae_objid = i, ae_args = [arg] })
          | (t == ATBit 0) && (i == (idUnsigned noPosition)) = e { ae_type = ATBit 1, ae_args = [fixupZeroBit arg] }
       -- make all other 0 bits stuff 0
-      fixupZeroBit e@(ASAny { ae_type = t }) | t == ATBit 0 = ASInt dummy_id (ATBit 1) (ilSizedBin 1 0)
+      fixupZeroBit e@(ASAny { ae_type = t }) | t == ATBit 0 = ASInt (defaultAIdAt (getPosition e)) (ATBit 1) (ilSizedBin 1 0)
       fixupZeroBit e | ae_type e == ATBit 0 = ASInt (ae_objid e) (ATBit 1) (ilSizedBin 1 0)
       fixupZeroBit e = e
   es' <- mapM (aQExp False) (map fixupZeroBit es)
@@ -189,7 +189,7 @@ aQExp top (APrim aid t@(ATBit n) PrimExtract [e, h, l])
         e2 = APrim aid te PrimSRL [e1, l]
         -- extend/truncate e2
         e3 = case (compare m n) of
-               GT -> APrim aid t PrimExtract [e2, aSInt ht (n-1), aSInt ht 0]
+               GT -> APrim aid t PrimExtract [e2, aSInt aid ht (n-1), aSInt aid ht 0]
                LT -> APrim aid t PrimZeroExt [e2]
                EQ -> e2
     in  aQExp top e3
@@ -206,8 +206,8 @@ aQExp top eee@(APrim aid t@(ATBit 1) PrimSRA [e1, n]) = aQExp top e1
 -- Arithmetic (Signed) shift right by constants
 aQExp top eee@(APrim aid t@(ATBit n) PrimSRA [e1, ASInt _ _ (IntLit _ _ k)]) =
     let sfted = if (k < n) then
-                    APrim aid (ATBit (n-k)) PrimExtract [e1, aSNat (n-1), aSNat k]
-                else APrim aid (ATBit 1) PrimExtract [e1, aSNat (n-1), aSNat (n-1)]
+                    APrim aid (ATBit (n-k)) PrimExtract [e1, aSNat aid (n-1), aSNat aid k]
+                else APrim aid (ATBit 1) PrimExtract [e1, aSNat aid (n-1), aSNat aid (n-1)]
     in aQExp top (APrim aid t PrimSignExt [sfted])
 
 
@@ -216,7 +216,7 @@ aQExp top (APrim aid t@(ATBit n) PrimSRA [e1,e2]) = do
         let sl = APrim aid (ATBit n) PrimSRL [e1, e2]
             mask = ASInt aid (ATBit n) (ilHex (2^n - 1))
             maskshift = APrim aid (ATBit n) PrimInv [(APrim aid (ATBit n) PrimSRL [mask, e2])]
-            msb = APrim aid (ATBit 1) PrimExtract [e1, aSNat (n-1), aSNat (n-1)]
+            msb = APrim aid (ATBit 1) PrimExtract [e1, aSNat aid (n-1), aSNat aid (n-1)]
             msbs = APrim aid (ATBit n) PrimSignExt [msb]
             msbmask = APrim aid (ATBit n) PrimAnd [maskshift, msbs]
             sel = APrim aid t PrimOr [sl, msbmask]
@@ -267,7 +267,7 @@ aQExp top (APrim aid t PrimBNot [e@(APrim _ _ p _)]) | (isSafe p) = do
 aQExp top (APrim aid t PrimNeg es)  = do
     es' <- mapM (aQExp False) es
     un <- gets qs_useNegate
-    return (if un then APrim aid t PrimNeg es' else APrim aid t PrimSub (aSInt t 0 : es'))
+    return (if un then APrim aid t PrimNeg es' else APrim aid t PrimSub (aSInt aid t 0 : es'))
 
 -- + and - should not have their arguments zero extended
 aQExp top (APrim aid t p es) | p == PrimAdd || p == PrimSub = do
@@ -333,7 +333,7 @@ aQExp top e@(ASStr _ _ _)          = return e
 aQExp top e@(ASPort _ _)           = return e
 aQExp top e@(ASParam _ _)          = return e
 aQExp top e@(ASDef _ _)            = return e
-aQExp top e@(ASAny _ _)            = return e
+aQExp top e@(ASAny _ _ _)            = return e
 aQExp True  e@(ATaskValue _ _ _ _ _) = return e
 aQExp False e@(ATaskValue _ _ _ _ _) = internalError("AVerilog.aQExp: ATaskValue must not be inlined - " ++ ppReadable e)
 aQExp _ (ASClock { })              = internalError("AVerilog.aQExp: unexpected clock")
@@ -377,15 +377,15 @@ aBitOr aid t@(ATBit n) es =
     let (cs, xs) = partition isConst es
         one = 2^n-1
         c = foldr (integerOr . getConst one) 0 cs
-        aOr' [] = aInt t 0
+        aOr' [] = aInt aid t 0
         aOr' [e] = e
         aOr' es = APrim aid t PrimOr es
     in  if c == one then
-            aInt t one
+            aInt aid t one
         else if c == 0 then
             aOr' xs
         else
-            aOr' (xs ++ [aSInt t c])
+            aOr' (xs ++ [aSInt aid t c])
 aBitOr _ _ _ = internalError ("AVerilog::aOr")
 
 aBitAnd :: AId -> AType -> [AExpr] -> AExpr
@@ -393,21 +393,21 @@ aBitAnd aid t@(ATBit n) es =
     let (cs, xs) = partition isConst es
         one = 2^n-1
         c = foldr (integerAnd . getConst 0) one cs
-        aAnd' [] = aInt t one
+        aAnd' [] = aInt aid t one
         aAnd' [e] = e
         aAnd' es = APrim aid t PrimAnd es
     in  if c == 0 then
-            aInt t 0
+            aInt aid t 0
         else if c == one then
             aAnd' xs
         else
-            aAnd' (xs ++ [aSInt t c])
+            aAnd' (xs ++ [aSInt aid t c])
 aBitAnd _ _ _ = internalError ("AVerilog::aAnd")
 
-aInt :: AType -> Integer -> AExpr
-aInt t i = aSInt t i
-aSInt :: AType -> Integer -> AExpr
-aSInt t i = ASInt defaultAId t (ilHex i)
+aInt :: AId -> AType -> Integer -> AExpr
+aInt aid t i = aSInt aid t i
+aSInt :: AId -> AType -> Integer -> AExpr
+aSInt aid t i = ASInt aid t (ilHex i)
 
 -- mkDefS must return a variable/wire reference
 -- even for constants  since Verilog does not allow 7'd8[3:2]
@@ -429,12 +429,12 @@ aExtract :: AId -> AType -> AExpr -> AExpr -> AExpr -> AExpr
 aExtract _ _ v (ASInt _ _ (IntLit _ _ n')) (ASInt _ _ (IntLit _ _ 0)) | aSize v == n'+1 = v
 aExtract aid t v h l = APrim aid t PrimExtract [v,h,l]
 
-aSNat :: Integer -> AExpr
-aSNat n = ASInt defaultAId aTNat (ilDec n)
+aSNat :: AId -> Integer -> AExpr
+aSNat aid n = ASInt aid aTNat (ilDec n)
 
 -- utility function to produce a constant
 -- turns _ into its first argument
 getConst :: Integer -> AExpr -> Integer
 getConst d (ASInt _ _ (IntLit _ _ i)) = i
-getConst d (ASAny _ _) = d
+getConst d (ASAny _ _ _) = d
 getConst _ _ = internalError "AVerilog.getConst"

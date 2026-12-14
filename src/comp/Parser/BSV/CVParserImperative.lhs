@@ -575,7 +575,6 @@ XXX perhaps should see whether the following few clauses could share code
 > convImperativeStmtsToCExpr blockPos flags _ [ISNakedExpr pos expr] = return expr
 > convImperativeStmtsToCExpr blockPos flags _ (ISNakedExpr pos expr : rest) =
 >     cvtErr pos (ENonTerminalNakedExpr (endKeyword flags))
-> -- XXX noPosition
 > convImperativeStmtsToCExpr blockPos flags atEnd []
 >     | atEnd && (stmtContext flags) == ISCInterface = do return (Cinterface blockPos Nothing [])
 >     | atEnd && (stmtContext flags) == ISCRules = do return (Crules [] [])
@@ -672,14 +671,16 @@ endfunction
 >     let it = case t of
 >               Nothing -> Nothing
 >               Just t  -> leftCon t
->     when (isNothing it) (cvtErr (getPosition t) EBadInterface)
->     return [CSExpr Nothing (CApply (CVar (idReturn noPosition)) [Cinterface noPosition it []])]
+>         pos = getPosition t
+>     when (isNothing it) (cvtErr pos EBadInterface)
+>     return [CSExpr Nothing (CApply (CVar (idReturn pos)) [Cinterface pos it []])]
 > convImperativeStmtsToCStmts ((ISCModule _),t,_) True [] = do
 >     let it = case t of
 >               Nothing -> Nothing
 >               Just t  -> leftCon t
->     when (isNothing it) (cvtErr (getPosition t) EBadInterface)
->     return [CSExpr Nothing (CApply (CVar (idReturn noPosition)) [Cinterface noPosition it []])]
+>         pos = getPosition t
+>     when (isNothing it) (cvtErr pos EBadInterface)
+>     return [CSExpr Nothing (CApply (CVar (idReturn pos)) [Cinterface pos it []])]
 > convImperativeStmtsToCStmts _ _ [] = return []
 > convImperativeStmtsToCStmts c_mt_me atEnd (ISPatEq pos pat expr : rest) =
 >     do body <- convImperativeStmtsToCStmts c_mt_me atEnd rest
@@ -1265,7 +1266,7 @@ Find the default clock (or create one if needed)
 >                      clk_inf = (unnamed_i, Just (VName "CLK",
 >                                                  Right (VName "CLK_GATE")))
 >                      arg_inf = (ClockArg unnamed_i,
->                                 CVar idExposeCurrentClock,
+>                                 CVar (idExposeCurrentClockAt pos),
 >                                 True)
 >                      ss' = ( ISBVI pos (BVI_input_clock clk_inf)
 >                            : ISBVI pos (BVI_arg arg_inf)
@@ -1347,7 +1348,7 @@ Find the default reset (or create one if needed)
 >                      -- Nothing for clock means use the default clock
 >                      rst_inf = (unnamed_i, (Just (VName "RST"), Nothing))
 >                      arg_inf = (ResetArg unnamed_i,
->                                 CVar idExposeCurrentReset,
+>                                 CVar (idExposeCurrentResetAt pos),
 >                                 True)
 >                      ss' = ( ISBVI pos (BVI_input_reset rst_inf)
 >                            : ISBVI pos (BVI_arg arg_inf)
@@ -1661,7 +1662,7 @@ Extract each type of statement, making sure to preserve the order
 >                return (new_p, e)
 >            updateArg (p@(InoutArg vn mclk mrst), e, False) = do
 >                (clk, rst) <- checkClkRst mclk mrst
->                let new_e = cVApply idPrimInoutCast0 [e]
+>                let new_e = cVApply (idPrimInoutCast0At (getPosition e)) [e]
 >                    new_p = InoutArg vn clk rst
 >                return (new_p, new_e)
 >            updateArg (a, e, False) = return (a, e)
@@ -1685,15 +1686,16 @@ Extract each type of statement, making sure to preserve the order
 
 >        let mkPatArgs is =
 >              take (length is) (map CPVar (newIds lastPos))
->            mkArgs is =
->              take (length is) (map (\ i -> (cVApply idPack [CVar i])) (newIds lastPos))
+>            mkArgs pos is =
+>              take (length is) (map (\ i -> (cVApply (idPackAt pos) [CVar i])) (newIds lastPos))
 >            mkBasicDef f id sid is b =
->              let qual = if b
->                         then [CQFilter (cVApply idUnpack
+>              let pos = getPosition id
+>                  qual = if b
+>                         then [CQFilter (cVApply (idUnpackAt pos)
 >                                                 [(CSelect (CVar bviMname) (mkRdyId id))])]
 >                         else []
 >              in CLValue sid [CClause (mkPatArgs is) []
->                               (f (CApply (CSelect (CVar bviMname) id) (mkArgs is)))]
+>                               (f pos (CApply (CSelect (CVar bviMname) id) (mkArgs pos is)))]
 >                             qual
 
 >            mkBSVMethod (si, Clock i, _) =
@@ -1702,16 +1704,16 @@ Extract each type of statement, making sure to preserve the order
 >                     CLValue si [CClause [] [] (CSelect (CVar bviMname) i)] []
 >            mkBSVMethod (si, Inout i _ _ _, _) =
 >                     CLValue si [CClause [] []
->                                   (cVApply idPrimInoutUncast0 [(CSelect (CVar bviMname) i)])] []
+>                                   (cVApply (idPrimInoutUncast0At (getPosition i)) [(CSelect (CVar bviMname) i)])] []
 >            -- the following case will generate an error in chkBSVMethod below:
 >            mkBSVMethod (sn, Method n _ _ _ is [] Nothing, b) = -- ... mo me needsReady
->               mkBasicDef (\ e -> e) n sn is b
+>               mkBasicDef (\ _ e -> e) n sn is b
 >            mkBSVMethod (sn, Method n _ _ _ is (_ : _) Nothing, b) = -- ... mo me needsReady
->               mkBasicDef (\ e -> cVApply idUnpack [e]) n sn is b
+>               mkBasicDef (\ pos e -> cVApply (idUnpackAt pos) [e]) n sn is b
 >            mkBSVMethod (sn, Method n _ _ _ is [] (Just _), b) = -- ... mo me needsReady
->               mkBasicDef (\ e -> cVApply idFromActionValue_ [e]) n sn is b
+>               mkBasicDef (\ pos e -> cVApply (idFromActionValue_At pos) [e]) n sn is b
 >            mkBSVMethod (sn, Method n _ _ _ is (_ : _) (Just _), b) = -- ... mo me needsReady
->               mkBasicDef (\ e -> cVApply idFromActionValue_ [e]) n sn is b
+>               mkBasicDef (\ pos e -> cVApply (idFromActionValue_At pos) [e]) n sn is b
 
 >            mkBSVIfc (name,constr,ss) =
 >               let ms = [ m | (ISBVI _ (BVI_method m)) <- ss ]
@@ -1927,7 +1929,7 @@ Extract each type of statement, making sure to preserve the order
 >                    methods'
 >                    vsi
 >                    (VPathInfo paths)
->            mod' = cVApply idLiftModule [mod]
+>            mod' = cVApply (idLiftModuleAt pos) [mod]
 >            ifc = Cinterface pos Nothing ((methodClauses methods)++(ifcClauses ifcs))
 >        -- (*A*) Note: this next expression is recognised by GenWrap and the
 >        -- interface type itype is replaced there.  See comment (*A*) in GenWrap.hs.
@@ -1994,13 +1996,13 @@ The following function turns a [CExpr] into a CExpr denoting the (BSV) list of t
 > mkBSVNil :: Position -> CExpr
 > mkBSVNil pos = mkBSVList pos []
 
-> imperativeToStmtSeq :: ISContext -> [ImperativeStatement] -> SV_Parser CExpr
-> imperativeToStmtSeq ISCSequence stmts =
+> imperativeToStmtSeq :: Position -> ISContext -> [ImperativeStatement] -> SV_Parser CExpr
+> imperativeToStmtSeq pos ISCSequence stmts =
 >  do cs <- emptyISConvState
 >     let convPipe = convImperativeStmtsToStmtSeq stmts -- XXX no checking at present
->     fmap (mkBSVList noPosition) $ semToParser cs convPipe
+>     fmap (mkBSVList pos) $ semToParser cs convPipe
 
-> imperativeToStmtSeq _ stmts =
+> imperativeToStmtSeq _ _ stmts =
 >     internalError("CVParserImperative.convImperativeToStmtSeq: improper call (" ++ pvpString stmts ++ ")")
 
 -- ----
@@ -2059,7 +2061,7 @@ to uniquify them.
 > convImperativeStmtsToStmtSeq exp@(ISBind pos pprops (Right var) expr@(CApply func@(CVar funcId) arg_list) : rest)
 >     | funcId == (idCallServer noPosition) =
 >     do let ps = posToString pos
->        let added_args = [(CApply (CVar idAsIfc) [(CVar var)]), ps]
+>        let added_args = [(CApply (CVar (idAsIfcAt (getPosition var))) [(CVar var)]), ps]
 >        let new_args   = arg_list ++ added_args
 >        let expr' = (CApply func new_args)
 >        convImperativeStmtsToStmtSeq (ISNakedExpr pos expr' : rest)
@@ -2069,7 +2071,7 @@ to uniquify them.
 >     | funcId == (idCallServer noPosition) =
 >     do let ps = posToString pos
 >        -- XXX we can't use PrimUpdatable, so we just pass the interface
->        let added_args = [(CApply (CVar idAsIfc) [struct]), ps]
+>        let added_args = [(CApply (CVar (idAsIfcAt (getPosition struct))) [struct]), ps]
 >        let new_args   = arg_list ++ added_args
 >        let expr' = (CApply func new_args)
 >        convImperativeStmtsToStmtSeq (ISNakedExpr pos expr' : rest)
@@ -2225,7 +2227,7 @@ to uniquify them.
 > convImperativeStmtsToStmtSeq (ISLabel pos id : rest) =
 >     do remainder <- convImperativeStmtsToStmtSeq rest
 >        let ps = posToString pos
->        return ((CCon (idSLabel pos) [ps, (stringLiteralAt (getIdPosition id) (getIdString id)), (CCon idFalse []), (CCon (idNothing pos) [])]) : remainder)
+>        return ((CCon (idSLabel pos) [ps, (stringLiteralAt (getIdPosition id) (getIdString id)), (CCon (idFalseAt pos) []), (CCon (idNothing pos) [])]) : remainder)
 
 > convImperativeStmtsToStmtSeq (ISNamed pos id stmts : rest) =
 >     do pushState
@@ -2250,12 +2252,12 @@ to uniquify them.
 
 -- ---------------------------------
 
-> cstmtsToCMStmts :: [CSchedulePragma] -> [CStmt] -> SV_Parser [CMStmt]
-> cstmtsToCMStmts prags cstmts =
+> cstmtsToCMStmts :: Position -> [CSchedulePragma] -> [CStmt] -> SV_Parser [CMStmt]
+> cstmtsToCMStmts pos prags cstmts =
 >   do if null cstmts then return []
 >       else do
 >        let (stmts1, ifcss) = (init cstmts, last cstmts)
->            addRules = CVar (idAddRulesAt noPosition)
+>            addRules = CVar (idAddRulesAt pos)
 >            stmts' = if null prags then stmts1
 >                     else (stmts1 ++ [CSExpr Nothing (cApply 14 addRules [Crules prags []])])
 >        case ifcss of

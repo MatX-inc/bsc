@@ -5,8 +5,9 @@ import Exceptions(bsCatch)
 import Version
 import FileNameUtil(hasDotSuf, hasNoSuffix, vcdSuffix)
 import ABinUtil(getABIHierarchy, assertNoSchedErr, InstModMap, HierMap)
-import Position(noPosition)
-import Id( Id, getIdString, getIdBaseString, getIdQualString
+import Position(Position, cmdPosition, filePosition)
+import FStringCompat(mkFString)
+import Id( Id, getIdString, getIdBaseString, getIdQualString, getIdPosition
          , mkIdCanFire, mkIdWillFire, isIdCanFire, dropCanFirePrefixId
          , addToQual, setIdQualString, emptyId, mk_homeless_id
          )
@@ -147,16 +148,16 @@ parseOpts argv bluespecdir =
         emsgs3 = if (null args2)
                  then emsgs2
                  else emsgs2 ++
-                      [(noPosition, EUnrecognizedCmdLineText (unwords args2))]
+                      [(cmdPosition, EUnrecognizedCmdLineText (unwords args2))]
         options3 = interpretPath options2
     in (options3, [], emsgs3)
     where checkVCDs fs (os,es) =
               if (length fs /= 1)
-              then (os,es ++ [(noPosition, EExactlyOneArgRequired "input VCD file name" fs)])
+              then (os,es ++ [(cmdPosition, EExactlyOneArgRequired "input VCD file name" fs)])
               else (os { optInputVCD = Just (head fs) }, es)
           checkMods fs (os,es) =
               if (length fs /= 1)
-              then (os,es ++ [(noPosition, EExactlyOneArgRequired "name for the top BSV module" fs)])
+              then (os,es ++ [(cmdPosition, EExactlyOneArgRequired "name for the top BSV module" fs)])
               else (os { optTopModule = Just (head fs) }, es)
           -- Path options are accumulated during option processing and
           -- and then must be analyzed to determine the resulting path.
@@ -179,16 +180,16 @@ parseOpts argv bluespecdir =
 
 -- Produce a standard EMsg value from an option parser error string
 toEMsg :: String -> EMsg
-toEMsg s = fromMaybe (noPosition, EGeneric s) $
+toEMsg s = fromMaybe (cmdPosition, EGeneric s) $
            msum [f s | f <- [ bad_option
                             , missing_arg
                             ]]
   where bad_option_regex = mkRegex "unrecognized option `(.*)'"
         bad_option x = do [opt] <- matchRegex bad_option_regex s
-                          return (noPosition, EUnknownFlag opt)
+                          return (cmdPosition, EUnknownFlag opt)
         missing_arg_regex = mkRegex "option `(.*)' requires an argument .*"
         missing_arg x = do [opt] <- matchRegex missing_arg_regex s
-                           return (noPosition, EOneArgFlag opt)
+                           return (cmdPosition, EOneArgFlag opt)
 
 -- Validate command-line and process help requests
 checkCmdLine :: ErrorHandle -> Options -> [String] -> [EMsg] -> IO ()
@@ -246,6 +247,7 @@ instance NFData Signal where
 -- The conversion is a lazy left-fold over a list of VCD commands, which
 -- tracks the state of the fold using the ConvState structure.
 data ConvState = ConvState { be_verbose     :: Bool
+                           , vcd_pos        :: Position -- the VCD file's
                            , debug_to       :: Maybe Handle
                            , root           :: String
                            , root_find      :: Maybe [String]
@@ -502,6 +504,7 @@ mkMorphState opts instmap hiermap abmis_by_name top_mod =
        -- construct and return the initial conversion state
        return $ deepseq (rulemap, invrulemap, clkmap, instmap, actionmap, moddefmap)
                       ConvState { be_verbose     = optVerbose opts
+                                , vcd_pos        = filePosition (mkFString (fromJust (optInputVCD opts)))
                                 , debug_to       = dbg_target
                                 , root           = optRoot opts
                                 , root_find      = Just root_scope
@@ -617,7 +620,7 @@ morphVCD' errh hOut st EndDefs =
 
          -- locate clock signals for each domain
          cmap = clock_map st
-         (clks_not_found,clks_found) = separate (map (find_clk smap) (M.toList cmap))
+         (clks_not_found,clks_found) = separate (map (find_clk (vcd_pos st) smap) (M.toList cmap))
          -- locate signals to associate with each clock edge
          -- and conditions used to realign state transitions
          (clock_info,ci_status) = mkClockInfo clks_found max_code st
@@ -769,7 +772,7 @@ morphVCD' errh _ st (VCDErr msg input) =
   do let -- compose an error message
          emsg = msg ++ " while parsing '" ++ input ++ "'"
 
-     handleMsgs errh [Err (noPosition, EGeneric emsg)]
+     handleMsgs errh [Err (vcd_pos st, EGeneric emsg)]
      return st
 
 morphVCD' errh hOut st cmd =
@@ -805,13 +808,13 @@ doProgress st bytes =
 found_root_scope :: ConvState -> [Status]
 found_root_scope st =
     case (root_find st) of
-      (Just _) -> [Err (noPosition, EGeneric $ "Failed to locate root '" ++ (root st) ++ "' in VCD hierarchy")]
+      (Just _) -> [Err (vcd_pos st, EGeneric $ "Failed to locate root '" ++ (root st) ++ "' in VCD hierarchy")]
       Nothing  -> []
 
 -- Find a clock signal in the VCD hierarchy
-find_clk :: SignalMap -> (Int,([String],a)) -> Either Status (String,Code,Int)
-find_clk smap (n,(xs,_)) = match xs
-  where match [] = Left $ Err (noPosition, EGeneric msg)
+find_clk :: Position -> SignalMap -> (Int,([String],a)) -> Either Status (String,Code,Int)
+find_clk pos smap (n,(xs,_)) = match xs
+  where match [] = Left $ Err (pos, EGeneric msg)
         match (s:rest) = case (M.lookup s smap) of
                            Nothing -> match rest
                            (Just (c,_)) -> Right (s,c,n)
@@ -878,7 +881,7 @@ getMethodSignals instmap sigmap root_name (inst,mid) =
                 inst' = if (null root_name)
                         then inst
                         else root_name ++ "." ++ inst
-                (signals,status) = methodSignals mod meth inst'
+                (signals,status) = methodSignals (getIdPosition mid) mod meth inst'
                 codes = map fst $ mapMaybe (flip M.lookup sigmap) signals
             in (codes,status)
        else ([],[])
@@ -947,7 +950,7 @@ mkClockInfo clks_found max_code st =
                ]
         (clock_info,status) = unzip info
     in (clock_info,
-        (concat status) ++ [ Err (noPosition, EGeneric emsg) | emsg <- errs ])
+        (concat status) ++ [ Err (vcd_pos st, EGeneric emsg) | emsg <- errs ])
 
 -- Process stored change data in response to the posedge of a clock
 handleClkEdge :: ([VCDCmd],[Status],ConvState) -> (Code,Signal) ->
@@ -1496,19 +1499,20 @@ isRWireMethod instmap (inst,mid) =
 
 -- Get the set of signals which might be changed due to an
 -- Action method call on a primitive module.
-methodSignals :: String -> String -> String -> ([String],[Status])
-methodSignals "RegN"         "write" inst = ([inst],[])
-methodSignals "RegUN"        "write" inst = ([inst],[])
-methodSignals "RegA"         "write" inst = ([inst],[])
-methodSignals "RWire"        "wset"  inst = ([inst],[])
-methodSignals "RWire0"       "wset"  inst = ([inst],[])
-methodSignals "SyncRegister" "write" inst = ([],[])
-methodSignals "RegFile"      "upd"   inst = ([],[])
-methodSignals "RegFileLoad"  "upd"   inst = ([],[])
-methodSignals mod "enq"   inst | isFIFO mod = (map (inst ++) [".FULL_N",".EMPTY_N",".D_OUT"],[])
-methodSignals mod "deq"   inst | isFIFO mod = (map (inst ++) [".FULL_N",".EMPTY_N",".D_OUT"],[])
-methodSignals mod "clear" inst | isFIFO mod = (map (inst ++) [".FULL_N",".EMPTY_N",".D_OUT"],[])
-methodSignals s m _ = ([],[Warn (noPosition, EGeneric $ "Unknown primitive Action method '" ++ s ++ "." ++ m ++ "'")])
+-- (the position is the method call's, for the warning about an unknown method)
+methodSignals :: Position -> String -> String -> String -> ([String],[Status])
+methodSignals _ "RegN"         "write" inst = ([inst],[])
+methodSignals _ "RegUN"        "write" inst = ([inst],[])
+methodSignals _ "RegA"         "write" inst = ([inst],[])
+methodSignals _ "RWire"        "wset"  inst = ([inst],[])
+methodSignals _ "RWire0"       "wset"  inst = ([inst],[])
+methodSignals _ "SyncRegister" "write" inst = ([],[])
+methodSignals _ "RegFile"      "upd"   inst = ([],[])
+methodSignals _ "RegFileLoad"  "upd"   inst = ([],[])
+methodSignals _ mod "enq"   inst | isFIFO mod = (map (inst ++) [".FULL_N",".EMPTY_N",".D_OUT"],[])
+methodSignals _ mod "deq"   inst | isFIFO mod = (map (inst ++) [".FULL_N",".EMPTY_N",".D_OUT"],[])
+methodSignals _ mod "clear" inst | isFIFO mod = (map (inst ++) [".FULL_N",".EMPTY_N",".D_OUT"],[])
+methodSignals pos s m _ = ([],[Warn (pos, EGeneric $ "Unknown primitive Action method '" ++ s ++ "." ++ m ++ "'")])
 
 -- Get a list of alternative signals for a value method call
 -- on a primitive module.

@@ -15,7 +15,7 @@ import Control.Monad(when, foldM, filterM, zipWithM)
 import Control.Monad.Except(ExceptT, runExceptT, throwError)
 import Control.Monad.State(StateT, runStateT, lift, gets, get, put)
 import PFPrint
-import Position(Position, noPosition, getPositionLine, cmdPosition)
+import Position(Position, getPositionLine, cmdPosition)
 import Error(internalError, EMsg, EMsgs(..), ErrMsg(..), ErrorHandle, bsError)
 import ErrorMonad(ErrorMonad, convErrorMonadToIO)
 import Flags(Flags)
@@ -542,7 +542,7 @@ getDef generating ds (i, pps) =
             do
               t_ext <- expandSynSym t
               let ext = (CQType ctx t_ext)
-              let vts = getDefArgs e t_ext
+              let vts = getDefArgs (getPosition defid) e t_ext
               vtis <- mapM expandArg vts
               -- attributes for the default clock/reset apply to arguments
               -- designated with the default_clock/default_reset attributes
@@ -677,8 +677,10 @@ fixCModuleVerilog :: Id -> ([CMStmt], [IfcTRec], [CPred]) -> CMStmt -> GWMonad (
 fixCModuleVerilog n (ss,ts,ps)
        bdy@(CMStmt (CSBindT p@(CPVar mName) mi pprops cq@(CQType qs ty)
                             def@(CApply _ [CmoduleVerilog _ _ _ _ aes fs _ _]))) = do
-   let mStmtSPT = savePortTypeStmt (CVar id_x)
-       mStmtSPTO = savePortTypeOfStmt (CVar id_x)
+   let pos = getPosition n
+       x = id_xAt pos
+       mStmtSPT = savePortTypeStmt (CVar x)
+       mStmtSPTO = savePortTypeOfStmt (CVar x)
    let saveArgTypes (Port vp _ _, e) = [mStmtSPTO vp e]
        saveArgTypes (InoutArg vn _ _,
                      CApply (CVar f) [e]) | f == idPrimInoutCast0 =
@@ -735,10 +737,9 @@ fixCModuleVerilog n (ss,ts,ps)
        save_f_stmtss <- mapM save_f fs
        let save_a_stmtss = map saveArgTypes aes
        let save_stmts = concat (save_a_stmtss ++ save_f_stmtss)
-       let pos = getPosition n
-           ftypes = nub (concatMap (\ (FInf fid as r aIds) -> (r:as)) flat_fts)
+       let ftypes = nub (concatMap (\ (FInf fid as r aIds) -> (r:as)) flat_fts)
        (_, numArgs', actualArgs', fieldTypes, ps')
-           <- foldM procType (0,[],[],[],[]) (reverse ftypes)
+           <- foldM (procType pos) (0,[],[],[],[]) (reverse ftypes)
        let actualArgs  = reverse actualArgs'
            numArgs     = reverse numArgs'
            newLeftId   = setInternal $
@@ -768,13 +769,13 @@ fixCModuleVerilog n (ss,ts,ps)
                            rec_typemap   = fieldTypes }
            -- saving port types has to be after the instantiation
            -- and saving its name
-           ss' = save_stmts ++ ((saveNameStmt mName id_x):s':ss)
+           ss' = save_stmts ++ ((saveNameStmt mName x):s':ss)
        return (ss', tr':ts, ps' ++ ps)
 fixCModuleVerilog n (ss, ts, ps) s = return (s:ss, ts, ps)
 
 
 procType ::
-    (Int, [Id], [CType], [(CType, CType)], [CPred]) -> CType ->
+    Position -> (Int, [Id], [CType], [(CType, CType)], [CPred]) -> CType ->
     GWMonad (
       Int,  -- next unique num for creating numeric type arg Ids
       [Id], -- names of the numeric types created so far (of the form "n_#")
@@ -787,10 +788,10 @@ procType ::
       [CPred] -- Bits provisos which convert the original types to the
               -- numeric types "sn_#"
     )
-procType (n, ns, as, ts, ctx) ty = do
+procType pos (n, ns, as, ts, ctx) ty = do
   let hasVars t = not (null (tv t))
-      newSVar = cTVarNum (enumId "sn" noPosition n)
-      newId  = enumId "n" noPosition n
+      newSVar = cTVarNum (enumId "sn" pos n)
+      newId  = enumId "n" pos n
       cBit t = cTApplys tBit [t]
       cInout_ t = cTApplys tInout_ [t]
       bitsCtx a s = CPred (CTypeclass idBits) [a, s]
@@ -1098,13 +1099,14 @@ genTo pps ty mk =
              (Just (vn, tVec, _), []) -> do
                --traceM ("toVec:" ++ (show tVec))
                let nums = [0..(vn-1)] :: [Integer]
-               let primselect = idPrimSelectFn noPosition
-               let lit k = CLit $ num_to_cliteral_at noPosition k
-               let selector n = cVApply primselect [posLiteral noPosition, extSel sel f, lit n]
+               let fpos = getPosition f
+               let primselect = idPrimSelectFn fpos
+               let lit k = CLit $ num_to_cliteral_at fpos k
+               let selector n = cVApply primselect [posLiteral fpos, extSel sel f, lit n]
                elemPrefix <- extendPrefixes prefixes ciPrags r f
                let recurse num = do
                                     numPrefix <- extendPrefixes elemPrefix [] r (mkNumId num)
-                                    meth (selector num) numPrefix ifcIdIn (FInf idEmpty [] tVec [])
+                                    meth (selector num) numPrefix ifcIdIn (FInf (setIdPosition fpos idEmpty) [] tVec [])
                fields <- mapM recurse nums
                return (concat fields)
              _ -> do
@@ -1112,11 +1114,11 @@ genTo pps ty mk =
                let currentPre  = ifcp_renamePrefixes prefixes -- the current rename prefix
                    localPrefix1 = fromMaybe (getIdBaseString f) (lookupPrefixIfcPragma ciPrags)
                    localPrefix = joinStrings_  currentPre localPrefix1
-                   prefix = stringLiteralAt noPosition localPrefix
+                   prefix = stringLiteralAt (getPosition f) localPrefix
                    arg_names = mkList (getPosition f) [stringLiteralAt (getPosition i) (getIdString i) | i <- aIds]
                    localResult1 = fromMaybe (getIdBaseString f) (lookupResultIfcPragma ciPrags)
                    localResult = joinStrings_ currentPre localResult1
-                   result = stringLiteralAt noPosition localResult
+                   result = stringLiteralAt (getPosition f) localResult
                    fnp = mkStrArgProxyExpr (getIdPosition f) $ TAp (cTCon idStrArg) $ cTStr (fieldPathName prefixes f) (getIdPosition f)
                -- XXX idEmpty is a horrible way to know no more selection is required
                let ec = if f == idEmpty then sel else CSelect sel (setInternal f)
@@ -1193,10 +1195,10 @@ genFrom pps ty var =
                let nums = [0..(n-1)] :: [Integer]
                let recurse num =
                        do newprefixes <- extendPrefixes prefixes ciPrags r f
-                          meth newprefixes idVector (FInf (mkNumId num) [] tVec [])
+                          meth newprefixes idVector (FInf (setIdPosition (getPosition f) (mkNumId num)) [] tVec [])
                fieldBlobs <- mapM recurse nums
                let (es, gs) = unzip [(e, g) | (_, e, g) <- fieldBlobs]
-               let vec = cToVector isListN es
+               let vec = cToVector (getPosition f) isListN es
                return (f, vec, concat gs)
             _ -> do
               isPA <- isPrimAction r
@@ -1209,7 +1211,7 @@ genFrom pps ty var =
               let sel = CSelect var
               let hasNoRdy = isAlwaysRdy pps wbinf ||
                              isAlwaysReadyIfc (ifcp_pragmas prefixes ++ ciPrags)
-              let meth_guard = CApply eUnpack [sel wbinf]
+              let meth_guard = CApply (eUnpackAt (getPosition f)) [sel wbinf]
               let qs = if (hasNoRdy || isClock || isReset || isIot)
                        then [] else [CQFilter meth_guard]
 
@@ -1245,13 +1247,14 @@ mkGeneric (IfcTRec { rec_id = flat_id, rec_type = orig_ty, rec_rootid = orig_id 
                 tMkTuple pos [],
                 cTNum 1 pos],
                TAp (cTCon idConc) orig_ty]]
+      x = id_xAt pos
       defn = Cinstance cqt
-        [CLValue (unQualId idFrom)
-          [CClause [CPVar id_x] [] $
-            CCon idMeta [CCon idConc [cVApply (from_Id flat_id) [CVar id_x]]]] [],
-         CLValue (unQualId idTo)
-          [CClause [CPCon idMeta [CPCon idConc [CPVar id_x]]] [] $
-            cVApply (to_Id flat_id) [CVar id_x]] []]
+        [CLValue (setIdPosition pos (unQualId idFrom))
+          [CClause [CPVar x] [] $
+            CCon (idMetaAt pos) [CCon (idConcAt pos) [cVApply (from_Id flat_id) [CVar x]]]] [],
+         CLValue (setIdPosition pos (unQualId idTo))
+          [CClause [CPCon (idMetaAt pos) [CPCon (idConcAt pos) [CPVar x]]] [] $
+            cVApply (to_Id flat_id) [CVar x]] []]
   return defn
 
 -- XXX this duplicates work done elsewhere; just do one traversal and
@@ -1368,7 +1371,7 @@ mkNewModDef genIfcMap (def@(CDef i (CQType _ t) dcls), cqt, vtis, vps) =
               then Cdo False (sptStmts ++ [CSExpr Nothing mexp])
               else mexp
        -- liftM of the do-block
-       to  = cVApply idLiftM [CVar (to_Id tyId), lexp]
+       to  = cVApply (idLiftMAt (getPosition i)) [CVar (to_Id tyId), lexp]
        -- let-define the user's module around the expr we just created
        lte = Cletseq [CLValueSign def []] to
        -- the clause for the new def we're creating
@@ -1411,7 +1414,7 @@ mkNewModDef genIfcMap (def@(CDef i (CQType _ t) dcls), cqt, vtis, vps) =
           do
             isInout <- isInoutType lt
             case isInout of
-             Just _ -> return (CApply ePrimInoutUncast0 [CVar v])
+             Just _ -> return (CApply (ePrimInoutUncast0At (getPosition v)) [CVar v])
              _ ->
               do
                isClock <- isClockType lt
@@ -1419,12 +1422,12 @@ mkNewModDef genIfcMap (def@(CDef i (CQType _ t) dcls), cqt, vtis, vps) =
                isParam <- isParamType lt
                if (isClock || isReset || isParam)
                  then return (CVar v)
-                 else return (CApply eUnpack [CVar v])
-   convVar (Vector isListN _ _ sub_ports) = do
+                 else return (CApply (eUnpackAt (getPosition v)) [CVar v])
+   convVar (Vector isListN v _ sub_ports) = do
        -- get the expression for each port
        -- (which may split the ports further)
        elem_es <- mapM convVar sub_ports
-       return $ cToVector isListN elem_es
+       return $ cToVector (getPosition v) isListN elem_es
 
    mkCtx :: ([CPred], Type) -> (Type, Type) -> GWMonad ([CPred], Type)
    mkCtx (ctx, rt) (lt, v) =
@@ -1471,7 +1474,7 @@ mkDef iprags pps (CDef i (CQType _ qt) _) cqt = do
       st1 = st0 { symtable = symt }
   -- do not use ifc prags here
   (st2, ti_) <- runGWMonadGetNoFail (flatTypeId pps tr) st1
-  let vs =  take (length ts) tmpVarIds
+  let vs =  take (length ts) (tmpVarIdsAt (getPosition i))
   (st3, Just (ifcId, _, finfs)) <- runGWMonadGetNoFail (chkInterface tr) st2
   let
       -- return an expression for creating the arg (from the wrapper's args)
@@ -1488,7 +1491,7 @@ mkDef iprags pps (CDef i (CQType _ qt) _) cqt = do
            Nothing -> do
              isInout <- isInoutType t
              case isInout of
-              Just _ -> return [(CApply ePrimInoutCast0 [vexpr], t)]
+              Just _ -> return [(CApply (ePrimInoutCast0At (getPosition vexpr)) [vexpr], t)]
               _ ->
                do
                  isClock <- isClockType t
@@ -1499,14 +1502,15 @@ mkDef iprags pps (CDef i (CQType _ qt) _) cqt = do
                    else do isVector <- isVectorType t
                            case isVector of
                              Just (n,tVec,_) -> genVecArg vexpr n tVec
-                             _ -> return [(CApply ePack [vexpr], t)]
+                             _ -> return [(CApply (ePackAt (getPosition vexpr)) [vexpr], t)]
       genVecArg :: CExpr -> Integer -> Type -> GWMonad [(CExpr, CType)]
       genVecArg vexpr sz tVec = do
          -- make the expression for each port
          let nums = [0..(sz-1)]
-             primselect = idPrimSelectFn noPosition
-             lit k = CLit $ num_to_cliteral_at noPosition k
-             selector n = cVApply primselect [posLiteral noPosition,
+             vpos = getPosition vexpr
+             primselect = idPrimSelectFn vpos
+             lit k = CLit $ num_to_cliteral_at vpos k
+             selector n = cVApply primselect [posLiteral vpos,
                                               vexpr, lit n]
              elem_sels = map selector nums
          elem_exprs <- mapM (`genArg` tVec) elem_sels
@@ -1522,13 +1526,13 @@ mkDef iprags pps (CDef i (CQType _ qt) _) cqt = do
       vexp = xWrapperModuleVerilog
              fmod
              pps
-             (CLit(CLiteral noPosition(LString( getIdBaseString i) )))
+             (CLit(CLiteral (getPosition i) (LString( getIdBaseString i) )))
              wire_info
              arg_exprs
              veriFields
              sch
              pathinfo
-      vlift = (cVApply idLiftModule [vexp])
+      vlift = (cVApply (idLiftModuleAt (getPosition i)) [vexp])
   body <- runGWMonadNoFail
               (genFromBody arg_pts vlift true_ifc_ids ti_ ifcId finfs)
               st4
@@ -1565,14 +1569,15 @@ genFromBody arg_pts mk true_ifc_ids si ifcId fts =
    let mkMethod = mkFromBind true_ifc_ids (CVar (id_t pos))
    meths <- mapM mkMethod fts
    -- interface save-port-type statements
-   ifc_sptStmts <- mkFieldSavePortTypeStmts (Just $ CVar id_x) ifcId fts
+   let x = id_xAt pos
+   ifc_sptStmts <- mkFieldSavePortTypeStmts (Just $ CVar x) ifcId fts
    -- argument save-port-type statements
    let arg_sptStmts =
-           map (uncurry (savePortTypeStmt (CVar id_x))) arg_pts
+           map (uncurry (savePortTypeStmt (CVar x))) arg_pts
        sptStmts = arg_sptStmts ++ map CMStmt ifc_sptStmts
    let tmpl = Cmodule pos $
                  [CMStmt $ CSBindT (CPVar (id_t pos)) Nothing [] (CQType [] sty) mk] ++
-                 ((saveNameStmt (id_t pos) id_x):sptStmts) ++
+                 ((saveNameStmt (id_t pos) x):sptStmts) ++
                  [CMinterface (Cinterface pos Nothing meths)]
    -- traceM( "genFromBody return: " ++ (show mk))
    return tmpl
@@ -1611,10 +1616,10 @@ mkFromBind true_ifc_ids var ft =
                --traceM ("fromVec:" ++ (show tVec))
                let nums = [0..(n-1)] :: [Integer]
                let recurse num = do newprefixes <- extendPrefixes prefixes [] r f
-                                    meth newprefixes (FInf (mkNumId num) [] tVec [])
+                                    meth newprefixes (FInf (setIdPosition (getPosition f) (mkNumId num)) [] tVec [])
                fieldBlobs <- mapM recurse nums
                let (es, gs) = unzip [(e,g) | (_, e, g) <- fieldBlobs]
-               let vec = cToVector isListN es
+               let vec = cToVector (getPosition f) isListN es
                return (f, vec, concat gs)
             _ -> do
               isPA <- isPrimAction r
@@ -1625,7 +1630,7 @@ mkFromBind true_ifc_ids var ft =
               let binf = binId prefixes f
               let wbinf = mkRdyId binf
               let sel = CSelect var
-              let meth_guard = CApply eUnpack [sel wbinf]
+              let meth_guard = CApply (eUnpackAt (getPosition f)) [sel wbinf]
               let qs = if (wbinf `elem` true_ifc_ids || isClock || isReset || isIot)
                        then [] else [CQFilter meth_guard]
 
@@ -1884,7 +1889,7 @@ flatTypeIdQual pps sty =
           TCon (TyCon i _ _) -> fst (getIdFStrings i);
           _                  -> fsEmpty
    let flat_fs = concatFString (map (getIdFString . unQualId) (flattenType esty))
-   let flat_id = mkQId noPosition qual flat_fs
+   let flat_id = mkQId (getPosition sty) qual flat_fs
    return (ifcIdRename pps flat_id)
    --
  where
@@ -1944,7 +1949,7 @@ noPrefixes = IfcPrefixes {
 -- FString is the hierarchy path
 binId :: IfcPrefixes -> Id -> Id
 -- XXX horrible hack when there isn't selection required at the end
-binId ifcp i | i == idEmpty =  mkId noPosition (concatFString (init (ifcp_pathIdString ifcp)))
+binId ifcp i | i == idEmpty =  mkId (getPosition i) (concatFString (init (ifcp_pathIdString ifcp)))
 binId ifcp i = (mkIdPre (concatFString (ifcp_pathIdString ifcp)) (unQualId i))
 
 fieldPathName :: IfcPrefixes -> Id -> FString
@@ -2163,26 +2168,29 @@ chkUserPragmas pps ifc = do
 -- liftModule $ primSavePortType (Valid v) s t
 savePortTypeStmt :: CExpr -> (VName, b) -> CType -> CMStmt
 savePortTypeStmt v (VName s, _) t =
-  CMStmt $ CSExpr Nothing $
-    cVApply idLiftModule $
-      [cVApply idSavePortType
-        [mkMaybe (Just v), stringLiteralAt noPosition s, typeLiteral t]]
+  let pos = getPosition v
+  in  CMStmt $ CSExpr Nothing $
+        cVApply (idLiftModuleAt pos) $
+          [cVApply (idSavePortTypeAt pos)
+            [mkMaybeAt pos (Just v), stringLiteralAt pos s, typeLiteral pos t]]
 
 -- liftModule $ primSavePortType (Valid v) s (typeOf e)
 savePortTypeOfStmt :: CExpr -> (VName, b) -> CExpr -> CMStmt
 savePortTypeOfStmt v (VName s, _) e =
-  CMStmt $ CSExpr Nothing $
-    cVApply idLiftModule $
-      [cVApply idSavePortType
-        [mkMaybe (Just v), stringLiteralAt noPosition s, cVApply idTypeOf [e]]]
+  let pos = getPosition v
+  in  CMStmt $ CSExpr Nothing $
+        cVApply (idLiftModuleAt pos) $
+          [cVApply (idSavePortTypeAt pos)
+            [mkMaybeAt pos (Just v), stringLiteralAt pos s, cVApply (idTypeOfAt pos) [e]]]
 
 -- primSavePortType Invalid i t
 saveTopModPortTypeStmt :: Id -> CType -> CStmt
 saveTopModPortTypeStmt i t =
   let s = getIdBaseString i
+      pos = getPosition i
   in  CSExpr Nothing $
-        cVApply idSavePortType
-          [mkMaybe Nothing, stringLiteralAt noPosition s, typeLiteral t]
+        cVApply (idSavePortTypeAt pos)
+          [mkMaybeAt pos Nothing, stringLiteralAt pos s, typeLiteral pos t]
 
 -- saveFieldPortTypes v "prefix" ["arg1", "arg2"] "result"
 mkFieldSavePortTypeStmts :: Maybe CExpr -> Id -> [FInf] -> GWMonad [CStmt]
@@ -2203,7 +2211,7 @@ mkFieldSavePortTypeStmts v ifcId = concatMapM $ meth noPrefixes ifcId
             (Just (n, tVec, isListN), []) -> do
                let nums = [0..(n-1)] :: [Integer]
                let recurse num = do newprefixes <- extendPrefixes prefixes ciPrags r f
-                                    meth newprefixes ifcIdIn (FInf (mkNumId num) [] tVec [])
+                                    meth newprefixes ifcIdIn (FInf (setIdPosition (getPosition f) (mkNumId num)) [] tVec [])
                concatMapM recurse nums
             _ -> do
               -- Compute the local prefix and result name for this field in the flattened interface
@@ -2218,19 +2226,20 @@ mkFieldSavePortTypeStmts v ifcId = concatMapM $ meth noPrefixes ifcId
               -- and the values for the prefix, arg_names, and result pragmas.
               let fproxy = mkStrArgProxyExpr (getIdPosition f) $ TAp (cTCon idStrArg) $ cTStr (fieldPathName prefixes f) (getIdPosition f)
                   proxy = mkTypeProxyExpr $ foldr arrow r as
-                  prefix = stringLiteralAt noPosition localPrefix
+                  prefix = stringLiteralAt (getPosition f) localPrefix
                   arg_names = mkList (getPosition f) [stringLiteralAt (getPosition i) (getIdString i) | i <- aIds]
-                  result = stringLiteralAt noPosition localResult
+                  result = stringLiteralAt (getPosition f) localResult
               return [
                 CSExpr Nothing $
-                  cVApply idLiftModule $
-                    [cVApply idSaveFieldPortTypes
-                      [fproxy, proxy, mkMaybe v, prefix, arg_names, result]]]
+                  cVApply (idLiftModuleAt (getPosition f)) $
+                    [cVApply (idSaveFieldPortTypesAt (getPosition f))
+                      [fproxy, proxy, mkMaybeAt (getPosition f) v, prefix, arg_names, result]]]
 
 
 saveNameStmt :: Id -> Id -> CMStmt
 saveNameStmt svName resultVar = CMStmt (CSletseq [(CLValue resultVar [CClause [] [] nameExpr]) []])
-  where nameExpr = cVApply idGetModuleName [cVApply idAsIfc [CVar svName]]
+  where pos = getPosition resultVar
+        nameExpr = cVApply (idGetModuleNameAt pos) [cVApply (idAsIfcAt pos) [CVar svName]]
 
 
 -- ====================
@@ -2245,20 +2254,15 @@ unLams (CLam (Right i) e) = ((CPVar i):is, e') where (is, e') = unLams e
 unLams (CLam (Left p) e) = ((CPAny p):is, e') where (is, e') = unLams e
 unLams e = ([], e)
 
-cToVector :: Bool -> [CExpr] -> CExpr
-cToVector isListN es = cVApply f [vcons es]
-  where vcons [] = CCon (idNil noPosition) []
-        vcons (x:xs) = CCon (idCons noPosition) [x, vcons xs]
-        f = if isListN then idToListN else idToVector
+cToVector :: Position -> Bool -> [CExpr] -> CExpr
+cToVector pos isListN es = cVApply f [mkList pos es]
+  where f = if isListN then idToListNAt pos else idToVectorAt pos
 
-eUnpack :: CExpr
-eUnpack = CVar idUnpack
-ePack :: CExpr
-ePack = CVar idPack
-ePrimInoutCast0 :: CExpr
-ePrimInoutCast0 = CVar idPrimInoutCast0
-ePrimInoutUncast0 :: CExpr
-ePrimInoutUncast0 = CVar idPrimInoutUncast0
+eUnpackAt, ePackAt, ePrimInoutCast0At, ePrimInoutUncast0At :: Position -> CExpr
+eUnpackAt pos = CVar (idUnpackAt pos)
+ePackAt pos = CVar (idPackAt pos)
+ePrimInoutCast0At pos = CVar (idPrimInoutCast0At pos)
+ePrimInoutUncast0At pos = CVar (idPrimInoutUncast0At pos)
 
 -- converts type (ifc) to TAp Module -> ifc
 tmod :: CType -> CType

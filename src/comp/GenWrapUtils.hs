@@ -53,14 +53,15 @@ ifcIdRename pps modid = addInternalProp (mkIdPost nm fsGenSuffix)
 modIdRename :: [PProp] -> Id -> Id
 modIdRename pps modid = addInternalProp (mkIdPost (unQualId modid) fsGenSuffix)
 
+hasGenSuffix :: String -> Bool
+hasGenSuffix s = (length s > length genSuffix) &&
+                 (rTake (length genSuffix) s == genSuffix)
+
 dropGenSuffix :: String -> String
 dropGenSuffix s =
-    let sufLength = length genSuffix
-        hasSuf = (length s > length genSuffix) &&
-                 (rTake sufLength s == genSuffix)
-    in  if (hasSuf)
-        then rDrop sufLength s
-        else internalError ("dropGenSuffix: " ++ s)
+    if (hasGenSuffix s)
+    then rDrop (length genSuffix) s
+    else internalError ("dropGenSuffix: " ++ s)
 
 dropGenSuffixId :: Id -> Id
 dropGenSuffixId i =
@@ -69,10 +70,10 @@ dropGenSuffixId i =
 
 -- ====================
 
-getDefArgs :: [CClause] -> CType -> [(Id, CType)]
-getDefArgs dcls t =
+getDefArgs :: Position -> [CClause] -> CType -> [(Id, CType)]
+getDefArgs pos dcls t =
    let (ts, _) = getArrows t
-       vs = take (length ts) tmpVarIds
+       vs = take (length ts) (tmpVarIdsAt pos)
        -- preserve function/module argument names, if possible
        guessArgName (CPVar li, _) = li
        guessArgName (_      , lv) = lv
@@ -102,7 +103,7 @@ mkTypeProxyExpr ty = CHasType (CAny (getPosition ty) UNotUsed) $ CQType [] ty
 -- is lost.
 mkStrArgProxyExpr :: Position -> CType -> CExpr
 mkStrArgProxyExpr pos ty =
-    let e = cVApply idRawUndef [posLiteral pos, numLiteralAt pos (0 :: Integer)]
+    let e = cVApply (idRawUndefAt pos) [posLiteral pos, numLiteralAt pos (0 :: Integer)]
     in  CHasType e (CQType [] ty)
 
 

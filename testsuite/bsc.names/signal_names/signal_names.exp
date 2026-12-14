@@ -36,3 +36,9 @@ check_ats TaskValue
 # Check that numeric literals that are small enough to need scientific
 # notiation don't introduce a negative sign into signal names
 check_ats LiteralNum_ENotation
+
+# Check that the names the compiler makes up for the Bits instance that
+# a library derives are not taken for names from the library: a field
+# read through that instance is an ordinary definition (__d), not a
+# signal kept under a name inferred for it (__h)
+check_ats LibDerivedBits

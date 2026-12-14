@@ -515,19 +515,20 @@ iConvE errh flags r env pvs (CApply (CTApply (CVar sfst) [t1,t2,t3]) [_, e])
         let k = iConvT flags r t1
             m = iConvT flags r t2
             n = iConvT flags r t3
-        in  IAps (icSelect noPosition) [k, m, n] [iConvE errh flags r env pvs e]
+        in  IAps (icSelect (getPosition e)) [k, m, n] [iConvE errh flags r env pvs e]
 iConvE errh flags r env pvs (CApply (CTApply (CVar ssnd) [t1,t2,t3]) [_, e])
     | ssnd == idPrimSplitSnd =
         let k = iConvT flags r t2
             m = mkNumConT 0
             n = iConvT flags r t3
-        in  IAps (icSelect noPosition) [k, m, n] [iConvE errh flags r env pvs e]
+        in  IAps (icSelect (getPosition e)) [k, m, n] [iConvE errh flags r env pvs e]
 iConvE errh flags r env pvs (CApply (CTApply (CVar splt) ts@[n, m, k]) es@[d, e])
     | splt == idPrimSplit =
-        let fstE = CApply (CTApply (CVar idPrimSplitFst) ts) es
-            sndE = CApply (CTApply (CVar idPrimSplitSnd) ts) es
+        let pos = getPosition splt
+            fstE = CApply (CTApply (CVar (idPrimSplitFstAt pos)) ts) es
+            sndE = CApply (CTApply (CVar (idPrimSplitSndAt pos)) ts) es
             ct = TAp (TAp tPrimPair (TAp tBit n)) (TAp tBit m)
-            e = CStructT ct [(idPrimFst, fstE), (idPrimSnd, sndE)]
+            e = CStructT ct [(idPrimFstAt pos, fstE), (idPrimSndAt pos, sndE)]
         in  iConvE errh flags r env pvs e
 
 iConvE errh flags r env pvs (CApply (CVar gn) [CVar name]) | gn == idPrimGetName =
@@ -575,7 +576,7 @@ iConvE errh flags r env pvs (Crules sps rs) =
     let rs' = concatMap (flattenRules [] [] []) rs
         rs'' = map (iConvR errh flags r env pvs) rs'
         rs_final = foldr ieJoinR icNoRules rs''
-        sps_final = iConvSchedulePragmas sps
+        sps_final = iConvSchedulePragmas (getPosition rs) sps
     in  iAps icAddSchedPragmas [] [sps_final, rs_final]
 iConvE errh flags r env pvs e@(CmoduleVerilogT ty name ui clks rst args meths sch ps) =
         let vinf = -- traces( "=== iConvE: " ++ show name ++ " " ++ show e ) $
@@ -630,16 +631,16 @@ iConvR errh flags r env pvs rule@(CRule rps i qs a) =
         a' = bindFn $ iConvE errh flags r env' pvs a
         s = case i of Nothing -> iMkStringAt (getPosition rule) ""
                       Just i -> iConvE errh flags r env pvs i
-        eas = iConvRulePragmas rps
+        eas = iConvRulePragmas (getPosition rule) rps
     in  iAps icRule [] [s, eas, p, a']
 iConvR errh flags r env pvs rule =
     internalError ("IConv.iConvR: nested rule: " ++ show rule)
 
-iConvRulePragmas :: [RulePragma] -> IExpr a
-iConvRulePragmas as = ICon (dummyId noPosition) (ICRuleAssert { iConType = itBit0, iAsserts = as })
+iConvRulePragmas :: Position -> [RulePragma] -> IExpr a
+iConvRulePragmas pos as = ICon (dummyId pos) (ICRuleAssert { iConType = itBit0, iAsserts = as })
 
-iConvSchedulePragmas :: [CSchedulePragma] -> IExpr a
-iConvSchedulePragmas sps = ICon (dummyId noPosition) (ICSchedPragmas { iConType = itSchedPragma, iPragmas = sps })
+iConvSchedulePragmas :: Position -> [CSchedulePragma] -> IExpr a
+iConvSchedulePragmas pos sps = ICon (dummyId pos) (ICSchedPragmas { iConType = itSchedPragma, iPragmas = sps })
 
 flattenRules :: [RulePragma] -> [Maybe CExpr] -> [CQual] -> CRule -> [CRule]
 flattenRules rps is qs (CRuleNest rps' i qs' rs) =
@@ -650,7 +651,7 @@ flattenRules rps is qs (CRule rps' l qs' a) =
 joinRuleIds :: [CExpr] -> Maybe CExpr
 joinRuleIds [] = Nothing
 joinRuleIds is =
-    Just (foldr1 (\ i1 i2 -> ruleStrConcat i2 (ruleStrConcat str_ i1)) is)
+    Just (foldr1 (\ i1 i2 -> ruleStrConcat i2 (ruleStrConcat (str_ (getPosition i1)) i1)) is)
 
 -- use idPrimStringConcatAt so that the expression has a good position.
 -- for rules, the best position is the second string, since it's the most
@@ -660,8 +661,8 @@ ruleStrConcat e1 e2 =
     let pos = getPosition e2
     in  cVApply (idPrimStringConcatAt pos) [e1, e2]
 
-str_ :: CExpr
-str_ = CLitT tString (CLiteral noPosition (LString "_"))
+str_ :: Position -> CExpr
+str_ pos = CLitT tString (CLiteral pos (LString "_"))
 
 -- The number of dictionary arguments a foreign function's applications
 -- carry (the number of provisos on its declaration), or Nothing if it

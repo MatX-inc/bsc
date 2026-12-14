@@ -73,7 +73,7 @@ import Error(internalError, ErrMsg(..),
              ErrorHandle, initErrorHandle, setErrorHandleFlags,
              bsError, bsWarning, bsMessage,
              exitFail, exitOK, exitFailWith)
-import Position(noPosition, cmdPosition, remapPositionFile)
+import Position(Position, cmdPosition, remapPositionFile)
 import CVPrint
 import Id
 import Backend
@@ -111,7 +111,7 @@ import Params(iParams)
 import ASyntax(APackage(..), ASPackage(..),
                ppeAPackage,
                getAPackageFieldInfos)
-import ASyntaxUtil(getForeignCallNames)
+import ASyntaxUtil(getForeignCalls)
 import ACheck(aMCheck, aSMCheck, aSignalCheck, aSMethCheck)
 import AConv(aConv)
 import IDropRules(iDropRules)
@@ -302,7 +302,7 @@ compile_with_deps errh flags name = do
 
 compile_no_deps :: ErrorHandle -> Flags -> String -> IO (Bool)
 compile_no_deps errh flags name = do
-    (pkg, t, parse_warns) <- parseFile errh flags False name
+    (pkg, t, parse_warns) <- parseFile errh flags cmdPosition False name
 
     -- Show warnings for this file
     when (not $ null parse_warns) $ bsWarning errh parse_warns
@@ -1125,15 +1125,15 @@ genModuleVerilog errh pprops flags dumpnames time0 prefix moduleName
        -- all foreign functions used in the design, and build a
        -- map to be used when generating verilog
        start flags DFforeignMap
-       let foreign_func_names = getForeignCallNames atsPackage
-           readABin ffname =
-               let err = (noPosition,
+       let foreign_calls = getForeignCalls atsPackage
+           readABin (ffname, pos) =
+               let err = (pos,
                           EMissingABinForeignFuncFile ffname moduleName)
                in  readAndCheckABinPathCatch errh
                        (verbose flags) (ifcPath flags) (Just Verilog)
                        ffname err
-       abis <- mapM readABin foreign_func_names
-       ff_map <- buildForeignFunctionMap errh abis
+       abis <- mapM readABin foreign_calls
+       ff_map <- buildForeignFunctionMap errh (zip (map snd foreign_calls) abis)
        t <- dump errh flags time0 DFforeignMap dumpnames ff_map
 
        -- Generate muxes etc.
@@ -1292,7 +1292,7 @@ writeVerilog errh flags prefix
 
        -- if generating a use file
        when (showModuleUse flags) $ do
-           writeFileCatch errh useName (unlines (getVeriInsts vprog))
+           writeFileCatch errh cmdPosition useName (unlines (getVeriInsts vprog))
            unless (quiet flags) $ putStrLnF ("Use file created: " ++ useNameRel)
 
        return [vName]
@@ -1306,7 +1306,7 @@ writeVFileCatch errh flags (VFileName fn) s = do
                              | otherwise        = s
         --
         s' = unlines $  map dropTrailingBlanks $ lines s
-    writeFileCatch errh fn s'
+    writeFileCatch errh cmdPosition fn s'
     let applyFilter :: String -> IO ()
         applyFilter command = do
           let cmdstr = command ++ " " ++ fn
@@ -1383,7 +1383,7 @@ genModuleC errh flags dumpnames time0 toplevel abis =
              encoded_name <- mkEncodedName name
              let full_name = getFullFilePath encoded_name
                  rel_name = getRelativeFilePath encoded_name
-             writeFileCatch errh full_name ((commentC blurb) ++ file)
+             writeFileCatch errh cmdPosition full_name ((commentC blurb) ++ file)
              _<- dumpStr errh flags t_start DFwriteC dumpnames name
              return rel_name
 
@@ -1491,7 +1491,7 @@ simLink errh flags toplevel afilenames cfilenames = do
 
     -- read in the abin files (check hash and that they are C files)
     start flags DFreadelab
-    let read_abin_fn = readAndCheckABin errh (Just Bluesim)
+    let read_abin_fn = readAndCheckABin errh cmdPosition (Just Bluesim)
     abis <- mapM read_abin_fn afilenames_unique
     t <- dump errh flags t DFreadelab dumpnames (map fst abis)
 
@@ -1738,7 +1738,7 @@ compileParallelCFiles errh flags forVerilog toplevel gen_cNames user_cNames = do
                         [all_target] ++ [""] ++
                         gen_rules ++ [""] ++
                         user_rules
-    writeFileCatch errh fname fcontents
+    writeFileCatch errh cmdPosition fname fcontents
 
     -- execute make
     let jobs = parallelSimLink flags
@@ -1750,7 +1750,7 @@ compileParallelCFiles errh flags forVerilog toplevel gen_cNames user_cNames = do
 
     -- delete the makefile unless in debug mode
     when (not (cDebug flags)) $
-         removeFileCatch errh fname
+         removeFileCatch errh cmdPosition fname
 
     -- return the generated object file names
     return (gen_oNames, user_oNames)
@@ -1907,7 +1907,7 @@ cxxLink errh flags toplevel names creation_time = do
         time_flags = if (timeStamps flags)
                      then [ "--creation_time", show t]
                      else []
-    writeFileCatch errh outFile $
+    writeFileCatch errh cmdPosition outFile $
                    unlines [ "#!/bin/sh"
                            , ""
                            , "BLUESPECDIR=`echo 'puts $env(BLUESPECDIR)' | bluetcl`"
@@ -1969,7 +1969,7 @@ vLink errh flags topmod_name vfilenames0 afilenames cfilenames = do
 
     -- read in the abin files (check hash and that they are Verilog files)
     start flags DFreadelab
-    let read_abin_fn = readAndCheckABin errh (Just Verilog)
+    let read_abin_fn = readAndCheckABin errh cmdPosition (Just Verilog)
     user_abis <- mapM read_abin_fn afilenames_unique
 
     -- see if .ba files exist for the top-level of this design
@@ -2225,10 +2225,10 @@ vGenFFuncs errh flags t prefix cfilenames_unique ffuncs = do
               let findDPIWrapperFile ffunc = do
                     let ffunc_name = getIdString (ff_name ffunc)
                         dpiwrapper_filename = mkDPICName Nothing "" ffunc_name
-                    mfile <- readFilePath errh noPosition False
+                    mfile <- readFilePath errh cmdPosition False
                                           dpiwrapper_filename (vPath flags)
                     case mfile of
-                      Nothing -> bsError errh [(noPosition,
+                      Nothing -> bsError errh [(cmdPosition,
                                     EMissingVPIWrapperFile dpiwrapper_filename False)]
                       Just (_, filename) -> return filename
               dpiwrapper_filenames <- mapM findDPIWrapperFile poly_ffuncs
@@ -2241,9 +2241,9 @@ vGenFFuncs errh flags t prefix cfilenames_unique ffuncs = do
           let findVPIWrapperFile ffunc = do
                 let ffunc_name = getIdString (ff_name ffunc)
                     vpiwrapper_filename = mkVPICName Nothing "" ffunc_name
-                mfile <- readFilePath errh noPosition False vpiwrapper_filename (vPath flags)
+                mfile <- readFilePath errh cmdPosition False vpiwrapper_filename (vPath flags)
                 case mfile of
-                  Nothing -> bsError errh [(noPosition, EMissingVPIWrapperFile vpiwrapper_filename False)]
+                  Nothing -> bsError errh [(cmdPosition, EMissingVPIWrapperFile vpiwrapper_filename False)]
                   Just (_, filename) -> return filename
           vpiwrapper_filenames <- mapM findVPIWrapperFile ffuncs
 
@@ -2406,12 +2406,13 @@ asSignalCheck flags asmod desc =
 -- ===============
 
 -- builds a map from link name to ForeignFunction
-buildForeignFunctionMap :: ErrorHandle -> [(String,ABin)] -> IO ForeignFuncMap
+-- (each file comes with the position of a call to its function)
+buildForeignFunctionMap :: ErrorHandle -> [(Position, (String,ABin))] -> IO ForeignFuncMap
 buildForeignFunctionMap errh abis = build abis M.empty
   where build [] ff_map = return ff_map
-        build ((name, (ABinMod {})):_) _ =
-          bsError errh [(noPosition, EWrongABinTypeExpectedForeignFunc name "")]
-        build ((name, abi):abis) ff_map =
+        build ((pos, (name, (ABinMod {}))):_) _ =
+          bsError errh [(pos, EWrongABinTypeExpectedForeignFunc name "")]
+        build ((_, (name, abi)):abis) ff_map =
           do let ff = abffi_foreign_func (ab_ffuncinfo abi)
                  ff_map' = M.insert (getIdString (ff_name ff)) ff ff_map
              build abis ff_map'

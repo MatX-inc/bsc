@@ -1,0 +1,68 @@
+checking package dependencies
+compiling LibDerivedBits.bsv
+code generation for sysLibDerivedBits starts
+=== ATS (LibDerivedBits sysLibDerivedBits):
+APackage sysLibDerivedBits
+-- APackage parameters
+[]
+-- APackage arguments
+clock { osc = CLK }
+reset { RST_N }
+-- APackage wire info
+clock info  clock default_clock(CLK, {-inhigh-});
+reset info  reset default_reset(RST_N) clocked_by(default_clock);
+arg info  [clockarg default_clock;, resetarg default_reset;]
+-- APackage clock domains
+[(0, [{ osc:  CLK gate:  1'd1 }])]
+-- APackage resets
+[(0, { wire:  RST_N })]
+-- AP state elements
+rg :: ABSTRACT:  Prelude.VReg = RegUN
+				(VModInfo
+				 RegUN
+				 clock _clk__1(CLK, {-unused-});
+				 [clockarg _clk__1;, param width;]
+				 [method (Q_OUT, [reg])read clocked_by (_clk__1) reset_by (no_reset);,
+				  method write((D_IN, [reg])) enable ((EN,
+								       [])) clocked_by (_clk__1) reset_by (no_reset);]
+				 SchedInfo [read CF read, read SB write, write SBR write] [] [] []
+				 [])
+				[clock { osc:  CLK gate:  1'd1 }, 32'd10]
+				[]
+				meth types=[([], Nothing, [Bit 10]), ([[Bit 10]], Just (Bit 1), [])]
+				port types=D_IN -> Complex.Complex (Prelude.UInt 5)
+					   Q_OUT -> Complex.Complex (Prelude.UInt 5)
+-- AP local definitions
+rg_BITS_9_TO_5_PLUS_rg_BITS_4_TO_0___d4 :: Bit 5;
+rg_BITS_9_TO_5_PLUS_rg_BITS_4_TO_0___d4  = rg_BITS_9_TO_5___d3 + rg_BITS_4_TO_0___d2;
+-- IdProp rg_BITS_9_TO_5_PLUS_rg_BITS_4_TO_0___d4[IdP_from_rhs]
+rg_BITS_4_TO_0_CONCAT_rg_BITS_9_TO_5_PLUS_rg_B_ETC___d5 :: Bit 10;
+rg_BITS_4_TO_0_CONCAT_rg_BITS_9_TO_5_PLUS_rg_B_ETC___d5  = rg_BITS_4_TO_0___d2 ++
+							   rg_BITS_9_TO_5_PLUS_rg_BITS_4_TO_0___d4;
+-- IdProp rg_BITS_4_TO_0_CONCAT_rg_BITS_9_TO_5_PLUS_rg_B_ETC___d5[IdP_from_rhs]
+rg_BITS_4_TO_0___d2 :: Bit 5;
+rg_BITS_4_TO_0___d2  = extract rg__h65 32'd4 32'd0;
+-- IdProp rg_BITS_4_TO_0___d2[IdP_from_rhs]
+rg_BITS_9_TO_5___d3 :: Bit 5;
+rg_BITS_9_TO_5___d3  = extract rg__h65 32'd9 32'd5;
+-- IdProp rg_BITS_9_TO_5___d3[IdP_from_rhs]
+rg__h65 :: Bit 10;
+rg__h65  = rg.read;
+-- IdProp rg__h65[IdP_keep]
+-- AP rules
+rule RL_r "r":
+ when 1'd1
+  ==> { rg.write rg_BITS_4_TO_0_CONCAT_rg_BITS_9_TO_5_PLUS_rg_B_ETC___d5; }
+[]
+clock domain = Just (0), resets = []
+-- AP scheduling pragmas
+[]
+-- AP interface
+-- AP instance comments
+-- AP remaining proof obligations
+[]
+
+-----
+
+Verilog file created: sysLibDerivedBits.v
+All packages are up to date.

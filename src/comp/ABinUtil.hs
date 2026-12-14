@@ -22,7 +22,7 @@ import Util(fromMaybeM)
 import Error(internalError, EMsg, EMsgs(..), ErrMsg(..),
              ErrorHandle, bsError, bsWarning, convExceptTToIO)
 import Id(Id, getIdString)
-import Position(cmdPosition, noPosition, getPosition)
+import Position(Position, cmdPosition, getPosition)
 import PPrint
 import ASyntax
 import ASyntaxUtil(getForeignCallNames)
@@ -412,7 +412,7 @@ findABI isMod mparent lookup_name = do
                          Nothing -> internalError "findABI: ffunc mparent"
             (file, abi) <-
                 fromMaybeM (throwError (EMsgs [err])) $
-                lift $ readAndCheckABinPath errh be_verbose ifc_path backend
+                lift $ readAndCheckABinPath errh cmdPosition be_verbose ifc_path backend
                            lookup_name
             recordFile lookup_name file
             return abi
@@ -431,7 +431,7 @@ hierMapToInstModMap hiermap topmod =
           if (isJust (lookup mod mods_so_far))
           then let cycle = (mod, inst) :
                            takeWhile ((/= mod) . fst) mods_so_far
-               in  Left [(noPosition, ECircularABin mod (reverse cycle))]
+               in  Left [(cmdPosition, ECircularABin mod (reverse cycle))]
           else
             let inst_so_far' = if (inst_so_far == "")
                                then inst
@@ -462,25 +462,27 @@ getABIName (ABinForeignFunc funcinfo _) =
 
 -- given a relative filename for an ABin file,
 -- returns the filename and the contents
-readAndCheckABin :: ErrorHandle -> Maybe Backend -> String -> IO (String, ABin)
-readAndCheckABin errh backend filename = do
-    contents <- readBinaryFileCatch errh noPosition filename
+-- (the position is the reason the file is read)
+readAndCheckABin :: ErrorHandle -> Position -> Maybe Backend -> String -> IO (String, ABin)
+readAndCheckABin errh pos backend filename = do
+    contents <- readBinaryFileCatch errh pos filename
     abin <- either (bsError errh) return $
-                decodeABin errh backend filename contents
+                decodeABin errh pos backend filename contents
     return (filename,abin)
 
 -- given a module name, looks through the path for the ABin file,
 -- returns the filename and the contents
-readAndCheckABinPath :: ErrorHandle ->
+-- (the position is the reason the module is looked up)
+readAndCheckABinPath :: ErrorHandle -> Position ->
                         Bool -> [String] -> (Maybe Backend) -> String ->
                         (ExceptT EMsgs IO) (Maybe (String, ABin))
-readAndCheckABinPath errh be_verbose path backend mod_name = do
+readAndCheckABinPath errh pos be_verbose path backend mod_name = do
     let binname = mod_name ++ "." ++ abinSuffix
-    mread <- lift $ readBinFilePath errh noPosition be_verbose binname path
+    mread <- lift $ readBinFilePath errh pos be_verbose binname path
     case mread of
       Nothing -> return Nothing
       Just (contents, filename) -> do
-          case (decodeABin errh backend binname contents) of
+          case (decodeABin errh pos backend binname contents) of
             Left msgs -> throwError (EMsgs msgs)
             Right abi -> do
                 -- check that the file contains the module of the expected name
@@ -488,7 +490,7 @@ readAndCheckABinPath errh be_verbose path backend mod_name = do
                 if (file_mod_name == mod_name)
                     then return $ Just (filename, abi)
                     else throwError
-                           (EMsgs [(noPosition,
+                           (EMsgs [(pos,
                                    EABinNameMismatch mod_name filename file_mod_name)])
 
 readAndCheckABinPathCatch ::
@@ -496,15 +498,15 @@ readAndCheckABinPathCatch ::
     IO (String, ABin)
 readAndCheckABinPathCatch errh be_verbose path backend mod_name errmsg = do
     mabi <- convExceptTToIO errh $
-            readAndCheckABinPath errh be_verbose path backend mod_name
+            readAndCheckABinPath errh (fst errmsg) be_verbose path backend mod_name
     case mabi of
       Nothing -> bsError errh [errmsg]
       Just abi -> return abi
 
-decodeABin :: ErrorHandle -> Maybe Backend -> String -> BS.ByteString ->
+decodeABin :: ErrorHandle -> Position -> Maybe Backend -> String -> BS.ByteString ->
               Either [EMsg] ABin
-decodeABin errh backend filename contents =
-    let (abi, _) = readABinFile errh filename contents
+decodeABin errh pos backend filename contents =
+    let (abi, _) = readABinFile errh pos filename contents
     in
       -- XXX do something to check the sig?
       -- XXX check that each module has the signature of the others?
@@ -512,7 +514,7 @@ decodeABin errh backend filename contents =
       if (ab_version abi /= bscVersionStr True)
       then
           -- reuse message for Bin rather than create a new error for ABin
-          Left [(noPosition, EBinFileVerMismatch filename)]
+          Left [(pos, EBinFileVerMismatch filename)]
       else
           -- does the backend match?
           case (abi) of
@@ -522,7 +524,7 @@ decodeABin errh backend filename contents =
             (ABinMod modinfo _) ->
                 let mod_backend = apkg_backend (abmi_apkg modinfo)
                 in  if (not (backendMatches backend mod_backend))
-                    then Left [(noPosition,
+                    then Left [(pos,
                                 EABinFileBackendMismatch filename
                                   -- we know that the backends were not Nothing
                                   (ppString (fromJust backend))

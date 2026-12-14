@@ -12,5 +12,5 @@ Warning: "SuppressTest1.bsv", line 15, column 8: (G0117)
   To silence this warning, use the `-no-warn-action-shadowing' flag.
 Verilog file created: sysWarnings.v
 All packages are up to date.
-Warning: Unknown position: (S0080)
+Warning: Command line: (S0080)
   2 warnings were suppressed.

@@ -36,7 +36,7 @@ module Id(
         mkIdPost,
         flattenUSId,
         mkUSId,
-        mk_homeless_id, {- mk_homeless_qid, -} mk_dangling_id,
+        mk_homeless_id, {- mk_homeless_qid, -} mk_dangling_id, mkCmdId,
         mkTCId,
         isTCId,
         splitTCId,
@@ -86,7 +86,6 @@ module Id(
         dropCanFirePrefixId,
         dropReadyPrefixId,
         getIdTuple,
-        dummy_id,
         cmpIdByName,
         Longname,
         createPositionString,
@@ -296,6 +295,10 @@ mk_homeless_id s = mkId noPosition (mkFString s)
 mk_dangling_id :: String -> Position -> Id
 mk_dangling_id s p = mkId p (mkFString s)
 
+-- an id for a name given on the command line or at the bluetcl prompt
+mkCmdId :: String -> Id
+mkCmdId s = mkId cmdPosition (mkFString s)
+
 -- Long names
 
 type Longname = [Id]
@@ -325,9 +328,6 @@ isEmptyId i = getIdBase i == fsEmpty
 
 isUnqualId :: Id -> Bool
 isUnqualId i = getIdQual i == fsEmpty
-
-dummy_id :: Id
-dummy_id = dummyId noPosition
 
 -- Create an id of the form "<str>_<index>".
 -- This is used to ENUMerate a list of Ids with the same name,

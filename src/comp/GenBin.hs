@@ -10,7 +10,7 @@ import Position
 import Pragma
 import Error(internalError, ErrMsg(..), ErrorHandle, bsError)
 import ISyntax
-import ISyntaxUtil(icUndet)
+import ISyntaxUtil(icUndetAt)
 import CSyntax
 import Undefined(UndefKind(UNoMatch))
 import BinData
@@ -34,18 +34,19 @@ headerBS = B.pack header
 genBinFile :: ErrorHandle -> (Position -> Position) ->
               String -> CSignature -> CSignature -> IPackage a -> IO ()
 genBinFile errh remapP fn bi_sig bo_sig ipkg =
-    writeBinaryFileCatch errh fn
+    writeBinaryFileCatch errh cmdPosition fn
         (header ++ encodeWith remapP (bi_sig, bo_sig, ipkg))
 
-readBinFile :: ErrorHandle -> String -> B.ByteString ->
+-- the position is the reason the file is read: an import or the command line
+readBinFile :: ErrorHandle -> Position -> String -> B.ByteString ->
                IO (CSignature, CSignature, IPackage a, String)
-readBinFile errh nm s =
+readBinFile errh pos nm s =
     let hlen = B.length headerBS
     in if B.take hlen s == headerBS
        then let ((bi_sig, bo_sig, ipkg), hash) =
                     decodeWithHash $ B.drop hlen s
             in return (bi_sig, bo_sig, ipkg, hash)
-       else bsError errh [(noPosition, EBinFileVerMismatch nm)]
+       else bsError errh [(pos, EBinFileVerMismatch nm)]
 
 -- ----------
 -- Bin CSignature
@@ -576,7 +577,7 @@ instance Bin (IExpr a) where
     writeBytes (IAps e ts es) = do putI 1; toBin e; toBin ts; toBin es
     writeBytes (IVar i)       = do putI 2; toBin i
     writeBytes (ILAM i k e)   = do putI 3; toBin i; toBin k; toBin e
-    writeBytes (ICon i ic)    = do putI 4; toBin i; toBin ic
+    writeBytes (ICon i ic)    = do putI 4; toBin i; writeIConInfo ic
     writeBytes (IRefT _ _ _ _) = internalError "GenBin.Bin(IExpr).writeBytes: IRefT"
     readBytes = do tag <- getI
                    case tag of
@@ -593,7 +594,9 @@ instance Bin (IExpr a) where
                              k <- fromBin
                              e <- fromBin
                              return (ILAM i k e)
-                     4 -> do i <- fromBin; ic <- fromBin; return (ICon i ic)
+                     4 -> do i <- fromBin
+                             ic <- readIConInfo (getPosition i)
+                             return (ICon i ic)
                      n -> internalError $ "GenBin.Bin(IExpr).readBytes: " ++ show n
 
 -- ----------
@@ -607,70 +610,74 @@ instance Bin ConTagInfo where
     return $ ConTagInfo conNo numCon conTag tagSize
 
 -- ----------
--- Bin IConInfo
+-- IConInfo (no Bin instance: it is read with its ICon's position)
 
-instance Bin (IConInfo a) where
-    writeBytes (ICDef t _)      = do putI 0; toBin t
-    writeBytes (ICPrim t p)     = do putI 1; toBin t; toBin (fromEnum p)
-    writeBytes (ICForeign t n isC ps tvns Nothing) =
-        do putI 2; toBin t; toBin n; toBin isC; toBin ps; toBin tvns
-    writeBytes (ICForeign { fcallNo = (Just _) }) =
-        internalError "GenBin.Bin(IConInfo).writeBytes: ICForeign with cookie"
-    writeBytes (ICCon t cti)    = do putI 3; toBin t; toBin cti
-    writeBytes (ICIs t cti)     = do putI 4; toBin t; toBin cti
-    writeBytes (ICOut t cti)    = do putI 5; toBin t; toBin cti
-    writeBytes (ICTuple t is)   = do putI 6; toBin t; toBin is
-    writeBytes (ICSel t i j)    = do putI 7; toBin t; toBin i; toBin j
-    writeBytes (ICVerilog t ui v tss) =
-        do putI 8; toBin t; toBin ui; toBin v; toBin tss
-    writeBytes (ICUndet t u mv) = do putI 9; toBin t; toBin u; toBin mv
-    writeBytes (ICInt t v)      = do putI 10; toBin t; toBin v
-    writeBytes (ICReal t v)     = do putI 11; toBin t; toBin v
-    writeBytes (ICString t s)   = do putI 12; toBin t; toBin s
-    writeBytes (ICChar t c)     = do putI 13; toBin t; toBin c
-    writeBytes (ICRuleAssert t as) = do putI 14; toBin t; toBin as
-    writeBytes (ICSchedPragmas t sps) = do putI 15; toBin t; toBin sps
-    writeBytes (ICName t n)     = do putI 16; toBin t; toBin n
-    writeBytes (ICAttrib t pps) = do putI 17; toBin t; toBin pps;
-    writeBytes (ICPosition t pos) = do putI 18; toBin t; toBin pos
-    writeBytes (ICType t it)    = do putI 19; toBin t; toBin it
-    writeBytes (ICIFace _ _ _) =
-        internalError "GenBin.Bin(IConInfo).writeBytes: ICIFace"
-    writeBytes (ICValue _ _) =
-        internalError "GenBin.Bin(IConInfo).writeBytes: ICValue"
-    writeBytes (ICMethArg _) =
-        internalError "GenBin.Bin(IConInfo).writeBytes: ICMethArg"
-    writeBytes (ICModPort _) =
-        internalError "GenBin.Bin(IConInfo).writeBytes: ICModPort"
-    writeBytes (ICModParam _) =
-        internalError "GenBin.Bin(IConInfo).writeBytes: ICModParam"
-    writeBytes (ICStateVar _ _) =
-        internalError "GenBin.Bin(IConInfo).writeBytes: ICStateVar"
-    writeBytes (ICClock _ _) =
-        internalError "GenBin.Bin(IConInfo).writeBytes: ICClock"
-    writeBytes (ICReset _ _) =
-        internalError "GenBin.Bin(IConInfo).writeBytes: ICReset"
-    writeBytes (ICInout _ _) =
-        internalError "GenBin.Bin(IConInfo).writeBytes: ICInout"
-    writeBytes (ICLazyArray _ _ _) =
-        internalError "GenBin.Bin(IConInfo).writeBytes: ICLazyArray"
-    writeBytes (ICLazyPack {}) =
-        internalError "GenBin.Bin(IConInfo).writeBytes: ICLazyPack"
-    writeBytes (ICLazyUnpack {}) =
-        internalError "GenBin.Bin(IConInfo).writeBytes: ICLazyUnpack"
-    writeBytes (ICPred _ _) =
-        internalError "GenBin.Bin(IConInfo).writeBytes: ICPred"
-    writeBytes (ICHandle { }) =
-        internalError "GenBin.Bin(IConInfo).writeBytes: ICHandle"
-    writeBytes (ICMethod { }) =
-        internalError "GenBin.Bin(IConInfo).writeBytes: ICMethod"
-    readBytes = do tag <- getI
+writeIConInfo :: IConInfo a -> Out ()
+writeIConInfo (ICDef t _)      = do putI 0; toBin t
+writeIConInfo (ICPrim t p)     = do putI 1; toBin t; toBin (fromEnum p)
+writeIConInfo (ICForeign t n isC ps tvns Nothing) =
+    do putI 2; toBin t; toBin n; toBin isC; toBin ps; toBin tvns
+writeIConInfo (ICForeign { fcallNo = (Just _) }) =
+    internalError "GenBin.writeIConInfo: ICForeign with cookie"
+writeIConInfo (ICCon t cti)    = do putI 3; toBin t; toBin cti
+writeIConInfo (ICIs t cti)     = do putI 4; toBin t; toBin cti
+writeIConInfo (ICOut t cti)    = do putI 5; toBin t; toBin cti
+writeIConInfo (ICTuple t is)   = do putI 6; toBin t; toBin is
+writeIConInfo (ICSel t i j)    = do putI 7; toBin t; toBin i; toBin j
+writeIConInfo (ICVerilog t ui v tss) =
+    do putI 8; toBin t; toBin ui; toBin v; toBin tss
+writeIConInfo (ICUndet t u mv) = do putI 9; toBin t; toBin u; toBin mv
+writeIConInfo (ICInt t v)      = do putI 10; toBin t; toBin v
+writeIConInfo (ICReal t v)     = do putI 11; toBin t; toBin v
+writeIConInfo (ICString t s)   = do putI 12; toBin t; toBin s
+writeIConInfo (ICChar t c)     = do putI 13; toBin t; toBin c
+writeIConInfo (ICRuleAssert t as) = do putI 14; toBin t; toBin as
+writeIConInfo (ICSchedPragmas t sps) = do putI 15; toBin t; toBin sps
+writeIConInfo (ICName t n)     = do putI 16; toBin t; toBin n
+writeIConInfo (ICAttrib t pps) = do putI 17; toBin t; toBin pps;
+writeIConInfo (ICPosition t pos) = do putI 18; toBin t; toBin pos
+writeIConInfo (ICType t it)    = do putI 19; toBin t; toBin it
+writeIConInfo (ICIFace _ _ _) =
+    internalError "GenBin.writeIConInfo: ICIFace"
+writeIConInfo (ICValue _ _) =
+    internalError "GenBin.writeIConInfo: ICValue"
+writeIConInfo (ICMethArg _) =
+    internalError "GenBin.writeIConInfo: ICMethArg"
+writeIConInfo (ICModPort _) =
+    internalError "GenBin.writeIConInfo: ICModPort"
+writeIConInfo (ICModParam _) =
+    internalError "GenBin.writeIConInfo: ICModParam"
+writeIConInfo (ICStateVar _ _) =
+    internalError "GenBin.writeIConInfo: ICStateVar"
+writeIConInfo (ICClock _ _) =
+    internalError "GenBin.writeIConInfo: ICClock"
+writeIConInfo (ICReset _ _) =
+    internalError "GenBin.writeIConInfo: ICReset"
+writeIConInfo (ICInout _ _) =
+    internalError "GenBin.writeIConInfo: ICInout"
+writeIConInfo (ICLazyArray _ _ _) =
+    internalError "GenBin.writeIConInfo: ICLazyArray"
+writeIConInfo (ICLazyPack {}) =
+    internalError "GenBin.writeIConInfo: ICLazyPack"
+writeIConInfo (ICLazyUnpack {}) =
+    internalError "GenBin.writeIConInfo: ICLazyUnpack"
+writeIConInfo (ICPred _ _) =
+    internalError "GenBin.writeIConInfo: ICPred"
+writeIConInfo (ICHandle { }) =
+    internalError "GenBin.writeIConInfo: ICHandle"
+writeIConInfo (ICMethod { }) =
+    internalError "GenBin.writeIConInfo: ICMethod"
+
+-- Read the info of an ICon whose Id is at the given position
+readIConInfo :: Position -> In (IConInfo a)
+readIConInfo pos = do
+                   tag <- getI
                    t <- fromBin
                    case tag of
                      0  -> -- ICDef contains the expression for the def
                            -- Here we use a don't-care value for the expression
                            -- XXX Should we use an error there, so it's not silently used?
-                           return (ICDef t (icUndet t UNoMatch))
+                           return (ICDef t (icUndetAt pos t UNoMatch))
                      1  -> do p <- fromBin; return (ICPrim t (toEnum p))
                      2  -> do n <- fromBin
                               isC <- fromBin

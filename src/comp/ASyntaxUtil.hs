@@ -11,9 +11,11 @@ import PPrint
 import IntLit
 import SCC(tsort)
 import Util(separate)
-import Data.List(nub, genericIndex, genericDrop)
+import Data.List(nub, nubBy, genericIndex, genericDrop)
+import Data.Function(on)
 import Data.Maybe(mapMaybe, fromMaybe)
 import Id(Id)
+import Position(Position, getPosition)
 import Control.Monad(liftM)
 import PreIds(idInout_)
 
@@ -208,22 +210,29 @@ actionForeignCalls a@(ACall {})  =
   map Right (concatMap exprForeignCalls (aact_args a))
 
 getForeignCallNames :: APackage -> [String]
-getForeignCallNames apkg =
+getForeignCallNames = map fst . getForeignCalls
+
+-- the foreign functions called, each with the position of a call
+getForeignCalls :: APackage -> [(String, Position)]
+getForeignCalls apkg =
   let ffunc_expr_uses    = nub $ findAExprs exprForeignCalls apkg
-      ffunc_expr_names   =
-        [ i | (AFunCall { ae_funname = i, ae_isC = True }) <- ffunc_expr_uses ]
+      ffunc_expr_calls   =
+        [ (i, getPosition o)
+        | (AFunCall { ae_objid = o, ae_funname = i, ae_isC = True }) <- ffunc_expr_uses ]
       ifc_rules          = concatMap aIfaceRules (apkg_interface apkg)
       ffunc_action_uses  = concatMap arule_actions
                                      ((apkg_rules apkg) ++ ifc_rules)
       -- this returns action and expr uses, so take just the fst
       calls              = concatMap actionForeignCalls ffunc_action_uses
       ffunc_actions      = nub $ fst $ separate calls
-      ffunc_action_names =
-        let getName (AFCall { afcall_fun = i, afcall_isC = True }) = Just i
-            getName (ATaskAction { ataskact_fun = i, ataskact_isC = True }) = Just i
-            getName _ = Nothing
-        in mapMaybe getName ffunc_actions
-  in nub (ffunc_expr_names ++ ffunc_action_names)
+      ffunc_action_calls =
+        let getCall (AFCall { aact_objid = o, afcall_fun = i, afcall_isC = True }) =
+                Just (i, getPosition o)
+            getCall (ATaskAction { aact_objid = o, ataskact_fun = i, ataskact_isC = True }) =
+                Just (i, getPosition o)
+            getCall _ = Nothing
+        in mapMaybe getCall ffunc_actions
+  in nubBy ((==) `on` fst) (ffunc_expr_calls ++ ffunc_action_calls)
 
 -- ---------------
 
@@ -492,7 +501,7 @@ aSubst m = mapAExprs xsub
         xsub (ATupleSel t e n) = ATupleSel t (aSubst m e) n
         xsub (ANoInlineFunCall t i f es) = ANoInlineFunCall t i f (aSubst m es)
         xsub (AFunCall t i f isC es) = AFunCall t i f isC (aSubst m es)
-        xsub (ASAny t me) = ASAny t (fmap (aSubst m) me)
+        xsub (ASAny aid t me) = ASAny aid t (fmap (aSubst m) me)
         xsub x = x
 
 
@@ -500,8 +509,8 @@ aSubst m = mapAExprs xsub
 -- recursive expression mapping
 
 exprMap :: (AExpr -> Maybe AExpr) -> AExpr -> AExpr
-exprMap f e@(ASAny t (Just v)) =
-  let e' = ASAny t (Just ((exprMap f) v))
+exprMap f e@(ASAny aid t (Just v)) =
+  let e' = ASAny aid t (Just ((exprMap f) v))
   in fromMaybe e' (f e)
 exprMap f e@(APrim i t o args) =
   let e' = APrim i t o (map (exprMap f) args)
@@ -524,12 +533,12 @@ exprMap f e@(AFunCall t i fun isC args) =
 exprMap f e = fromMaybe e (f e)
 
 exprMapM :: (Monad m) => (AExpr -> m (Maybe AExpr)) -> AExpr -> m AExpr
-exprMapM f e@(ASAny t (Just v)) = do
+exprMapM f e@(ASAny aid t (Just v)) = do
   me <- f e
   case me of
     Just e' -> return e'
     Nothing -> do v' <- (exprMapM f) v
-                  return $ ASAny t (Just v')
+                  return $ ASAny aid t (Just v')
 exprMapM f e@(APrim i t o args) = do
   me <- f e
   case me of
@@ -687,7 +696,7 @@ aIdFnToAExprFn fn (ASDef ty aid) = ASDef ty (fn aid)
 aIdFnToAExprFn fn (ASInt aid ty v) = ASInt (fn aid) ty v
 aIdFnToAExprFn fn (ASReal aid ty v) = ASReal (fn aid) ty v
 aIdFnToAExprFn fn (ASStr aid ty s) = ASStr (fn aid) ty s
-aIdFnToAExprFn fn (ASAny ty (Just e)) = ASAny ty (Just ((aIdFnToAExprFn fn) e))
+aIdFnToAExprFn fn (ASAny aid ty (Just e)) = ASAny aid ty (Just ((aIdFnToAExprFn fn) e))
 aIdFnToAExprFn fn (AMGate ty aid cid) = AMGate ty (fn aid) cid
 aIdFnToAExprFn _ expr = expr -- identity function for everything without AIds
 
@@ -737,24 +746,24 @@ aBoolPort :: Id -> AExpr
 aBoolPort i = ASPort aTBool i
 
 aNot :: AExpr -> AExpr
-aNot = aNotLabel defaultAId
+aNot x = aNotLabel (defaultAIdFor [x]) x
 
 aAnd :: AExpr -> AExpr -> AExpr
-aAnd = aAndLabel defaultAId
+aAnd x y = aAndLabel (defaultAIdFor [x, y]) x y
 
 aOr :: AExpr -> AExpr -> AExpr
-aOr = aOrLabel defaultAId
+aOr x y = aOrLabel (defaultAIdFor [x, y]) x y
 
 aNotLabel :: AId -> AExpr -> AExpr
 aNotLabel _ (APrim aid t PrimBNot [e]) | t == aTBool = e
-aNotLabel _ x                          | isTrue x    = aFalse
-aNotLabel _ x                          | isFalse x   = aTrue
+aNotLabel aid x                        | isTrue x    = aFalseAt (getPosition aid)
+aNotLabel aid x                        | isFalse x   = aTrueAt (getPosition aid)
 aNotLabel aid x                                      = APrim aid aTBool PrimBNot [x]
 
 aAndLabel :: AId -> AExpr -> AExpr -> AExpr
 aAndLabel _ x y                         | isTrue x                   = y
 aAndLabel _ x y                         | isTrue y                   = x
-aAndLabel _ x y                         | isFalse y || isFalse x     = aFalse
+aAndLabel aid x y                       | isFalse y || isFalse x     = aFalseAt (getPosition aid)
 aAndLabel _ x y                         | x == y                     = x
 aAndLabel aid (APrim _ t1 PrimBAnd es) (APrim _ t2 PrimBAnd fs)
                                         | t1 == aTBool, t2 == aTBool = APrim aid t1 PrimBAnd (es++fs)
@@ -763,13 +772,13 @@ aAndLabel aid (APrim _ t PrimBAnd es) x | t == aTBool                = APrim aid
 aAndLabel aid x y                                                    = APrim aid aTBool PrimBAnd [x, y]
 
 aAnds :: [AExpr] -> AExpr
-aAnds = aAndsLabel defaultAId
+aAnds es = aAndsLabel (defaultAIdFor es) es
 
 aAndsLabel :: AId -> [AExpr] -> AExpr
 aAndsLabel _ [] = internalError "ASyntaxUtil::aAnds null list"
 aAndsLabel _ [e] = e
-aAndsLabel aid es = if any isFalse es then aFalse else aAnds' (nub (filter (not . isTrue) es))
-  where aAnds' []  = aTrue
+aAndsLabel aid es = if any isFalse es then aFalseAt (getPosition aid) else aAnds' (nub (filter (not . isTrue) es))
+  where aAnds' []  = aTrueAt (getPosition aid)
         aAnds' [e] = e
         aAnds' es  = APrim aid aTBool PrimBAnd es
 
@@ -777,7 +786,7 @@ aAndsLabel aid es = if any isFalse es then aFalse else aAnds' (nub (filter (not 
 aOrLabel :: AId -> AExpr -> AExpr -> AExpr
 aOrLabel _ x y                        | isFalse x                  = x
 aOrLabel _ x y                        | isFalse y                  = y
-aOrLabel _  x y                       | isTrue y || isTrue x       = aTrue
+aOrLabel aid x y                      | isTrue y || isTrue x       = aTrueAt (getPosition aid)
 aOrLabel _  x y                       | x == y                     = x
 aOrLabel aid (APrim _ t1 PrimBOr es) (APrim _ t2 PrimBOr fs)
                                       | t1 == aTBool, t2 == aTBool = APrim aid t1 PrimBOr (es++fs)
@@ -787,12 +796,12 @@ aOrLabel aid x y                                                   = APrim aid a
 
 
 aOrs :: [AExpr] -> AExpr
-aOrs = aOrsLabel defaultAId
+aOrs es = aOrsLabel (defaultAIdFor es) es
 
 aOrsLabel :: AId -> [AExpr] -> AExpr
 aOrsLabel _ [] = internalError "ASyntaxUtil::aOrs null list"
 aOrsLabel _ [e] = e
-aOrsLabel aid es = if any isTrue es then aTrue else aOrs' (nub (filter (not . isFalse) es))
-  where aOrs' []  = aFalse
+aOrsLabel aid es = if any isTrue es then aTrueAt (getPosition aid) else aOrs' (nub (filter (not . isFalse) es))
+  where aOrs' []  = aFalseAt (getPosition aid)
         aOrs' [e] = e
         aOrs' es  = APrim aid aTBool PrimBOr es

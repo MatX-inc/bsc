@@ -245,13 +245,13 @@ These fix an ambiguity in the parser's handling of $
 > fixUnboundDelay :: SVA_Delay -> ISConvMonad SVA_Delay
 > fixUnboundDelay (SVA_Delay_Range e1 e2) =
 >    if isUnbound e1
->      then cvtErr noPosition (EIllegalAssertExpr "" "lower range")
+>      then cvtErr (getPosition e1) (EIllegalAssertExpr "" "lower range")
 >      else if isUnbound e2
 >        then return (SVA_Delay_Unbound e1)
 >        else return (SVA_Delay_Range e1 e2)
 > fixUnboundDelay (SVA_Delay_Const exp) =
 >    if isUnbound exp
->      then cvtErr noPosition (EIllegalAssertExpr "" "constant delay")
+>      then cvtErr (getPosition exp) (EIllegalAssertExpr "" "constant delay")
 >      else return (SVA_Delay_Const exp)
 > fixUnboundDelay x = return x
 
@@ -650,8 +650,9 @@ XXX Check for negative ranges... probably bad...
 > -- b [*0:$]
 > deSugarSeq (SVA_SEQ_Expr exp (SVA_REP_Cons (SVA_Delay_Unbound low))) | isZero low =
 >  do
->    let s1 = (SVA_SEQ_Expr exp (SVA_REP_Cons (SVA_Delay_Const (assertLit 0))))
->    let s2 = (SVA_SEQ_Expr exp (SVA_REP_Cons (SVA_Delay_Unbound (assertLit 1))))
+>    pos <- assertPos
+>    let s1 = (SVA_SEQ_Expr exp (SVA_REP_Cons (SVA_Delay_Const (assertLit pos 0))))
+>    let s2 = (SVA_SEQ_Expr exp (SVA_REP_Cons (SVA_Delay_Unbound (assertLit pos 1))))
 >    deSugarSeq (SVA_SEQ_Or s1 s2)
 
  > -- b [*m:$]
@@ -687,22 +688,25 @@ XXX Check for negative ranges... probably bad...
 > -- b [->n], b [->m:n], b [->m:$]
 > deSugarSeq (SVA_SEQ_Expr exp (SVA_REP_Goto d)) =
 >  do
->    let s1 = (SVA_SEQ_Expr (assertNot exp) (SVA_REP_Cons (SVA_Delay_Unbound (assertLit 0))))
+>    pos <- assertPos
+>    let s1 = (SVA_SEQ_Expr (assertNot exp) (SVA_REP_Cons (SVA_Delay_Unbound (assertLit pos 0))))
 >    let s2 = (SVA_SEQ_Expr exp SVA_REP_None)
->    let sq = (delay1 s1 s2)
+>    let sq = (delay1 pos s1 s2)
 >    deSugarSeq (SVA_SEQ_Parens sq (SVA_REP_Cons d))
 > -- b [=n], b [=m:n], b [=m:$]
 > deSugarSeq (SVA_SEQ_Expr exp (SVA_REP_NonCons d)) =
 >  do
+>    pos <- assertPos
 >    let s1 = (SVA_SEQ_Expr exp (SVA_REP_Goto d))
->    let s2 = (SVA_SEQ_Expr (assertNot exp) (SVA_REP_Cons (SVA_Delay_Unbound (assertLit 0))))
->    deSugarSeq (delay1 s1 s2)
+>    let s2 = (SVA_SEQ_Expr (assertNot exp) (SVA_REP_Cons (SVA_Delay_Unbound (assertLit pos 0))))
+>    deSugarSeq (delay1 pos s1 s2)
 > -- Unary x S1 ...
 > deSugarSeq (SVA_SEQ_DelayU d rest sq) =
 >  do
+>    pos <- assertPos
 >    aT <- assertTrue
 >    let del = (SVA_SEQ_Expr aT (SVA_REP_Cons d))
->    s' <- deSugarSeq (delay1 del sq)
+>    s' <- deSugarSeq (delay1 pos del sq)
 >    r' <- mapM deSugarSeq rest
 >    fuseRest s' r'
 > -- S1 0 S2
@@ -732,13 +736,15 @@ XXX Check for negative ranges... probably bad...
 > -- S1 [0:n] S2
 > deSugarSeq (SVA_SEQ_Delay (SVA_Delay_Range low high) [] s1 s2) | isZero low =
 >  do
->    let del = (SVA_SEQ_Delay (SVA_Delay_Range (assertLit 1) high) [] s1 s2)
->    deSugarSeq (SVA_SEQ_Or (delay0 s1 s2) del)
+>    pos <- assertPos
+>    let del = (SVA_SEQ_Delay (SVA_Delay_Range (assertLit pos 1) high) [] s1 s2)
+>    deSugarSeq (SVA_SEQ_Or (delay0 pos s1 s2) del)
 > -- S1 [0:$] S2
 > deSugarSeq (SVA_SEQ_Delay (SVA_Delay_Unbound low) [] s1 s2) | isZero low =
 >  do
->    let del = (delay1 s1 s2)
->    deSugarSeq (SVA_SEQ_Or (delay0 s1 s2) del)
+>    pos <- assertPos
+>    let del = (delay1 pos s1 s2)
+>    deSugarSeq (SVA_SEQ_Or (delay0 pos s1 s2) del)
 > deSugarSeq (SVA_SEQ_Delay d rest s1 s2) =
 >  do
 >    s1' <- deSugarSeq s1
@@ -787,10 +793,11 @@ XXX Check for negative ranges... probably bad...
 > -- S1 and S2
 > deSugarSeq (SVA_SEQ_And sq1 sq2) =
 >  do
+>    pos <- assertPos
 >    awT <- alwaysTrue
->    let s1A = delay1 sq1 awT
+>    let s1A = delay1 pos sq1 awT
 >    s1 <- deSugarSeq (SVA_SEQ_Intersect s1A sq2)
->    let s2B = delay1 sq2 awT
+>    let s2B = delay1 pos sq2 awT
 >    s2 <- deSugarSeq (SVA_SEQ_Intersect sq1 s2B)
 >    return (SVA_CORE_SEQ_Or s1 s2)
 > -- S1 intersect S2
@@ -802,16 +809,18 @@ XXX Check for negative ranges... probably bad...
 > -- S1 within S2
 > deSugarSeq (SVA_SEQ_Within s1 s2) =
 >  do
+>    pos <- assertPos
 >    -- s1' <- deSugarSeq s1
 >    s2' <- deSugarSeq s2
->    let n = getLongestPathSeq s2'
+>    let n = getLongestPathSeq pos s2'
 >    s1' <-  createOneWithinSequence 2 n s1
 > --   traceM("JJJJ " ++ (itos n))
 >    return (SVA_CORE_SEQ_Intersect s1' s2')
 > -- S1 throughout S2
 > deSugarSeq (SVA_SEQ_Throughout s1 s2) =
 >  do
->    let sq = (SVA_SEQ_Parens s1 (SVA_REP_Cons (SVA_Delay_Unbound (assertLit 0))))
+>    pos <- assertPos
+>    let sq = (SVA_SEQ_Parens s1 (SVA_REP_Cons (SVA_Delay_Unbound (assertLit pos 0))))
 >    deSugarSeq (SVA_SEQ_Intersect sq s2)
 > -- This case should never come up...
 > deSugarSeq (SVA_SEQ_Match sq [] rep) =
@@ -827,9 +836,10 @@ XXX Check for negative ranges... probably bad...
 > -- (S, v1 = x, v2 = y...)
 > deSugarSeq (SVA_SEQ_Match sq (m:matches) SVA_REP_None) =
 >  do
+>    pos <- assertPos
 >    aT <- assertTrue
 >    let s' = (SVA_SEQ_Match sq [m] SVA_REP_None)
->    deSugarSeq (delay0 s' (SVA_SEQ_Match (SVA_SEQ_Expr aT SVA_REP_None) matches SVA_REP_None))
+>    deSugarSeq (delay0 pos s' (SVA_SEQ_Match (SVA_SEQ_Expr aT SVA_REP_None) matches SVA_REP_None))
 > -- (S, v1 = x...) [x]
 > deSugarSeq (SVA_SEQ_Match sq matches rep) =
 >    deSugarSeq (SVA_SEQ_Parens (SVA_SEQ_Match sq matches SVA_REP_None) rep)
@@ -862,19 +872,21 @@ XXX Check for negative ranges... probably bad...
 > createOneWithinSequence :: Integer -> CExpr -> SVA_SEQ -> ISConvMonad SVA_CORE_SEQ
 > createOneWithinSequence 0 max s =
 >  do
+>    pos <- assertPos
 >    aT <- assertTrue
 >    s' <- deSugarSeq s
->    let post = (SVA_SEQ_Expr aT (SVA_REP_Cons (SVA_Delay_Range (assertLit 0)
+>    let post = (SVA_SEQ_Expr aT (SVA_REP_Cons (SVA_Delay_Range (assertLit pos 0)
 >                                                               (max))))
 >    post' <- deSugarSeq post
 >    return (SVA_CORE_SEQ_Concat s' post')
 >
 > createOneWithinSequence n max s =
 >  do
+>    pos <- assertPos
 >    aT <- assertTrue
 >    s' <- deSugarSeq s
->    let pre = (SVA_SEQ_Expr aT (SVA_REP_Cons (SVA_Delay_Const (assertLit n))))
->    let post = (SVA_SEQ_Expr aT (SVA_REP_Cons (SVA_Delay_Range (assertLit 0)
+>    let pre = (SVA_SEQ_Expr aT (SVA_REP_Cons (SVA_Delay_Const (assertLit pos n))))
+>    let post = (SVA_SEQ_Expr aT (SVA_REP_Cons (SVA_Delay_Range (assertLit pos 0)
 >                                                               (max))))
 >    pre' <- deSugarSeq pre
 >    post' <- deSugarSeq post
@@ -929,9 +941,10 @@ Consecutive repetition is just repeating a sequence back to back.
 >    return (SVA_CORE_SEQ_Unbound s')
 > consRep seq (SVA_Delay_Unbound low) =
 >  do
+>    pos <- assertPos
 >    l' <- decrExpr low
 >    s1 <- consRep seq (SVA_Delay_Const l')
->    s2 <- consRep seq (SVA_Delay_Unbound (assertLit 1))
+>    s2 <- consRep seq (SVA_Delay_Unbound (assertLit pos 1))
 >    return (SVA_CORE_SEQ_Concat s1 s2)
 
 ASSERTION Helper functions
@@ -949,19 +962,19 @@ ASSERTION Helper functions
 > -- XXX This relies on Eq of CExpr to ignore positions
 > assertEq s1 s2 = s1 == s2
 
-> zero :: CExpr
-> zero = (CLit (CLiteral noPosition (LInt (ilDec 0))))
+> zero :: Position -> CExpr
+> zero pos = (CLit (CLiteral pos (LInt (ilDec 0))))
 
-> one :: CExpr
-> one = (CLit (CLiteral noPosition (LInt (ilDec 1))))
+> one :: Position -> CExpr
+> one pos = (CLit (CLiteral pos (LInt (ilDec 1))))
 
-> minus1 :: CExpr
-> minus1 = (CLit (CLiteral noPosition (LInt (ilDec (-1)))))
+> minus1 :: Position -> CExpr
+> minus1 pos = (CLit (CLiteral pos (LInt (ilDec (-1)))))
 
 > incrExpr :: CExpr -> ISConvMonad CExpr
 > incrExpr (CLit (CLiteral p (LInt (IntLit w b n)))) =
 >   return (CLit (CLiteral p (LInt (IntLit w b (n+1)))))
-> incrExpr e = return (CBinOp e idPlus one)
+> incrExpr e = return (CBinOp e (idPlusAt (getPosition e)) (one (getPosition e)))
 
  > incrExpr e =
  >    cvtErr (getPosition e) (EIllegalAssertExpr (show e) "range")
@@ -969,7 +982,7 @@ ASSERTION Helper functions
 > decrExpr :: CExpr -> ISConvMonad CExpr
 > decrExpr (CLit (CLiteral p (LInt (IntLit w b n)))) =
 >   return (CLit (CLiteral p (LInt (IntLit w b (n-1)))))
-> decrExpr e = return (CBinOp e idMinus one)
+> decrExpr e = return (CBinOp e (idMinusAt (getPosition e)) (one (getPosition e)))
 
  > decrExpr e =
  >    cvtErr (getPosition e) (EIllegalAssertExpr (show e) "range")
@@ -986,25 +999,27 @@ ASSERTION Helper functions
 > isOne (CLit (CLiteral _ (LInt (IntLit _ _ 1)))) = True
 > isOne exp = False
 
-> delayN :: Integer -> SVA_SEQ -> SVA_SEQ -> SVA_SEQ
-> delayN n s1 s2 = (SVA_SEQ_Delay (SVA_Delay_Const (assertLit n)) [] s1 s2)
+> delayN :: Position -> Integer -> SVA_SEQ -> SVA_SEQ -> SVA_SEQ
+> delayN pos n s1 s2 = (SVA_SEQ_Delay (SVA_Delay_Const (assertLit pos n)) [] s1 s2)
 
-> delay1, delay0 :: SVA_SEQ -> SVA_SEQ -> SVA_SEQ
-> delay1 = delayN 1
-> delay0 = delayN 0
+> delay1, delay0 :: Position -> SVA_SEQ -> SVA_SEQ -> SVA_SEQ
+> delay1 pos = delayN pos 1
+> delay0 pos = delayN pos 0
 
-> assertLit :: Integer -> CExpr
-> assertLit n = CLit (CLiteral noPosition (LInt (ilSizedDec 32 n)))
+> assertLit :: Position -> Integer -> CExpr
+> assertLit pos n = CLit (CLiteral pos (LInt (ilSizedDec 32 n)))
 
 > assertTrue :: ISConvMonad CExpr
 > assertTrue =
 >  do pt <- passThrough
->     return (if pt then CCon idTrue [] else assertLit 1)
+>     pos <- assertPos
+>     return (if pt then CCon (idTrueAt pos) [] else assertLit pos 1)
 
 > alwaysTrue :: ISConvMonad SVA_SEQ
 > alwaysTrue =
 >  do aT <- assertTrue
->     return (SVA_SEQ_Expr aT (SVA_REP_Cons (SVA_Delay_Unbound (assertLit 0))))
+>     pos <- assertPos
+>     return (SVA_SEQ_Expr aT (SVA_REP_Cons (SVA_Delay_Unbound (assertLit pos 0))))
 
 > assertNot :: CExpr -> CExpr
 > assertNot (CApply (CVar id) [f]) | isNot (getIdBaseString id) = f
@@ -1012,7 +1027,7 @@ ASSERTION Helper functions
 >    isNot str = str == "!" || str == "not"
 > assertNot exp = (CApply fnot [exp])
 >  where
->    fnot = (CVar (mkQId noPosition (mkFString "Prelude") (mkFString "not")))
+>    fnot = CVar (idNotAt (getPosition exp))
 
 > decrDelay :: SVA_Delay -> ISConvMonad SVA_Delay
 > decrDelay (SVA_Delay_Const e) =
@@ -1104,6 +1119,9 @@ Also transforms away vacuous CORE_SEQ_Null
 > passThrough :: ISConvMonad Bool
 > passThrough = issPassThrough <$> getISCState
 
+> assertPos :: ISConvMonad Position
+> assertPos = issAssertPos <$> getISCState
+
 > transAssertStmt :: Position -> SVA_Statement -> ISConvMonad [ImperativeStatement]
 > transAssertStmt p s =
 >  do pt <- passThrough
@@ -1123,15 +1141,15 @@ This is the "backend" which causes assertions to be passed through to the genera
 >    let (rName, bName, aName) = ruleNames pos
 >    let assStr = getIdBaseString (fromMaybe aName mname)
 >    let theTask = consAssertion pos assStr bName bClean
->    passExpr <- mkAction onPass
->    failExpr <- mkAction onFail
+>    passExpr <- mkAction pos onPass
+>    failExpr <- mkAction pos onFail
 >    return
 >     [(ISDecl pos (Right bName) (Just (TAp (TCon (TyCon idReg (Just KStar) TIabstract))
 >                                (TCon (TyCon idBool (Just KStar) TIabstract))))) [],
 >      (ISBind pos [] (Right bName) (CVar (idMkRegU pos))),
 >      (ISRule pos rName []
 >       (CRule [] (Just (stringLiteralAt pos (getIdBaseString rName)))
->              [CQFilter (CCon idTrue [])]
+>              [CQFilter (CCon (idTrueAt pos) [])]
 >              (Caction pos [CSExpr Nothing theTask,
 >                            CSExpr Nothing (Cif pos (CVar bName) passExpr failExpr)])))]
 > transAssertStmtPT pos (_, z) = --unsupported errors go here
@@ -1140,7 +1158,7 @@ This is the "backend" which causes assertions to be passed through to the genera
 > consAssertion :: Position -> String -> Id -> SVA_CORE_PROP -> CExpr
 > consAssertion pos idstr idb p =
 >     let (s, es) = ppProp p []
->     in (CTaskApply (CVar idSVA)
+>     in (CTaskApply (CVar (idSVAAt pos))
 >         ((CLit (CLiteral pos (LString idstr))):
 >          (CLit (CLiteral pos (LString s))) :
 >          reverse((boolParam pos (CVar idb)):es)))
@@ -1169,10 +1187,10 @@ This is the "backend" which causes assertions to be passed through to the genera
 > numParam p n = svaParam idSvaNumber p (CApply (CVar (idFromInteger p)) [n])
 
 > ppDel :: SVA_Delay -> [CExpr] -> (String, [CExpr])
-> ppDel (SVA_Delay_Const e) es = ("%n", ((numParam noPosition e):es))
-> ppDel (SVA_Delay_Unbound e) es = ("%n:$", ((numParam noPosition e):es))
-> ppDel (SVA_Delay_Range e1 e2) es = ("%n:%n", ((numParam noPosition e2):
->                                               (numParam noPosition e1):es))
+> ppDel (SVA_Delay_Const e) es = ("%n", ((numParam (getPosition e) e):es))
+> ppDel (SVA_Delay_Unbound e) es = ("%n:$", ((numParam (getPosition e) e):es))
+> ppDel (SVA_Delay_Range e1 e2) es = ("%n:%n", ((numParam (getPosition e2) e2):
+>                                               (numParam (getPosition e1) e1):es))
 
 > ppRep :: SVA_REP -> [CExpr] -> (String, [CExpr])
 > ppRep (SVA_REP_Cons d) es =
@@ -1185,7 +1203,7 @@ This is the "backend" which causes assertions to be passed through to the genera
 
 > ppSeq :: SVA_CORE_SEQ -> [CExpr] -> (String, [CExpr])
 
-> ppSeq (SVA_CORE_SEQ_Expr exp) es = ("(%b)", ((boolParam noPosition exp):es))
+> ppSeq (SVA_CORE_SEQ_Expr exp) es = ("(%b)", ((boolParam (getPosition exp) exp):es))
 
 > ppSeq (SVA_CORE_SEQ_Concat s1 s2) es =
 >     let (st1, es1) = ppSeq s1 es
@@ -1270,59 +1288,59 @@ Main translation function
 >    (defs, top) <- transAssertBody isAlways bClean
 >    let nmId = mkId pos (mkFString nm)
 >    let ifcId = mkIdPre fs_the_ (unQualId nmId)        -- XXX filename gen in top only!!!
->    passExpr <- mkAction onPass
->    failExpr <- mkAction onFail
->    assertMod <- instAssertMod isAlways bClean (top, passExpr, failExpr)
->    let assertType = TCon assertCon
+>    passExpr <- mkAction pos onPass
+>    failExpr <- mkAction pos onFail
+>    assertMod <- instAssertMod pos isAlways bClean (top, passExpr, failExpr)
+>    let assertType = TCon (assertCon pos)
 >    let inst = ISInst pos [] nmId ifcId (Just assertType) Nothing Nothing Nothing assertMod
->    rule_st <- mkRule nmId
+>    rule_st <- mkRule pos nmId
 >    return $ defs ++ [inst, rule_st]
 > transAssertStmtFSM pos (_, z) = --unsupported errors go here
 >    internalError ("CVParserImperative:transAssertStmtFSM at " ++ show pos)
 
-> assertCon :: TyCon
-> assertCon = TyCon (mkQId noPosition (mkFString "SVA") (mkFString "Assertion")) (Just KStar) TIabstract
+> assertCon :: Position -> TyCon
+> assertCon pos = TyCon (mkQId pos (mkFString "SVA") (mkFString "Assertion")) (Just KStar) TIabstract
 
 Instantiate the assertion module itself
 
-> instAssertMod :: Bool -> SVA_CORE_PROP -> (CExpr, CExpr, CExpr) -> ISConvMonad CExpr
-> instAssertMod False prop (p_mod, passExpr, failExpr) =
->    return (CApply (mkAssertMod "mkAssert") [p_mod, passExpr, failExpr])
-> instAssertMod True prop (lst, passExpr, failExpr) =
->    return (CApply (mkAssertMod "mkAssertAlways") [lst, passExpr, failExpr])
+> instAssertMod :: Position -> Bool -> SVA_CORE_PROP -> (CExpr, CExpr, CExpr) -> ISConvMonad CExpr
+> instAssertMod pos False prop (p_mod, passExpr, failExpr) =
+>    return (CApply (mkAssertMod pos "mkAssert") [p_mod, passExpr, failExpr])
+> instAssertMod pos True prop (lst, passExpr, failExpr) =
+>    return (CApply (mkAssertMod pos "mkAssertAlways") [lst, passExpr, failExpr])
 
-> mkAction :: [ImperativeStatement] -> ISConvMonad CExpr
-> mkAction [] =
->   return $ cVar (mkId noPosition (mkFString "noAction"))
-> mkAction as = do
+> mkAction :: Position -> [ImperativeStatement] -> ISConvMonad CExpr
+> mkAction pos [] =
+>   return $ cVar (mkId pos (mkFString "noAction"))
+> mkAction pos as = do
 >  convExpr <- gets issExprConverter
->  convExpr noPosition actionFlags { stmtContext = ISCExpression } True as
+>  convExpr pos actionFlags { stmtContext = ISCExpression } True as
 
 
 Creates the rule which is added to the module which uses assertions to
 call the advance method on every clock cycle.
 
-> mkRule :: Id -> ISConvMonad ImperativeStatement
-> mkRule nm =
+> mkRule :: Position -> Id -> ISConvMonad ImperativeStatement
+> mkRule pos nm =
 >  do
->    let methNm = mkQId noPosition (mkFString "SVA") (mkFString "advance")
+>    let methNm = mkQId pos (mkFString "SVA") (mkFString "advance")
 >    let select = CSelect (cVar nm) methNm
 >    let body = CApply select []
->    let tr = [CQFilter (CCon (idTrueAt noPosition) [])]
+>    let tr = [CQFilter (CCon (idTrueAt pos) [])]
 >    let ruleNm = mkIdPost nm fs__fire
->    let ruleNmExp = stringLiteralAt noPosition ((getIdString nm) ++ s__fire)
+>    let ruleNmExp = stringLiteralAt pos ((getIdString nm) ++ s__fire)
 >    let rule = CRule [RPfireWhenEnabled, RPnoImplicitConditions] (Just ruleNmExp) tr body
->    let imp = (ISRule noPosition ruleNm [] rule)
+>    let imp = (ISRule pos ruleNm [] rule)
 >    return imp
 
 > newAssertName :: Position -> ISConvMonad String
-> newAssertName (Position f l _ _) = do
+> newAssertName pos@(Position f l _ _) = do
 >  state <- get
 >  let s = takeWhile (/='.') $ reverse $ takeWhile (/='/') $ reverse $ getFString f
 >      n = issAssertNum state
 >      mkStr = "assertion_" ++ s ++ "_" ++ (show l) ++ "__" ++ (show n)
 >
->  put $ state {issFile = s, issLine = l,
+>  put $ state {issFile = s, issLine = l, issAssertPos = pos,
 >               issAssertNum = n + 1, issAssertSubNum = 0, issAssertDecls = []}
 >  return mkStr
 
@@ -1357,18 +1375,19 @@ Makes a sub-module for mkPropImplies. This submodule can then be replicated
 > mkSubModule :: [ImperativeStatement] -> ISConvMonad CExpr
 > mkSubModule body = do
 >   state <- get
->   let propType =
->         CQType [(CPred (CTypeclass (idIsModuleAt noPosition))
->                          [cTVar (idM noPosition), cTVar (idC noPosition)])]
->                (TAp (cTVar (idM noPosition))
->                     (cTCon (mkId noPosition (mkFString "Property"))))
->       intType = cTCon (mkId noPosition (mkFString "Property"))
+>   let pos = issAssertPos state
+>       propType =
+>         CQType [(CPred (CTypeclass (idIsModuleAt pos))
+>                          [cTVar (idM pos), cTVar (idC pos)])]
+>                (TAp (cTVar (idM pos))
+>                     (cTCon (mkId pos (mkFString "Property"))))
+>       intType = cTCon (mkId pos (mkFString "Property"))
 >       f = issFile state
 >       l = issLine state
 >       s = issAssertSubNum state
 >       n = issAssertNum state
 >       mkStr = "assertion_" ++ f ++ "_" ++ (show l) ++ "__" ++ (show n)
->       nm = mkId noPosition (mkFString (mkStr ++ "_" ++ (show s)))
+>       nm = mkId pos (mkFString (mkStr ++ "_" ++ (show s)))
 >       bFixed = fixReturn body
 >       stmtChecker = issStmtChecker state ISCIsModule
 >       convStmts = issStmtConverter state
@@ -1379,7 +1398,7 @@ Makes a sub-module for mkPropImplies. This submodule can then be replicated
 >       stmts = case r2 of
 >        (Right (res, s')) -> map CMStmt res
 >        z -> []
->       mod = ISModule noPosition nm Nothing propType (CClause [] [] (Cmodule noPosition stmts))
+>       mod = ISModule pos nm Nothing propType (CClause [] [] (Cmodule pos stmts))
 >       decls = issAssertDecls state
 >       decls' = case decls of
 >         [] -> [[mod]]
@@ -1392,7 +1411,7 @@ Makes a sub-module for mkPropImplies. This submodule can then be replicated
 
 > fixReturn :: [ImperativeStatement] -> [ImperativeStatement]
 > -- XXX This drops the pprops, but hopefully they are empty
-> fixReturn ((ISBind pos _ (Right nm) exp) : xs) = (ISNakedExpr noPosition exp) : xs
+> fixReturn ((ISBind pos _ (Right nm) exp) : xs) = (ISNakedExpr pos exp) : xs
 > fixReturn z = internalError "CVParserImperative:fixReturn"
 
 Creates a binding declaration
@@ -1400,19 +1419,20 @@ Creates a binding declaration
 > assertBind :: CExpr -> ISConvMonad CExpr
 > assertBind e = do
 >   state <- get
->   let f = issFile state
+>   let pos = issAssertPos state
+>       f = issFile state
 >       l = issLine state
 >       s = issAssertSubNum state
 >       n = issAssertNum state
 >       mkStr = concat ["assertion_", f, "_", show l, "__", show n, "_", show s]
 >       decls = issAssertDecls state
->       newdecl = ISDecl noPosition (Right newName) Nothing []
->       newbind = ISBind noPosition [] (Right newName) e
+>       newdecl = ISDecl pos (Right newName) Nothing []
+>       newbind = ISBind pos [] (Right newName) e
 >       decls' :: [[ImperativeStatement]]
 >       decls' = case decls of
 >         [] -> [[newbind, newdecl]]
 >         (x:xs) -> ([newbind, newdecl] ++ x) : xs
->       newName = mkId noPosition (mkFString mkStr)
+>       newName = mkId pos (mkFString mkStr)
 >   put $ state { issAssertSubNum = s + 1, issAssertDecls = decls' }
 >   return $ cVar newName
 
@@ -1420,19 +1440,20 @@ Creates a binding declaration
 > assertDef :: CExpr -> ISConvMonad CExpr
 > assertDef e = do
 >   state <- get
->   let f = issFile state
+>   let pos = issAssertPos state
+>       f = issFile state
 >       l = issLine state
 >       s = issAssertSubNum state
 >       n = issAssertNum state
 >       mkStr = concat ["assertion_", f, "_", show l, "__", show n, "_", show s]
 >       decls = issAssertDecls state
->       newdecl = ISDecl noPosition (Right newName) Nothing []
->       newequal = ISEqual noPosition (Right newName) e
+>       newdecl = ISDecl pos (Right newName) Nothing []
+>       newequal = ISEqual pos (Right newName) e
 >       decls' :: [[ImperativeStatement]]
 >       decls' = case decls of
 >         [] -> [[newequal, newdecl]]
 >         (x:xs) -> ([newequal, newdecl] ++ x) : xs
->       newName = mkId noPosition (mkFString mkStr)
+>       newName = mkId pos (mkFString mkStr)
 >   put $ state { issAssertSubNum = s + 1, issAssertDecls = decls' }
 >   return $ CVar newName
 
@@ -1440,14 +1461,15 @@ Creates a binding declaration
 > transAssertProp :: Bool -> SVA_CORE_PROP -> ISConvMonad CExpr
 > transAssertProp isAlways p =
 >  do
+>    pos <- assertPos
 >    pushDecls
 >    e <- transPROP p
 >    ds <- popDecls
 >    mod <- mkSubModule ds
 >    if isAlways then
 >       do
->         let n = getLongestPath p
->         let rep = CApply (cVar (mkQId noPosition (mkFString "List") (mkFString "replicateM")))
+>         let n = getLongestPath pos p
+>         let rep = CApply (cVar (mkQId pos (mkFString "List") (mkFString "replicateM")))
 >                          [n, mod]
 >         assertBind rep
 >     else -- "initial assert":
@@ -1464,17 +1486,17 @@ Creates a binding declaration
 
 The actual translation functions
 
-> cnstList :: [CExpr] -> CExpr
-> cnstList es = foldr f n es
->               where f e ls = CApply (cVar (mkQId noPosition (mkFString "List") (mkFString "Cons ")))
+> cnstList :: Position -> [CExpr] -> CExpr
+> cnstList pos es = foldr f n es
+>               where f e ls = CApply (cVar (mkQId pos (mkFString "List") (mkFString "Cons ")))
 >                                     [e, ls]
->                     n = cVar (mkQId noPosition (mkFString "List") (mkFString "Nil"))
+>                     n = cVar (mkQId pos (mkFString "List") (mkFString "Nil"))
 
 > transSEQ :: SVA_CORE_SEQ -> ISConvMonad CExpr
 > transSEQ (SVA_CORE_SEQ_Expr e) | isOne e =
->    assertDef (CApply (mkAssertMod "mkSeqTrue") [])
+>    defAssertMod "mkSeqTrue" []
 > transSEQ (SVA_CORE_SEQ_Expr e) =
->    assertDef (CApply (mkAssertMod "mkSeqExpr") [e])
+>    defAssertMod "mkSeqExpr" [e]
 > transSEQ (SVA_CORE_SEQ_Asgn as) =
 >    -- XXX Local variables are disabled
 >    internalError "Local variables are not yet supported."
@@ -1485,103 +1507,117 @@ The actual translation functions
 >  do
 >    e1 <- transSEQ s1
 >    e2 <- transSEQ s2
->    assertDef (CApply (mkAssertMod "mkSeqConcat") [e1, e2])
+>    defAssertMod "mkSeqConcat" [e1, e2]
 > transSEQ (SVA_CORE_SEQ_Fuse s1 s2) =
 >  do
 >    e1 <- transSEQ s1
 >    e2 <- transSEQ s2
->    assertDef (CApply (mkAssertMod "mkSeqFuse") [e1, e2])
+>    defAssertMod "mkSeqFuse" [e1, e2]
 > transSEQ (SVA_CORE_SEQ_Or s1 s2)  =
 >  do
 >    e1 <- transSEQ s1
 >    e2 <- transSEQ s2
->    assertDef (CApply (mkAssertMod "mkSeqOr") [e1, e2])
+>    defAssertMod "mkSeqOr" [e1, e2]
 > transSEQ (SVA_CORE_SEQ_Intersect s1 s2) =
 >  do
 >    e1 <- transSEQ s1
 >    e2 <- transSEQ s2
->    assertDef (CApply (mkAssertMod "mkSeqIntersect") [e1, e2])
+>    defAssertMod "mkSeqIntersect" [e1, e2]
 > transSEQ (SVA_CORE_SEQ_FirstMatch s) =
 >  do
 >    e <- transSEQ s
->    assertDef (CApply (mkAssertMod "mkSeqFirstMatch") [e])
+>    defAssertMod "mkSeqFirstMatch" [e]
 > transSEQ (SVA_CORE_SEQ_Null s) =
 >  do
 >    e <- transSEQ s
->    assertDef (CApply (mkAssertMod "mkSeqNull") [e])
+>    defAssertMod "mkSeqNull" [e]
 > transSEQ (SVA_CORE_SEQ_Unbound s) =
 >  do
 >    e <- transSEQ s
->    assertDef (CApply (mkAssertMod "mkSeqUnbound") [e])
+>    defAssertMod "mkSeqUnbound" [e]
 > transSEQ (SVA_CORE_SEQ_Rep s (SVA_REP_Cons (SVA_Delay_Const c))) =
 >  do
 >    e <- transSEQ s
->    assertDef (CApply (mkAssertMod "mkSeqRepConst") [e, c])
+>    defAssertMod "mkSeqRepConst" [e, c]
 > transSEQ (SVA_CORE_SEQ_Rep s (SVA_REP_Cons (SVA_Delay_Range low high))) =
 >  do
 >    e <- transSEQ s
->    assertDef (CApply (mkAssertMod "mkSeqRepRange") [e, low, high])
+>    defAssertMod "mkSeqRepRange" [e, low, high]
 > transSEQ (SVA_CORE_SEQ_Rep _ d) =
 >    internalError ("CVParserAssertion:transSEQ (Rep): " ++ (show d))
 > transSEQ (SVA_CORE_SEQ_Delay (SVA_Delay_Unbound e) ss s1 s2) =
 >  do
+>    pos <- assertPos
 >    e1 <- transSEQ s1
 >    e2 <- transSEQ s2
 >    es <- mapM transSEQ ss
->    let les = cnstList es
->    assertDef (CApply (mkAssertMod "mkSeqDelayUnbound") [e, les, e1, e2])
+>    let les = cnstList pos es
+>    defAssertMod "mkSeqDelayUnbound" [e, les, e1, e2]
 > transSEQ (SVA_CORE_SEQ_Delay (SVA_Delay_Const e) ss s1 s2) =
 >  do
+>    pos <- assertPos
 >    e1 <- transSEQ s1
 >    e2 <- transSEQ s2
 >    es <- mapM transSEQ ss
->    let les = cnstList es
->    assertDef (CApply (mkAssertMod "mkSeqDelayConst") [e, les, e1, e2])
+>    let les = cnstList pos es
+>    defAssertMod "mkSeqDelayConst" [e, les, e1, e2]
 > transSEQ (SVA_CORE_SEQ_Delay (SVA_Delay_Range el eh) ss s1 s2) =
 >  do
+>    pos <- assertPos
 >    e1 <- transSEQ s1
 >    e2 <- transSEQ s2
 >    es <- mapM transSEQ ss
->    let les = cnstList es
->    assertDef (CApply (mkAssertMod "mkSeqDelayRange") [el, eh, les, e1, e2])
+>    let les = cnstList pos es
+>    defAssertMod "mkSeqDelayRange" [el, eh, les, e1, e2]
 
 
 > transPROP :: SVA_CORE_PROP -> ISConvMonad CExpr
 > transPROP (SVA_CORE_PROP_Seq s) =
 >  do
 >    e <- transSEQ s
->    assertBind (CApply (mkAssertMod "mkPropSeq") [e])
+>    bindAssertMod "mkPropSeq" [e]
 > transPROP (SVA_CORE_PROP_Not p) =
 >  do
 >    e <- transPROP p
->    assertBind (CApply (mkAssertMod "mkPropNot") [e])
+>    bindAssertMod "mkPropNot" [e]
 > transPROP (SVA_CORE_PROP_Or p1 p2) =
 >  do
 >    e1 <- transPROP p1
 >    e2 <- transPROP p2
->    assertBind (CApply (mkAssertMod "mkPropOr") [e1, e2])
+>    bindAssertMod "mkPropOr" [e1, e2]
 > transPROP (SVA_CORE_PROP_And p1 p2) =
 >  do
 >    e1 <- transPROP p1
 >    e2 <- transPROP p2
->    assertBind (CApply (mkAssertMod "mkPropAnd") [e1, e2])
+>    bindAssertMod "mkPropAnd" [e1, e2]
 > transPROP (SVA_CORE_PROP_Implies s p) =
 >  do
+>    pos <- assertPos
 >    e1 <- transSEQ s
 >    pushDecls
 >    e2 <- transPROP p
 >    ds <- popDecls
 >    mod <- mkSubModule ds
->    let n = getLongestPath p
->    let rep = CApply (cVar (mkQId noPosition (mkFString "List") (mkFString "replicateM")))
+>    let n = getLongestPath pos p
+>    let rep = CApply (cVar (mkQId pos (mkFString "List") (mkFString "replicateM")))
 >                     [n, mod]
 >    lst <- assertBind rep
->    assertBind (CApply (mkAssertMod "mkPropImplies") [e1, lst])
+>    bindAssertMod "mkPropImplies" [e1, lst]
 
-> mkAssertMod :: String -> CExpr
-> mkAssertMod s = cVar s'
+> mkAssertMod :: Position -> String -> CExpr
+> mkAssertMod pos s = cVar s'
 >   where
->     s' = mkQId noPosition (mkFString "SVA") (mkFString s)
+>     s' = mkQId pos (mkFString "SVA") (mkFString s)
+
+> defAssertMod, bindAssertMod :: String -> [CExpr] -> ISConvMonad CExpr
+> defAssertMod s es =
+>  do
+>    pos <- assertPos
+>    assertDef (CApply (mkAssertMod pos s) es)
+> bindAssertMod s es =
+>  do
+>    pos <- assertPos
+>    assertBind (CApply (mkAssertMod pos s) es)
 
 Functions to get the longest paths of sequences. These are used to determine
 how many copies of props are needed for PropImplies and AssertAlways
@@ -1589,60 +1625,60 @@ how many copies of props are needed for PropImplies and AssertAlways
 Note: This works because using an unbound sequence in a prop is like
 calling first_match on it according to the LRM
 
-> maxExpr :: CExpr -> CExpr -> CExpr
-> maxExpr e1 e2 = CApply (cVar (mkQId noPosition (mkFString "Prelude") (mkFString "max")))
+> maxExpr :: Position -> CExpr -> CExpr -> CExpr
+> maxExpr pos e1 e2 = CApply (cVar (mkQId pos (mkFString "Prelude") (mkFString "max")))
 >                        [e1, e2]
 
-> addExpr :: CExpr -> CExpr -> CExpr
-> addExpr e1 e2 = CApply (cVar idPlus)
+> addExpr :: Position -> CExpr -> CExpr -> CExpr
+> addExpr pos e1 e2 = CApply (cVar (idPlusAt pos))
 >                        [e1, e2]
 
-> addExpr3 :: CExpr -> CExpr -> CExpr -> CExpr
-> addExpr3 e1 e2 e3 = CApply (cVar idPlus)
+> addExpr3 :: Position -> CExpr -> CExpr -> CExpr -> CExpr
+> addExpr3 pos e1 e2 e3 = CApply (cVar (idPlusAt pos))
 >                        [e1, e2, e3]
 
-> getLongestPath :: SVA_CORE_PROP -> CExpr
-> getLongestPath (SVA_CORE_PROP_Seq s) = getLongestPathSeq s
-> getLongestPath (SVA_CORE_PROP_Not p) = getLongestPath p
-> getLongestPath (SVA_CORE_PROP_Or p1 p2) = maxExpr l1 l2
+> getLongestPath :: Position -> SVA_CORE_PROP -> CExpr
+> getLongestPath pos (SVA_CORE_PROP_Seq s) = getLongestPathSeq pos s
+> getLongestPath pos (SVA_CORE_PROP_Not p) = getLongestPath pos p
+> getLongestPath pos (SVA_CORE_PROP_Or p1 p2) = maxExpr pos l1 l2
 >  where
->    l1 = getLongestPath p1
->    l2 = getLongestPath p2
-> getLongestPath (SVA_CORE_PROP_And p1 p2) = maxExpr l1 l2
+>    l1 = getLongestPath pos p1
+>    l2 = getLongestPath pos p2
+> getLongestPath pos (SVA_CORE_PROP_And p1 p2) = maxExpr pos l1 l2
 >  where
->    l1 = getLongestPath p1
->    l2 = getLongestPath p2
-> getLongestPath (SVA_CORE_PROP_Implies s p) = getLongestPathSeq s -- It handles p by itself
+>    l1 = getLongestPath pos p1
+>    l2 = getLongestPath pos p2
+> getLongestPath pos (SVA_CORE_PROP_Implies s p) = getLongestPathSeq pos s -- It handles p by itself
 
-> getLongestPathSeq :: SVA_CORE_SEQ -> CExpr
-> getLongestPathSeq (SVA_CORE_SEQ_Expr e) = one
-> getLongestPathSeq (SVA_CORE_SEQ_Asgn as) = one
-> getLongestPathSeq (SVA_CORE_SEQ_Concat s1 s2) = addExpr l1 l2
+> getLongestPathSeq :: Position -> SVA_CORE_SEQ -> CExpr
+> getLongestPathSeq pos (SVA_CORE_SEQ_Expr e) = one pos
+> getLongestPathSeq pos (SVA_CORE_SEQ_Asgn as) = one pos
+> getLongestPathSeq pos (SVA_CORE_SEQ_Concat s1 s2) = addExpr pos l1 l2
 >  where
->    l1 = getLongestPathSeq s1
->    l2 = getLongestPathSeq s2
-> getLongestPathSeq (SVA_CORE_SEQ_Fuse s1 s2) = addExpr3 l1 l2 minus1
+>    l1 = getLongestPathSeq pos s1
+>    l2 = getLongestPathSeq pos s2
+> getLongestPathSeq pos (SVA_CORE_SEQ_Fuse s1 s2) = addExpr3 pos l1 l2 (minus1 pos)
 >  where
->    l1 = getLongestPathSeq s1
->    l2 = getLongestPathSeq s2
-> getLongestPathSeq (SVA_CORE_SEQ_Or s1 s2) = maxExpr l1 l2
+>    l1 = getLongestPathSeq pos s1
+>    l2 = getLongestPathSeq pos s2
+> getLongestPathSeq pos (SVA_CORE_SEQ_Or s1 s2) = maxExpr pos l1 l2
 >  where
->    l1 = getLongestPathSeq s1
->    l2 = getLongestPathSeq s2
-> getLongestPathSeq (SVA_CORE_SEQ_Intersect s1 s2) = maxExpr l1 l2 -- safe to use <?
+>    l1 = getLongestPathSeq pos s1
+>    l2 = getLongestPathSeq pos s2
+> getLongestPathSeq pos (SVA_CORE_SEQ_Intersect s1 s2) = maxExpr pos l1 l2 -- safe to use <?
 >  where
->    l1 = getLongestPathSeq s1
->    l2 = getLongestPathSeq s2
-> getLongestPathSeq (SVA_CORE_SEQ_FirstMatch s) = getLongestPathSeq s
-> getLongestPathSeq (SVA_CORE_SEQ_Null s) = zero
-> getLongestPathSeq (SVA_CORE_SEQ_Unbound s) = getLongestPathSeq s
-> getLongestPathSeq (SVA_CORE_SEQ_Delay (SVA_Delay_Const r) _ _ _)  = r
-> getLongestPathSeq (SVA_CORE_SEQ_Delay (SVA_Delay_Unbound lo) _ _ _)  = lo
-> getLongestPathSeq (SVA_CORE_SEQ_Delay (SVA_Delay_Range lo hi) _ _ _)  = hi
-> getLongestPathSeq (SVA_CORE_SEQ_Rep _ (SVA_REP_Cons (SVA_Delay_Const r)))  = r
-> getLongestPathSeq (SVA_CORE_SEQ_Rep _ (SVA_REP_Cons (SVA_Delay_Unbound lo)))  = lo
-> getLongestPathSeq (SVA_CORE_SEQ_Rep _ (SVA_REP_Cons (SVA_Delay_Range lo hi)))  = hi
-> getLongestPathSeq (SVA_CORE_SEQ_Rep _ r) =
+>    l1 = getLongestPathSeq pos s1
+>    l2 = getLongestPathSeq pos s2
+> getLongestPathSeq pos (SVA_CORE_SEQ_FirstMatch s) = getLongestPathSeq pos s
+> getLongestPathSeq pos (SVA_CORE_SEQ_Null s) = zero pos
+> getLongestPathSeq pos (SVA_CORE_SEQ_Unbound s) = getLongestPathSeq pos s
+> getLongestPathSeq pos (SVA_CORE_SEQ_Delay (SVA_Delay_Const r) _ _ _)  = r
+> getLongestPathSeq pos (SVA_CORE_SEQ_Delay (SVA_Delay_Unbound lo) _ _ _)  = lo
+> getLongestPathSeq pos (SVA_CORE_SEQ_Delay (SVA_Delay_Range lo hi) _ _ _)  = hi
+> getLongestPathSeq pos (SVA_CORE_SEQ_Rep _ (SVA_REP_Cons (SVA_Delay_Const r)))  = r
+> getLongestPathSeq pos (SVA_CORE_SEQ_Rep _ (SVA_REP_Cons (SVA_Delay_Unbound lo)))  = lo
+> getLongestPathSeq pos (SVA_CORE_SEQ_Rep _ (SVA_REP_Cons (SVA_Delay_Range lo hi)))  = hi
+> getLongestPathSeq pos (SVA_CORE_SEQ_Rep _ r) =
 >     internalError("CVParserAssertion:getLongestPathSeq (rep): " ++ (show r))
 
 

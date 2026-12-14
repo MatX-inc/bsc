@@ -5,7 +5,7 @@ module TIMonad(
         CATFCache, mergeCATFCaches,
         TIResult(..), runTI, err, errs, twarn, handle,
         getAllowIncoherent, maskAllowIncoherent,
-        getFlags, setFlags, getSymTab,
+        getFlags, setFlags, getSymTab, getDefName, setDefName,
         getSubst, clearSubst, extSubst, updSubst,
         newTVar, newTVarId, isNewTVar, newDict, newVar,
         freshInst,
@@ -85,7 +85,9 @@ data TStatePersistent = TStatePersistent {
    tsAllowIncoherent :: Bool,
    tsWarns :: [WMsg], -- accumulated warning messages
    tsUsedPackages :: S.Set Id, -- packages from which symbols were used
-   tsATFCache :: CATFCache
+   tsATFCache :: CATFCache,
+   -- the definition that context errors are reported against, if any
+   tsDefName :: Maybe Id
 }
 
 type CATFCache = M.Map (Id, [Type]) Type
@@ -168,7 +170,8 @@ initPersistentState flags ai s = TStatePersistent {
     tsAllowIncoherent = ai,
     tsRecoveredErrors = [],
     tsUsedPackages = S.empty,
-    tsATFCache = M.empty
+    tsATFCache = M.empty,
+    tsDefName = Nothing
   }
 
 initRecoverState :: TStateRecover
@@ -324,6 +327,12 @@ setFlags new_flags = do
 
 getSymTab :: TI SymTab
 getSymTab = lift (gets tsSymTab)
+
+getDefName :: TI (Maybe Id)
+getDefName = lift (gets tsDefName)
+
+setDefName :: Maybe Id -> TI ()
+setDefName mi = lift (modify (\s -> s { tsDefName = mi }))
 
 getSubst :: TI Subst
 getSubst = gets tsCurSubst
@@ -728,13 +737,14 @@ updAssumpPos :: Id -> Assump -> Assump
 updAssumpPos i (i' :>: s) = setIdPosition (getIdPosition i) i' :>: s
 
 
-incrementSatStack :: TSSatElement -> TI ()
-incrementSatStack x = do
+-- the position is the predicate's, for the overflow error
+incrementSatStack :: Position -> TSSatElement -> TI ()
+incrementSatStack pos x = do
   superstack <- gets tsSatStack
   let oldstack = sizedStackPeek superstack
   flags <- getFlags
   case (sizedStackPush (maxTIStackDepth flags) oldstack x) of
-    Nothing -> (err(noPosition,ETypeStackOverflow))
+    Nothing -> (err(pos,ETypeStackOverflow))
     Just newstack ->
         modify (\ts -> ts { tsSatStack =
                               sizedStackModify superstack (const newstack)})
@@ -751,12 +761,13 @@ getSatStack = do
   case (sizedStackPeek superstack) of
     (SizedStack _ l) -> return l
 
-pushSatStackContext :: TI ()
-pushSatStackContext = do
+-- the position is the predicate's, for the overflow error
+pushSatStackContext :: Position -> TI ()
+pushSatStackContext pos = do
   superstack <- gets tsSatStack
   flags <- getFlags
   case (sizedStackPush (maxTIStackDepth flags) superstack (mkSizedStack [])) of
-    Nothing -> err (noPosition, ETypeSuperStackOverflow)
+    Nothing -> err (pos, ETypeSuperStackOverflow)
     Just newstack ->
         modify (\ts -> ts { tsSatStack = newstack })
 

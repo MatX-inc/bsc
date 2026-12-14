@@ -9,7 +9,7 @@ import Flags(Flags)
 import Control.Monad(when, zipWithM)
 import Control.Monad.State(StateT, evalStateT, liftIO, get, put)
 import FStringCompat(mkFString)
-import Position(noPosition)
+import Position(Position, getPosition)
 import Id
 import Util
 import IOUtil(progArgs)
@@ -59,11 +59,11 @@ updateDisjointTestState dts = do
     (CState i ds _) <- get
     put (CState i ds dts)
 
-newName :: CMonad AId
-newName = do
+newName :: Position -> CMonad AId
+newName pos = do
     (CState i ds dts) <- get
     put (CState (i+1) ds dts)
-    return $ mkId noPosition (mkFString (acleanupPref ++ itos i))
+    return $ mkId pos (mkFString (acleanupPref ++ itos i))
 
 
 aCleanup :: ErrorHandle -> Flags -> APackage -> IO APackage
@@ -139,7 +139,7 @@ cleanupActions flags pred as =
 
                    if (isDisjoint) then
                      do
-                        newid <- newName
+                        newid <- newName (getPosition cond)
                         addDef (ADef newid aTBool
                                 (APrim newid aTBool PrimBOr [cond, cond']) [])
                         -- A tuple-typed arg (SplitPorts) must stay a
@@ -149,7 +149,7 @@ cleanupActions flags pred as =
                         -- side with ATupleSel -- the form AState already
                         -- emits and AVerilog lowers.
                         let mergeOne arg arg' = do
-                                argid <- newName
+                                argid <- newName (getPosition arg)
                                 let argtyp = (aType arg)
                                 addDef (ADef argid argtyp
                                     (APrim argid argtyp PrimIf

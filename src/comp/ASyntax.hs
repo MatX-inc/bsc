@@ -48,6 +48,8 @@ module ASyntax(
         aTZero,
         aTBool,
         aSBool,
+        aSBoolAt,
+        aAnyAt,
         aXSBool,
         aRuleName,
         aRulePred,
@@ -80,6 +82,8 @@ module ASyntax(
         aIfaceHasAction,
         aTrue,
         aFalse,
+        aTrueAt,
+        aFalseAt,
         isTrue,
         isFalse,
         aNoReset,
@@ -88,6 +92,7 @@ module ASyntax(
         dropScheduleIds,
         dropSchedulerIds,
         aNat,
+        aNatAt,
         AForeignCall(..),
         AForeignBlock,
         PPrintExpand(..),
@@ -108,6 +113,8 @@ module ASyntax(
         getInouts,
         getInstArgs,
         defaultAId,
+        defaultAIdAt,
+        defaultAIdFor,
         binOp,
         mkCFCondWireInstId,
         PExpandContext, defContext, bContext, pContext
@@ -1003,7 +1010,7 @@ mkOutputWireId var_id (VName wire_str) =
   let var_fstr  = getIdFString (unQualId var_id)
       wire_fstr = mkFString wire_str
   in mkId
-        noPosition
+        (getPosition var_id)
         (concatFString [var_fstr, fsDollar, wire_fstr])
 
 mkOutputWire :: AId -> VName -> AExpr
@@ -1126,6 +1133,7 @@ data AExpr
             ae_strval :: String
         }
         | ASAny {        -- don't care expression
+            ae_objid :: AId, -- made by aAnyAt
             ae_type :: AType,
             ae_val  :: Maybe (AExpr)
         }
@@ -1183,7 +1191,7 @@ instance NFData AExpr where
     rnf (ASInt oid typ ival) = rnf3 oid typ ival
     rnf (ASReal oid typ rval) = rnf3 oid typ rval
     rnf (ASStr oid typ sval) = rnf3 oid typ sval
-    rnf (ASAny typ mval) = rnf2 typ mval
+    rnf (ASAny aid typ mval) = rnf3 aid typ mval
     rnf (ASClock typ clk) = rnf2 typ clk
     rnf (ASReset typ rst) = rnf2 typ rst
     rnf (ASInout typ inout) = rnf2 typ inout
@@ -1232,7 +1240,7 @@ instance Eq AExpr where
     ASStr _ t str == ASStr _ t' str' =
         (t == t') && (str == str')
 
-    ASAny t me == ASAny t' me' =
+    ASAny _ t me == ASAny _ t' me' =
         ((t, me) == (t', me'))
 
     ASClock t c == ASClock t' c' = c == c' -- t and t' should be aTClock
@@ -1262,10 +1270,10 @@ instance HasPosition AExpr where
     getPosition ASInt{ ae_objid = p }       = getPosition p
     getPosition ASReal {ae_objid = p }      = getPosition p
     getPosition ASStr{ ae_objid = p }       = getPosition p
-    getPosition ASAny{}                     = noPosition -- Is there something better?
-    getPosition ASClock{}                   = noPosition -- Is there something better?
-    getPosition ASReset{}                   = noPosition -- Is there something better?
-    getPosition ASInout{}                   = noPosition -- Is there something better?
+    getPosition ASAny{ ae_objid = p }       = getPosition p
+    getPosition ASClock{ ae_clock = c }     = getPosition (aclock_osc c)
+    getPosition ASReset{ ae_expr = r }      = getPosition (areset_wire r)
+    getPosition ASInout{ ae_expi = i }      = getPosition (ainout_wire i)
     getPosition AMGate{ ae_objid = p }      = getPosition p
 
 
@@ -1311,8 +1319,21 @@ data AForeignCall =
        }
   deriving (Eq, Show)
 
+-- a don't-care at the given position: its id carries only the position
+-- and is named like every other don't-care's, so that Ord, like Eq, does
+-- not tell don't-cares apart by it (the position is forced, as in aSBoolAt)
+aAnyAt :: Position -> AType -> Maybe AExpr -> AExpr
+aAnyAt pos t mv = let i = dummyId pos in i `seq` ASAny i t mv
+
 aSBool :: Bool -> AExpr
-aSBool b = ASInt defaultAId aTBool (ilBin (if b then 1 else 0))
+aSBool = aSBoolAt noPosition
+
+-- (the position is forced, so that a constant folded from larger
+-- expressions does not keep them alive)
+aSBoolAt :: Position -> Bool -> AExpr
+aSBoolAt pos b =
+    let i = defaultAIdAt pos
+    in  i `seq` ASInt i aTBool (ilBin (if b then 1 else 0))
 
 -- moved as utility procedures from Synthesize.hs
 -- XXX should they check the result type?
@@ -1329,7 +1350,11 @@ aXSBool :: Bool -> AExpr
 aXSBool b = aSBool b
 
 aNat :: Integer -> AExpr
-aNat i = ASInt defaultAId aTNat (ilDec i)
+aNat = aNatAt noPosition
+
+-- (the position is forced, as in aSBoolAt)
+aNatAt :: Position -> Integer -> AExpr
+aNatAt pos i = let aid = defaultAIdAt pos in aid `seq` ASInt aid aTNat (ilDec i)
 
 
 aTrue :: AExpr
@@ -1337,6 +1362,12 @@ aTrue = aSBool True
 
 aFalse :: AExpr
 aFalse = aSBool False
+
+aTrueAt :: Position -> AExpr
+aTrueAt pos = aSBoolAt pos True
+
+aFalseAt :: Position -> AExpr
+aFalseAt pos = aSBoolAt pos False
 
 aNoReset :: AExpr
 aNoReset =  ASReset aTReset (AReset (APrim idNoReset (ATBit 1) PrimResetUnassertedVal []))
@@ -1611,8 +1642,8 @@ instance PPrint AExpr where
     pPrint d p (ASInt _ _ i) = text (showVeriIntLit i)
     pPrint d p (ASReal _ _ r) = pPrint d p r
     pPrint d p (ASStr _ _ s) = text (show s)
-    pPrint d p (ASAny t Nothing) = ppExprType d t $ text "_"
-    pPrint d p (ASAny t (Just v)) = ppExprType d t $ text "_[" <> pPrint d maxPrec v <> text "]"
+    pPrint d p (ASAny _ t Nothing) = ppExprType d t $ text "_"
+    pPrint d p (ASAny _ t (Just v)) = ppExprType d t $ text "_[" <> pPrint d maxPrec v <> text "]"
     pPrint d p (ASClock _ c) = text "clock" <+> pPrint d p c
     pPrint d p (ASReset _ r) = text "reset" <+> pPrint d p r
     pPrint d p (ASInout _ r) = text "inout" <+> pPrint d p r
@@ -1917,7 +1948,7 @@ instance PPrintExpand AExpr where
     pPrintExpand m d ec (ASInt _ _ i) = text (showVeriIntLit i)
     pPrintExpand m d ec (ASReal _ _ r) = pPrint d (getP ec) r
     pPrintExpand m d ec (ASStr _ _ s) = text (show s)
-    pPrintExpand m d ec (ASAny t _) = ppExprType d t $ text "_"
+    pPrintExpand m d ec (ASAny _ t _) = ppExprType d t $ text "_"
     pPrintExpand m d ec c@(ASClock { }) = pPrint d (getP ec) c
     pPrintExpand m d ec r@(ASReset { }) = pPrint d (getP ec) r
     pPrintExpand m d ec r@(ASInout { }) = pPrint d (getP ec) r
@@ -2022,7 +2053,15 @@ splitPortNums xs  = zipWith (\ _ n -> Just n) xs [1..]
 -- #############################################################################
 
 defaultAId :: Id
-defaultAId = mkId noPosition (mkFString "ABC")
+defaultAId = defaultAIdAt noPosition
+
+-- the id of an expression the back end builds
+defaultAIdAt :: Position -> AId
+defaultAIdAt pos = mkId pos (mkFString "ABC")
+
+-- the id of an operator built from the given expressions
+defaultAIdFor :: [AExpr] -> AId
+defaultAIdFor es = defaultAIdAt (firstPos (map getPosition es))
 
 -- #############################################################################
 -- #

@@ -1177,9 +1177,9 @@ convAExpr (ASParam t i) = do
   return $ SSelect stateVar (paramFieldId modId i)
 
 -- if we know what value will be picked, use that
-convAExpr (ASAny _ (Just e)) = convAExpr e
+convAExpr (ASAny _ _ (Just e)) = convAExpr e
 -- otherwise, use a primitive to express that it's an unknown
-convAExpr (ASAny t Nothing) = let st = convAType t
+convAExpr (ASAny _ t Nothing) = let st = convAType t
                               in return $ anyTVar st
 
 convAExpr (APrim _ t p args) = convAPrim p t args
@@ -1240,11 +1240,9 @@ convAPrim PrimIf _ [c, t, f] = do
 
 convAPrim PrimCase t (idx:dflt:ces) =
   -- XXX if this can be represented with a case-expr, do that
-  let -- we didn't pass in an id, so make one up
-      i = dummy_id
-      foldFn (v, e) res =
-          let c = APrim i aTBool PrimEQ [idx, v]
-          in  APrim i t PrimIf [c, e, res]
+  let foldFn (v, e) res =
+          let c = APrim (defaultAIdFor [idx, v]) aTBool PrimEQ [idx, v]
+          in  APrim (defaultAIdFor [c, e, res]) t PrimIf [c, e, res]
   in  convAExpr (foldr foldFn dflt (makePairs ces))
 
 convAPrim PrimArrayDynSelect t [arr, idx] = do

@@ -2,7 +2,7 @@ Command: depend make Test.bsv
 Test.bo {Test.bsv {$(BLUESPECDIR)/Libraries/Vector.bo} {$(BLUESPECDIR)/Libraries/Prelude.bo} {$(BLUESPECDIR)/Libraries/PreludeBSV.bo}}
 ---------
 Command: depend make MissingFile.bsv
-Caught error:  Error: Unknown position: (S0030)
+Caught error:  Error: Command line: (S0030)
   Could not read the file `MissingFile.bsv':
     does not exist
 
@@ -28,7 +28,7 @@ BOUTDIR/Test.bo {./Test.bsv {$(BLUESPECDIR)/Libraries/Vector.bo} {$(BLUESPECDIR)
 BOUTDIR/Foo.bo {subdir/Foo.bs {$(BLUESPECDIR)/Libraries/Prelude.bo} {$(BLUESPECDIR)/Libraries/PreludeBSV.bo}}
 ---------
 Command: depend recomp MissingFile.bsv
-Caught error:  Error: Unknown position: (S0030)
+Caught error:  Error: Command line: (S0030)
   Could not read the file `MissingFile.bsv':
     does not exist
 
@@ -40,7 +40,7 @@ subdir/Foo.bs
 Dep1.bsv
 ---------
 Command: depend file MissingFile.bsv
-Caught error:  Error: Unknown position: (S0030)
+Caught error:  Error: Command line: (S0030)
   Could not read the file `MissingFile.bsv':
     does not exist
 

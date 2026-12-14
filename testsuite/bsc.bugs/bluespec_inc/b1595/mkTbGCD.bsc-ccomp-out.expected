@@ -1,7 +1,7 @@
-Warning: Unknown position: (S0088)
+Warning: Command line: (S0088)
   Found but could not read the file `libdir1/mkGCD.ba':
     permission denied
-Warning: Unknown position: (S0089)
+Warning: Command line: (S0089)
   Multiple copies of a file were found in the path. Using:
     ./mkGCD.ba
   Ignoring:

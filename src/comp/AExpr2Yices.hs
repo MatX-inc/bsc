@@ -21,7 +21,7 @@ import Data.Word(Word32)
 
 import ErrorUtil(internalError)
 import Flags
-import Id(getIdBaseString, dummy_id)
+import Id(getIdBaseString, getIdPosition)
 import Prim
 import IntLit
 import ASyntax
@@ -571,7 +571,7 @@ convAExpr2YExpr mty (ASParam t@(ATBit _) aid) =
 -- For ASAny, create an independent variable.
 -- If it has a tagged value, don't use it!  That's not part of the formal
 -- meaning, it's an implementation optimization.
-convAExpr2YExpr mty (ASAny (ATBit width) _) = do
+convAExpr2YExpr mty (ASAny _ (ATBit width) _) = do
     when traceConv $ traceM("conv any")
     str <- getAnyName
     makeDeclAndVar mty str width
@@ -678,7 +678,7 @@ convPrim2YExpr mty PrimArrayDynSelect i w args =
                           _ -> internalError ("convPrim2SExpr: idx_ty")
               arms = zip [0..max_idx] es
               -- default (even if it's not reachable)
-              dflt = ASAny (ATBit w) Nothing
+              dflt = aAnyAt (getIdPosition i) (ATBit w) Nothing
           in  convAExpr2YExpr mty (foldr foldFn dflt arms)
       [ASDef _ i_def, idx] -> do
           dmap <- gets defMap
@@ -901,8 +901,9 @@ aZeroExtend w e =
         pad_size = w - e_size
     in  case (compare pad_size 0) of
           EQ -> e
-          GT -> APrim dummy_id (ATBit w) PrimConcat
-                    [ASInt defaultAId (ATBit pad_size) (ilDec 0), e]
+          GT -> let aid = defaultAIdFor [e]
+                in  APrim aid (ATBit w) PrimConcat
+                        [ASInt aid (ATBit pad_size) (ilDec 0), e]
           LT -> internalError ("AExpr2Yices.aZeroExtend: " ++ ppReadable (w, e))
 
 aSignExtend :: Integer -> AExpr -> AExpr
@@ -911,7 +912,7 @@ aSignExtend w e =
         pad_size = w - e_size
     in  case (compare pad_size 0) of
           EQ -> e
-          GT -> APrim dummy_id (ATBit w) PrimSignExt [e]
+          GT -> APrim (defaultAIdFor [e]) (ATBit w) PrimSignExt [e]
           LT -> internalError ("AExpr2Yices.aSignExtend: " ++ ppReadable (w, e))
 
 yTruncate :: Integer -> (Y.Expr, YType) -> YM (Y.Expr, YType)

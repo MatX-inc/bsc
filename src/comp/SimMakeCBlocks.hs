@@ -15,7 +15,7 @@ import Pragma
 import Prim
 import SimPrimitiveModules
 import Id
-import Position(noPosition)
+import Position(noPosition, getPosition)
 import FStringCompat(mkFString, concatFString)
 import PreStrings(fsUnderscore, fsEmpty)
 import SCC(tsort)
@@ -944,7 +944,7 @@ mkGateInfo pkg_map top_gates inst_map scheds =
 reduce :: PrimOp -> [AExpr] -> [AExpr]
 reduce prim []      = []
 reduce prim [e]     = [e]
-reduce prim [e1,e2] = [APrim dummy_id (ae_type e1) prim [e1,e2]]
+reduce prim [e1,e2] = [APrim (defaultAIdFor [e1,e2]) (ae_type e1) prim [e1,e2]]
 reduce prim es      = reduce prim (concatMap (reduce prim) (pairs es))
   where pairs []         = []
         pairs [x]        = [[x]]
@@ -1173,9 +1173,9 @@ mkRuleSchedStmts inst_map full_dmap method_calls
       addInhibitExpr base_expr =
           case inhibit_expr of
               [] -> base_expr
-              [cfl] -> let not_inhibit = APrim dummy_id bit_type
+              [cfl] -> let not_inhibit = APrim (defaultAIdFor [cfl]) bit_type
                                                PrimBNot [cfl]
-                       in  APrim dummy_id bit_type
+                       in  APrim (defaultAIdFor [base_expr, not_inhibit]) bit_type
                                  PrimBAnd [base_expr, not_inhibit]
               _ -> internalError "reduce produced a list of length > 1"
 
@@ -1493,8 +1493,8 @@ tsortActionsAndDefs modId rId mmap ds acts reset_ids =
 
         -- allow statements to be conditional on the rule not being reset
         reset_cond = reduce PrimBOr
-                            [ APrim dummy_id aTBool PrimEQ [ASPort aTBool rst_id, aFalse]
-                            | rst_id <- reset_ids
+                            [ APrim (defaultAIdAt pos) aTBool PrimEQ [ASPort aTBool rst_id, aFalseAt pos]
+                            | rst_id <- reset_ids, let pos = getPosition rst_id
                             ]
         addRstCond s =
           case reset_cond of
@@ -1626,7 +1626,7 @@ mkAVMethEdges ds method_calls =
 mkAVMethTmpId :: Id -> Id -> Id
 mkAVMethTmpId obj meth =
     -- XXX make sure this Id is unique?
-    mkId noPosition (concatFString [mkFString "AVMeth_",
+    mkId (getPosition obj) (concatFString [mkFString "AVMeth_",
                                     getIdBase obj,
                                     fsUnderscore,
                                     getIdBase meth])

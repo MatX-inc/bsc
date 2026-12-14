@@ -20,7 +20,7 @@ import SCC(tsort)
 import Flags
 import Backend
 import Pragma(Pragma(..),PProp(..))
-import Position(noPosition, filePosition)
+import Position(Position, cmdPosition, filePosition)
 import Error(internalError, EMsg, ErrMsg(..), ErrorHandle, bsError,
              exitFailWith, bsWarning, WMsg)
 import PFPrint
@@ -83,8 +83,8 @@ getModificationTime' file =
 -- feature is no longer supported.)
 chkDeps :: ErrorHandle -> Flags -> String -> IO [(FilePath, CPackage, [WMsg])]
 chkDeps errh flags name = do
-        let gflags = [ mkId noPosition (mkFString s) | s <- genName flags ]
-        (pkg, _, warns) <- parseFile errh flags False name
+        let gflags = [ mkCmdId s | s <- genName flags ]
+        (pkg, _, warns) <- parseFile errh flags cmdPosition False name
         pi <- getInfo errh flags gflags name pkg warns
         let initMap = DM.singleton (pkgName pi) pi
         (errs, piMap) <- transClose errh flags ([], initMap) (imports pi)
@@ -123,17 +123,17 @@ getPkgInfo errh flags pname =
                              EMissingPackage (pfpString pname))
         trybsv :: IO (Maybe PkgInfo)
         trybsv = do
-          mfile <- readFilesPath errh noPosition False [bsvname, name] path
+          mfile <- readFilesPath errh (getIdPosition pname) False [bsvname, name] path
           case mfile of
             Nothing -> return Nothing
             Just (_, fname) -> do
-                (pkg, _, warns) <- parseFile errh flags True fname
+                (pkg, _, warns) <- parseFile errh flags (getIdPosition pname) True fname
                 pi <- getInfo errh flags [] fname pkg warns
                 -- parseFile checks package name matches filename (fatal error)
                 return (Just pi)
         trybo :: IO (Maybe PkgInfo)
         trybo = do
-          mfile <- readBinFilePath errh noPosition False bname path
+          mfile <- readBinFilePath errh (getIdPosition pname) False bname path
           case mfile of
             Nothing -> return Nothing
             Just (file, fname) ->
@@ -310,15 +310,17 @@ getModTime f = CE.catch (getModificationTime' f >>= return . Just) handler
 
 -----
 
-doCPP :: ErrorHandle -> Flags -> String -> IO String
-doCPP errh flags name =
+-- the position is the reason the file is read: an import or the command line
+-- (cpp's temporary files are the compiler's own, at the command line)
+doCPP :: ErrorHandle -> Flags -> Position -> String -> IO String
+doCPP errh flags pos name =
     if cpp flags
     then do
         tempName <- tmpNam
         topNameRoot <- localTmpNam
         let topName = topNameRoot ++ ".c"
             tmpNameOut = tempName ++ ".out"
-        writeFileCatch errh topName ("#include \""++name++"\"\n")
+        writeFileCatch errh cmdPosition topName ("#include \""++name++"\"\n")
         comp <- getEnvDef "CC" dfltCCompile
 
 {- If the compiler specified in the CC environment variable has a
@@ -341,22 +343,22 @@ flags in the CC variable, for example CC="cc -g", then it will work.
         rc <- system cmd
         case rc of
          ExitSuccess -> do
-                file <- readFileCatch errh noPosition tmpNameOut
-                removeFileCatch errh topName
-                removeFileCatch errh tmpNameOut
+                file <- readFileCatch errh cmdPosition tmpNameOut
+                removeFileCatch errh cmdPosition topName
+                removeFileCatch errh cmdPosition tmpNameOut
                 return file
          ExitFailure n -> do
-                removeFileCatch errh topName
-                removeFileCatch errh tmpNameOut
+                removeFileCatch errh cmdPosition topName
+                removeFileCatch errh cmdPosition tmpNameOut
                 exitFailWith errh n
-    else readFileCatch errh noPosition name
+    else readFileCatch errh pos name
 
 -- Parse a file: run CPP, dump CPP output, parse, check name, dump CSyntax, stats
 -- Returns CPackage, TimeInfo, and warnings for passing to compilation
 -- If fatal_name_mismatch is True, package name mismatch causes bsError (aborts)
 -- If False, it's just a bsWarning
-parseFile :: ErrorHandle -> Flags -> Bool -> FilePath -> IO (CPackage, TimeInfo, [WMsg])
-parseFile errh flags fatal_name_mismatch fname = do
+parseFile :: ErrorHandle -> Flags -> Position -> Bool -> FilePath -> IO (CPackage, TimeInfo, [WMsg])
+parseFile errh flags pos fatal_name_mismatch fname = do
     let isClassic = hasDotSuf bscSrcSuffix fname
 
     t <- getNow
@@ -367,7 +369,7 @@ parseFile errh flags fatal_name_mismatch fname = do
     let fname_encoded = createEncodedFullFilePath fname pwd
 
     start flags DFcpp
-    file <- doCPP errh flags fname_encoded
+    file <- doCPP errh flags pos fname_encoded
     _ <- dumpStr errh flags t DFcpp dumpnames file
 
     -- parseSrc handles its own dump stages (DFparsed, DFvpp, etc.)
@@ -428,8 +430,8 @@ chkParse p ts =
 ----
 findPackages :: ErrorHandle -> Flags -> FilePath -> IO ([EMsg],[PkgInfo])
 findPackages errh flags name = do
-  let gflags = [ mkId noPosition (mkFString s) | s <- genName flags ]
-  (pkg, _, warns) <- parseFile errh flags True name
+  let gflags = [ mkCmdId s | s <- genName flags ]
+  (pkg, _, warns) <- parseFile errh flags cmdPosition True name
   pi <- getInfo errh flags gflags name pkg warns
   (errs, piMap) <- transClose errh flags ([], DM.singleton (pkgName pi) pi) (imports pi)
   return (errs, DM.elems piMap)

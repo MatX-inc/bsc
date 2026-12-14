@@ -219,11 +219,16 @@ suff =  dot ..+ pFieldId                >>- flip CSelect
     ||! l L_lbra ..+ exp0 `into` (\ e' ->
         l L_colon ..+ exp0 +.. l L_rbra >>- \ e2 -> \ e -> CSub2 e e' e2)
 
+-- (.f) is \ x -> x.f, positioned at the field
+fieldSection :: Id -> CExpr
+fieldSection f = let x = id_xAt (getPosition f)
+                 in  CLam (Right x) (CSelect (cVar x) f)
+
 aexp' :: CParser CExpr
 aexp' =     pAny                           >>- anyExprAt
         ||! pVarId                         >>- cVar
         ||! pConId                         >>- (\ i -> CCon i [])
-        ||! lp ..+ dot ..+ pFieldId +.. rp >>- CLam (Right id_x) . CSelect (cVar id_x)
+        ||! lp ..+ dot ..+ pFieldId +.. rp >>- fieldSection
         ||! lp +.+ sepBy exp0 (l L_comma) +.. rp  >>> mkTuple
         ||! numericLit
         ||! string

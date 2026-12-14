@@ -352,7 +352,7 @@ getSuppressionWarning :: ErrorState -> [WMsg]
 getSuppressionWarning state =
   case (suppressedCount state) of
     0 -> []
-    n -> let wmsg = (noPosition, WSuppressedWarnings n)
+    n -> let wmsg = (cmdPosition, WSuppressedWarnings n)
          in  snd $ suppressWarnings state [wmsg]
 
 reportSuppressionWarning :: ErrorHandle -> IO ()
@@ -1086,8 +1086,6 @@ data ErrMsg =
         | EFileReadFailure String String  -- filename, error description
         | EFileWriteFailure String String  -- filename, error description
         | EFileRemoveFailure String String -- filename, error description
-        | EFileCopyFailure String String String -- src, dst, error description
-        | EDirCreateFailure String String  -- dirname, error description
         | EFileHandleFailure String -- error description
 
         | WFileExistsButUnreadable String String -- filename, error description
@@ -1228,6 +1226,12 @@ data ErrMsg =
         -- XXX these should contain the type of the constructor
         | EConMismatchNumArgs  String{-String-}      Integer Integer
         | EPartialConMismatchNumArgs  String String{-String-}Integer Integer Integer
+
+        -- | An error inside an instance created by a deriving clause:
+        -- the class, the type, the position of the class in the deriving
+        -- clause (Nothing when the error is already reported there), and
+        -- the underlying error (whose tag is kept)
+        | EInDerivedInstance String String (Maybe Position) ErrMsg
         deriving (Eq,Show)
 
 instance PPrint ErrMsg where
@@ -4234,10 +4238,6 @@ getErrorText (EFileWriteFailure filename err_descr) =
     (System 31, empty,
      s2par ("Could not write the file " ++ quote filename ++ ":") $$
      nest 2 (s2par err_descr))
-getErrorText (EDirCreateFailure dirname err_descr) =
-    (System 32, empty,
-     s2par ("Could not create the directory " ++ quote dirname ++ ":") $$
-     nest 2 (s2par err_descr))
 getErrorText (EBSimMCDUnsupported feature) =
     (System 33, empty,
      s2par ("This design uses the MCD feature '" ++ feature ++ "' which is not currently supported by Bluesim."))
@@ -4574,11 +4574,6 @@ getErrorText (EFileHandleFailure err_descr) =
      s2par ("Failure during a file handle operation:") $$
      nest 2 (s2par err_descr))
 
-getErrorText (EFileCopyFailure src dst err_descr) =
-    (System 86, empty,
-     s2par ("Could not copy " ++ quote src ++ " to " ++ quote dst ++ ":") $$
-     nest 2 (s2par err_descr))
-
 getErrorText (ECircularABin topmod insts) =
     (System 87, empty,
      let ppInst (mod, inst) = s2par("Module " ++ quote mod ++
@@ -4677,6 +4672,16 @@ getErrorText (EConflictFreeRulesFail (r1, r2) o (m1, m2)) =
     s2par ("Conflict-free rules " ++ r1 ++ " and " ++ r2 ++
            " called conflicting methods " ++ m1 ++ " and " ++ m2 ++
            " of module instance " ++ o ++ "."))
+
+getErrorText (EInDerivedInstance cls ty mpos e) =
+    let (tag, short_text, long_text) = getErrorText e
+        requested = case mpos of
+                      Just pos -> ", requested at " ++ prPosition pos
+                      Nothing -> ""
+    in  (tag, short_text,
+         long_text $$
+         s2par ("In the instance of " ++ ishow cls ++ " derived for " ++
+                ishow ty ++ requested ++ "."))
 
 -- -----
 

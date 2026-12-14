@@ -1,6 +1,6 @@
 -verilog
 ----------
-Error: Unknown position: (S0003)
+Error: Command line: (S0003)
   Cannot find the binary file `TestSchedErr.bo' for package `TestSchedErr'
 
 ----------

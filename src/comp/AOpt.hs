@@ -41,7 +41,7 @@ import Flags(Flags,
              optSched,
              optJoinDefs)
 import VModInfo(VArgInfo(..), vArgs)
-import Position(noPosition)
+import Position(Position, noPosition, getPosition)
 import FStringCompat(mkFString)
 import Id
 import ASyntax
@@ -439,7 +439,7 @@ joinDefs True dsx = reverse (snd (foldl add (M.empty, []) dsx))
         add (m, ds) d@(ADef _ _ (ASStr _ _ _) _) = (m, d:ds)
         add (m, ds) d@(ADef _ _ (ASPort _ _) _)  = (m, d:ds)
         add (m, ds) d@(ADef _ _ (ASParam _ _) _) = (m, d:ds)
-        add (m, ds) d@(ADef _ _ (ASAny _ _) _)   = (m, d:ds)
+        add (m, ds) d@(ADef _ _ (ASAny _ _ _) _)   = (m, d:ds)
         add (m, ds) d@(ADef ie _ e props)            =
                 case M.lookup e m of
                 Nothing
@@ -589,7 +589,7 @@ aExpandDynSel stringOK findFn = mapAExprs expDynSel
                    (arms_init, arms_last) =
                        (initOrErr "aExpandDynSel: init" arms,
                         lastOrErr "aExpandDynSel: last" arms)
-                   mkLit n = ASInt defaultAId idx_ty (ilDec n)
+                   mkLit n = ASInt (defaultAIdAt (getPosition sel_i)) idx_ty (ilDec n)
                    mkCaseArm (n, e) = (mkLit n, e)
                in
                  if (isStringType sel_ty) && (not stringOK)
@@ -609,7 +609,7 @@ aExpandDynSel stringOK findFn = mapAExprs expDynSel
                           (idx_e : default_e : flattenPairs case_arms)
                  else
                    let case_arms = map mkCaseArm arms
-                       default_e = ASAny (getArrayElemType arr_ty) Nothing
+                       default_e = aAnyAt (getPosition sel_i) (getArrayElemType arr_ty) Nothing
                    in  APrim sel_i sel_ty PrimCase
                           (idx_e : default_e : flattenPairs case_arms)
              _ -> internalError ("aExpandDynSel: unexpected array: " ++
@@ -742,25 +742,25 @@ aPrim bflags aid t@(ATBit 1) PrimIf [cnd, thn, els]
 
 -- look for Trues and Falses in And and Or Expressions
 aPrim bflags aid t@(ATBit 1) op es
-    | (op == PrimAnd || op == PrimBAnd ) && any isFalse es = return aFalse
+    | (op == PrimAnd || op == PrimBAnd ) && any isFalse es = return (aFalseAt (getPosition aid))
 aPrim bflags aid t@(ATBit 1) op es
     | (op == PrimAnd || op == PrimBAnd ) && any isTrue es
       = do
            let es1 = filter (not . isTrue ) es
            case es1 of
-                []   -> return aTrue
+                []   -> return (aTrueAt (getPosition aid))
                 [ex] -> return ex
                 exs  -> aPrim bflags aid t op $ nub exs
 
 -- repeat this one for PrimOr
 aPrim bflags aid t@(ATBit 1) op es
-    | (op == PrimOr || op == PrimBOr ) && any isTrue es = return aTrue
+    | (op == PrimOr || op == PrimBOr ) && any isTrue es = return (aTrueAt (getPosition aid))
 aPrim bflags aid t@(ATBit 1) op es
     | (op == PrimOr || op == PrimBOr ) && any isFalse es
       = do
            let es1 = filter (not . isFalse ) es
            case es1 of
-                []   -> return aFalse
+                []   -> return (aFalseAt (getPosition aid))
                 [ex] -> return ex
                 exs  -> aPrim bflags aid t op $ nub exs
 
@@ -792,7 +792,7 @@ aPrim bflags aid t PrimIf [cnd, x, y]  | ao_ifmux bflags && not (isStringType t)
     x' <- inlineMux x
     y' <- inlineMux y
     let notc' = aNot c'
-        otherCond = if ( usePrimPri) then aTrue else notc'
+        otherCond = if ( usePrimPri) then aTrueAt (getPosition aid) else notc'
         -- if the underlying expression is a mux, join them
         addToMux :: AExpr -> AExpr -> [AExpr]
         addToMux c (APrim _ _ opx es) | opx == op =
@@ -816,7 +816,7 @@ aPrim _ aid t PrimCase args@(v:d:ces)
 aPrim _ aid t PrimCase (v:d:ces) =
     do
       let arms = rmDupsInCasePairs (makePairs ces)
-      let ces' = flattenPairs (complete (aType v) d arms)
+      let ces' = flattenPairs (complete (getPosition aid) (aType v) d arms)
       when debug2 $ traceM ("APrim PrimCase2: " ++ ppReadable aid ++ " "
                             ++ ppReadable (makePairs ces)
                             ++ "\n rmdups: " ++ ppReadable arms
@@ -832,7 +832,7 @@ aPrim _ sel_i sel_ty PrimArrayDynSelect
     do when debug2 $ traceM ("aPrim PrimDynSelect: " ++ ppReadable args)
        let dflt = if (isStringType sel_ty)
                   then lastOrErr "aPrim: empty array" elem_es
-                  else ASAny sel_ty Nothing
+                  else aAnyAt (getPosition sel_i) sel_ty Nothing
            idx' = fromInteger idx
            res = if (idx' >= length elem_es)
                  then dflt
@@ -847,8 +847,8 @@ aPrim _ aid t PrimConcat es = return $ aConcat es
 aPrim bflags aid t@(ATBit n) p exs
     | ao_bitConst bflags &&  bitwise p && any isInt exs = do
     -- trace (ppReadable (APrim _ t p es)) $ return ()
-    let mkBit (ASInt _ _ (IntLit { ilValue = i })) =
-                return (integerToAExprs n i) -- fast special case
+    let mkBit c@(ASInt _ _ (IntLit { ilValue = i })) =
+                return (integerToAExprs (getPosition c) n i) -- fast special case
         mkBit e = do
             e' <- mkDefS e
             getf <- findDef
@@ -861,13 +861,13 @@ aPrim bflags aid t@(ATBit n) p exs
 
 -- handle consts -- these occur from rwire inlining
 aPrim bflags aid dty op [x,y]
-      | op == PrimEQ && any isASAny [x,y] = return aTrue
+      | op == PrimEQ && any isASAny [x,y] = return (aTrueAt (getPosition aid))
       -- Semantically, this seems correct for Verilog,
       -- but it is more predictable to retain === and
       -- let the chips (e.g. -unspecified-to) fall where they may.
       -- | op == PrimEQ3 && any isASAny [x,y] = return aFalse
       | op `elem` [ PrimEQ, PrimEQ3 ]  && all isConst [x,y] =
-          return $ if (x == y) then aTrue else aFalse
+          return $ aSBoolAt (getPosition aid) (x == y)
 
 -- extract of a const can be simplified
 aPrim bflags aid dty PrimExtract [e@(ASInt _ _ c), h@(ASInt _ _ hi), l@(ASInt _ _ lo)]  = do
@@ -959,14 +959,11 @@ mkDefS e = do
 -----
 
 sAPrim :: AType -> PrimOp -> [AExpr] -> AExpr
-sAPrim t op es = APrim defaultAId t op es
+sAPrim t op es = APrim (defaultAIdFor es) t op es
 
 isInt :: AExpr -> Bool
 isInt (ASInt _ _ _) = True
 isInt _ = False
-
-aBool  :: Bool -> AExpr
-aBool b = aSBool b
 
 -----
 
@@ -1030,8 +1027,8 @@ getConsts find p (APrim _ _ PrimBOr es) = mapM (getConsts find p) es >>= return 
 getConsts find p (ASDef _ i) = getConsts find p (find i)
 getConsts find _ _ = Nothing
 
-integerToAExprs :: Integer -> Integer -> [AExpr]
-integerToAExprs n i = map (aSBool . (== 1)) (integerToBits n i)
+integerToAExprs :: Position -> Integer -> Integer -> [AExpr]
+integerToAExprs pos n i = map (aSBoolAt pos . (== 1)) (integerToBits n i)
 
 -- Flatten a concatenation so that nested concats are merged, and
 -- if "cmuxo" then split a constant into its separate bits, all to
@@ -1046,7 +1043,7 @@ aFlattenConc cmuxo getf ex = flatConc ex
             APrim _ _ PrimConcat es -> concatMap flatConc es
             _ -> [e]
         flatConc (APrim _ _ PrimConcat es) = concatMap flatConc es
-        flatConc (ASInt _ (ATBit n) (IntLit { ilValue = i })) | cmuxo = integerToAExprs n i
+        flatConc c@(ASInt _ (ATBit n) (IntLit { ilValue = i })) | cmuxo = integerToAExprs (getPosition c) n i
         flatConc e = [e]
 
 
@@ -1057,7 +1054,7 @@ isASimple (ASDef _ _)   = True
 isASimple (ASPort _ _)  = True
 isASimple (ASParam _ _) = True
 isASimple (ASStr _ _ _) = True
-isASimple (ASAny _ _)   = True
+isASimple (ASAny _ _ _)   = True
 isASimple (APrim _ _ PrimExtract _) = True
 isASimple _             = False
 
@@ -1074,8 +1071,8 @@ isASimple _             = False
 -- indices.
 -- XXX this doesn't signal back whether we have made a complete case,
 -- XXX so that it can remove the default arm (or add a pragma)
-complete :: AType -> AExpr -> [(AExpr,AExpr)] -> [(AExpr,AExpr)]
-complete t@(ATBit nx) d cepairs =
+complete :: Position -> AType -> AExpr -> [(AExpr,AExpr)] -> [(AExpr,AExpr)]
+complete pos t@(ATBit nx) d cepairs =
   let
       -- the maximum number of cases
       maxlen = 2^nx
@@ -1101,7 +1098,7 @@ complete t@(ATBit nx) d cepairs =
                                        ppReadable (n,i) ++
                                        ppReadable cepairs)
       step n ces =
-          let new_c = (ASInt defaultAId t (ilDec n)) -- XXX size the literal?
+          let new_c = (ASInt (defaultAIdAt pos) t (ilDec n)) -- XXX size the literal?
           in  (new_c, d) : step (n+1) ces
 
   in
@@ -1119,7 +1116,7 @@ complete t@(ATBit nx) d cepairs =
      else
          sortedPairs
 
-complete _ _ _ = internalError( "AOpt::complete" )
+complete _ _ _ _ = internalError( "AOpt::complete" )
 
 rmDupsInCasePairs :: [(AExpr,AExpr)] ->  [(AExpr,AExpr)]
 rmDupsInCasePairs prs = rmDups S.empty prs
@@ -1286,7 +1283,7 @@ muxOpt bflgs aidx dty op esIn | ao_muxExpand bflgs  = do
         mux pxs exs@(ex:_) = mux' [] pxs exs
             where mux' :: [(AExpr,AExpr)] -> [AExpr]  -> [AExpr] -> AExpr
                   mux' xs [] []                     = aMakeMux aidx t op (reverse xs)
-                  mux' xs (_:ps) ((ASAny _ _) : es) = mux' xs ps es
+                  mux' xs (_:ps) ((ASAny _ _ _) : es) = mux' xs ps es
                   mux' xs (p:ps) (e:es)             = mux' ((p,e):xs) ps es
                   mux' xs ps es                     = internalError( "AOpt::mux' " ++ ppReadable (xs,ps,es) )
                   -- list ps and es must be same size
@@ -1404,14 +1401,14 @@ aConcat exs =
         flat e = [e]
     in  case joinPairs (concatMap flat exs) of
         [e] -> e
-        es -> APrim defaultAId (ATBit (sum (map aSize es))) PrimConcat es
+        es -> APrim (defaultAIdFor es) (ATBit (sum (map aSize es))) PrimConcat es
 
 aSelect :: AExpr -> Integer -> Integer -> AExpr
-aSelect (ASAny _ _) _ d = ASAny (ATBit d) Nothing
+aSelect (ASAny aid _ _) _ d = ASAny aid (ATBit d) Nothing
 aSelect (ASInt aid _ (IntLit w b i)) offs d =
         ASInt aid (ATBit d) (IntLit Nothing b (integerSelect d offs i))
 aSelect (APrim aid _ PrimExtract [e, (ASInt _ _ _), ASInt _ _ (IntLit _ _ lo)]) offs d =
-        APrim aid (ATBit d) PrimExtract [e, aNat (offs+d-1+lo), aNat (offs+lo)]
+        APrim aid (ATBit d) PrimExtract [e, aNatAt (getPosition aid) (offs+d-1+lo), aNatAt (getPosition aid) (offs+lo)]
 aSelect e0@(APrim aid _ PrimConcat exs) offs dx =
     let (es', offs') = chopL (reverse exs) offs
                         where chopL (e:es) o | s <= o = chopL es (o-s) where s = aSize e
@@ -1423,17 +1420,17 @@ aSelect e0@(APrim aid _ PrimConcat exs) offs dx =
         [] -> internalError ("aSelect PrimConcat " ++ ppReadable (e0, offs, dx))
         [e] -> aSelect e offs' dx
         ses ->        let ce = APrim aid (ATBit (sum (map aSize ses))) PrimConcat ses
-                in APrim aid (ATBit dx) PrimExtract [ce, aNat (offs'+dx-1), aNat offs']
+                in APrim aid (ATBit dx) PrimExtract [ce, aNatAt (getPosition aid) (offs'+dx-1), aNatAt (getPosition aid) offs']
 
-aSelect e offs d = APrim defaultAId (ATBit d) PrimExtract [e, aNat (offs+d-1), aNat offs]
+aSelect e offs d =
+    let pos = getPosition e
+    in  APrim (defaultAIdAt pos) (ATBit d) PrimExtract [e, aNatAt pos (offs+d-1), aNatAt pos offs]
 
 aExtract :: AExpr -> Integer -> Integer -> AExpr
 aExtract e hi 0 | hi+1 == aSize e = e
 aExtract e hi lo =
-        APrim
-            defaultAId
-            (ATBit (hi-lo+1))
-            PrimExtract [e, aNat hi, aNat lo]
+    let pos = getPosition e
+    in  APrim (defaultAIdAt pos) (ATBit (hi-lo+1)) PrimExtract [e, aNatAt pos hi, aNatAt pos lo]
 
 ------------
 
@@ -1449,30 +1446,30 @@ aMakeMux aid t op pexs =
         aEqual e e' = e == e'
     in  APrim aid t op (flattenPairs pexs')
 
-aIf :: AType -> AExpr -> AExpr -> AExpr -> AExpr
-aIf ty c (ASInt _ _ (IntLit _ _ 1)) (ASInt _ _ (IntLit _ _ 0)) = aZeroExt ty c
-aIf ty c (ASInt _ _ (IntLit _ _ 0)) (ASInt _ _ (IntLit _ _ 1)) =
-        aZeroExt ty (aBoolSimp (APrim dummy_id aTBool PrimBNot [c]))
-aIf ty@(ATBit 1) c t e = aBoolSimp (APrim dummy_id ty PrimIf [c, t, e])
-aIf ty c t e = APrim dummy_id ty PrimIf [c, t, e]
+aIf :: AId -> AType -> AExpr -> AExpr -> AExpr -> AExpr
+aIf aid ty c (ASInt _ _ (IntLit _ _ 1)) (ASInt _ _ (IntLit _ _ 0)) = aZeroExt aid ty c
+aIf aid ty c (ASInt _ _ (IntLit _ _ 0)) (ASInt _ _ (IntLit _ _ 1)) =
+        aZeroExt aid ty (aBoolSimp (APrim aid aTBool PrimBNot [c]))
+aIf aid ty@(ATBit 1) c t e = aBoolSimp (APrim aid ty PrimIf [c, t, e])
+aIf aid ty c t e = APrim aid ty PrimIf [c, t, e]
 
 -- Zero extend the aexpr to the type specified.   Assumes a AExpr is 1 bit !!!
-aZeroExt :: AType -> AExpr -> AExpr
-aZeroExt (ATBit 1) e = e
-aZeroExt ty@(ATBit sz) e = APrim dummy_id ty PrimConcat
-                [ASInt defaultAId
+aZeroExt :: AId -> AType -> AExpr -> AExpr
+aZeroExt _ (ATBit 1) e = e
+aZeroExt aid ty@(ATBit sz) e = APrim aid ty PrimConcat
+                [ASInt (defaultAIdAt (getPosition aid))
                         (ATBit (sz-1)) (ilDec 0), e]
-aZeroExt _ _ = internalError( "AOpt::aZeroExt" )
+aZeroExt _ _ _ = internalError( "AOpt::aZeroExt" )
 
 -- This is only called by muxOpt, which only optimizes PrimMux and PrimPriMux
 aTransMux :: AExpr -> AExpr
-aTransMux (APrim _ t _ []) = ASAny t Nothing -- ok for both types
+aTransMux (APrim aid t _ []) = aAnyAt (getPosition aid) t Nothing -- ok for both types
 aTransMux (APrim _ _ _ [_, e]) = e     -- ok for both types
 aTransMux (APrim aid t PrimMux [p1, e1, p2, e2]) =
         if isASimple p2 && not (isASimple p1)
-                then aIf t p2 e2 e1
-                else aIf t p1 e1 e2
-aTransMux (APrim aid t PrimPriMux [p1, e1, p2, e2]) = aIf t p1 e1 e2
+                then aIf aid t p2 e2 e1
+                else aIf aid t p1 e1 e2
+aTransMux (APrim aid t PrimPriMux [p1, e1, p2, e2]) = aIf aid t p1 e1 e2
 aTransMux e@(APrim {}) = e
 aTransMux _ = internalError( "AOpt::aTransMux" )
 
@@ -1496,7 +1493,7 @@ aTransAndOrMux e = e
 -- see testcase for bug 292
 aBoolSimp :: AExpr -> AExpr
 aBoolSimp e =
-    let r = (fromBE . nSimplify . toBE {- . aOrAnd-}) (optXor e)
+    let r = (fromBE (getPosition e) . nSimplify . toBE {- . aOrAnd-}) (optXor e)
     in  --traces (ppReadable (e, r))
         r
 
@@ -1527,9 +1524,9 @@ optXor (APrim _ t PrimXor [ASInt _ _ (IntLit _ _ 0), y]) = y
 optXor (APrim aid t PrimXor [ASInt _ _ (IntLit _ _ 1), y]) = aNotLabel aid y
 optXor (APrim _ t PrimXor [x, ASInt _ _ (IntLit _ _ 0)]) = x
 optXor (APrim aid t PrimXor [x, ASInt _ _ (IntLit _ _ 1)]) = aNotLabel aid x
-optXor (APrim _ t PrimXor [x, x']) | x == x' = aBool False
-optXor (APrim _ t PrimXor [x, APrim _ _ PrimBNot [x']]) | x == x' = aBool True
-optXor (APrim _ t PrimXor [APrim _ _ PrimBNot [x], x']) | x == x' = aBool True
+optXor (APrim aid t PrimXor [x, x']) | x == x' = aFalseAt (getPosition aid)
+optXor (APrim aid t PrimXor [x, APrim _ _ PrimBNot [x']]) | x == x' = aTrueAt (getPosition aid)
+optXor (APrim aid t PrimXor [APrim _ _ PrimBNot [x], x']) | x == x' = aTrueAt (getPosition aid)
 optXor e = e
 
 toBE :: AExpr -> BoolExp AExpr
@@ -1540,18 +1537,19 @@ toBE (APrim _ _ PrimIf [c,t,e]) = If (toBE c) (toBE t) (toBE e)
 toBE (ASInt _ _ (IntLit _ _ b)) = if b == 1 then TT else FF
 toBE e = Var e
 
-fromBE :: BoolExp AExpr -> AExpr
-fromBE (And b1 b2) = APrim defaultAId aTBool PrimBAnd
-                           (getOp PrimBAnd (fromBE b1) ++
-                            getOp PrimBAnd (fromBE b2))
-fromBE (Or  b1 b2) = APrim defaultAId aTBool PrimBOr
-                           (getOp PrimBOr  (fromBE b1) ++
-                            getOp PrimBOr  (fromBE b2))
-fromBE (Not b) = APrim defaultAId aTBool PrimBNot [fromBE b]
-fromBE (If c t e) = APrim defaultAId aTBool PrimIf [fromBE c, fromBE t, fromBE e]
-fromBE (Var e) = e
-fromBE TT = aBool True
-fromBE FF = aBool False
+-- the position is for the constants a simplified expression can become
+fromBE :: Position -> BoolExp AExpr -> AExpr
+fromBE pos (And b1 b2) = sAPrim aTBool PrimBAnd
+                               (getOp PrimBAnd (fromBE pos b1) ++
+                                getOp PrimBAnd (fromBE pos b2))
+fromBE pos (Or  b1 b2) = sAPrim aTBool PrimBOr
+                               (getOp PrimBOr  (fromBE pos b1) ++
+                                getOp PrimBOr  (fromBE pos b2))
+fromBE pos (Not b) = sAPrim aTBool PrimBNot [fromBE pos b]
+fromBE pos (If c t e) = sAPrim aTBool PrimIf [fromBE pos c, fromBE pos t, fromBE pos e]
+fromBE _ (Var e) = e
+fromBE pos TT = aTrueAt pos
+fromBE pos FF = aFalseAt pos
 
 getOp :: PrimOp -> AExpr -> [AExpr]
 getOp p (APrim _ _ p' es) | p == p' = es
@@ -1628,7 +1626,7 @@ testBuildAnd aas b = do
   s <- get
   let aaE = case aas of
               [a] -> a
-              _   -> (APrim defaultAId aTBool PrimBAnd aas)
+              _   -> sAPrim aTBool PrimBAnd aas
   ((aImpliesB,bImpliesA), s1) <- liftIO $ checkBiImplication s aaE b
   put s1
   -- liftIO $ putStrLn ("testBuildAnd: " ++ show (length aas))
@@ -1642,7 +1640,7 @@ testBuildOr aas b = do
   s <- get
   let aaE = case aas of
               [a] -> a
-              _   -> (APrim defaultAId aTBool PrimBOr aas)
+              _   -> sAPrim aTBool PrimBOr aas
   ((aImpliesB,bImpliesA), s1) <- liftIO $ checkBiImplication s aaE b
   put s1
   return $ case (aImpliesB,bImpliesA) of
@@ -1658,8 +1656,7 @@ checkIfConst expr =
        (mconst, s1) <- liftIO $ isConstExpr s expr
        put s1
        case mconst of
-         Just True  -> return aTrue
-         Just False -> return aFalse
+         Just b     -> return (aSBoolAt (getPosition expr) b)
          Nothing    -> return expr
 
 

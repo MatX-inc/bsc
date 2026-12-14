@@ -453,7 +453,7 @@ sat dvs ps p =
       _ -> do
        let this_point :: TSSatElement
            this_point = (mkTSSatElement dvs ps p)
-       incrementSatStack this_point
+       incrementSatStack (getPosition p) this_point
        return_val <- case lookfor bound_tyvars p (concatMap bySuperE ps) of
          Just (b, (s, [])) -> do
              satTrace ("sat in super: " ++ ppReadable (p, concatMap bySuperE ps)) $ return ()
@@ -843,8 +843,8 @@ instance PPrint Reduction where
         pPrint d p ((qs, sb, us), (minst, mpkg))
 
 reducePred :: [EPred] -> DVS -> VPred -> TI (Maybe Reduction)
-reducePred _eps dvs (VPred w pp@(PredWithPositions pr@(IsIn c ts) pos anc)) = do
-    pushSatStackContext
+reducePred _eps dvs vp@(VPred w pp@(PredWithPositions pr@(IsIn c ts) pos anc)) = do
+    pushSatStackContext (getPosition vp)
     bound_tyvars <- getBoundTVs
     ts' <- mapM normT ts
     let pr' = IsIn c ts'
@@ -1284,7 +1284,7 @@ rmPatLit (CPAs i p) = do
 rmPatLit p@(CPAny {}) = return (p, [])
 rmPatLit (CPLit (CLiteral p l)) = do
     v <- newVar p "rmPatLit"
-    return (CPVar v, [CQFilter (cVApply idEqual [CVar v, CLit (CLiteral p l)])])
+    return (CPVar v, [CQFilter (cVApply (idEqualAt p) [CVar v, CLit (CLiteral p l)])])
 rmPatLit (CPMixedLit pos base ps) = do
     -- only binary, hex and octal are legal
     let bitwidth = log2 base
@@ -1300,7 +1300,7 @@ rmPatLit (CPMixedLit pos base ps) = do
                 hi = mkUnsizedLit (idx + bitsize - 1)
                 extract_expr = CSub2 (CVar v) hi lo
                 val_expr = mkLit bitsize val
-                q = CQFilter (cVApply idEqual [extract_expr, val_expr])
+                q = CQFilter (cVApply (idEqualAt pos) [extract_expr, val_expr])
             in  (idx + bitsize, q:quals)
         (_, quals) = foldr foldfunc (0,[]) ps
     return (CPVar v, quals)

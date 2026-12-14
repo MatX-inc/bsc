@@ -1,0 +1,11 @@
+checking package dependencies
+compiling TwoNonBitsMethods.bsv
+Error: "TwoNonBitsMethods.bsv", line 2, column 18: (T0043)
+  Cannot synthesize this module or function: The interface method `put' uses
+  type(s) that are not in the Bits or SplitPorts typeclasses: Integer
+Error: "TwoNonBitsMethods.bsv", line 7, column 8: (T0043)
+  Cannot synthesize `sysTwoNonBitsMethods': The interface method `val' uses
+  type(s) that are not in the Bits or SplitPorts typeclasses: Real
+Error: "TwoNonBitsMethods.bsv", line 7, column 8: (T0043)
+  Cannot synthesize `sysTwoNonBitsMethods': The interface method `put' uses
+  type(s) that are not in the Bits or SplitPorts typeclasses: Integer

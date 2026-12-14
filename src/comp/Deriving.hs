@@ -1,6 +1,6 @@
-module Deriving(derive) where
+module Deriving(derive, derivedInstances, addDerivedInstanceNote) where
 
-import Data.List(intercalate)
+import Data.List(intercalate, find)
 import Util(log2, checkEither, headOrErr, lastOrErr, unconsOrErr, fromJustOrErr)
 import Error(internalError, EMsg, ErrMsg(..), ErrorHandle, bsError)
 import Flags(Flags)
@@ -8,14 +8,15 @@ import Position
 import Id
 import PreIds(
               -- identifiers
-              tmpTyVarIds, tmpVarXIds, tmpVarYIds, id_x, id_y, idPolyWrapField,
+              tmpTyVarIds, tmpVarXIdsAt, tmpVarYIdsAt, id_xAt, id_yAt, idPolyWrapFieldAt,
               -- internal type constructors
-              idId, idPrimPair, idArrow, idFmt,
+              idId, idPrimPairAt, idArrow, idFmt,
               -- internal type fields
-              idPrimFst, idPrimSnd,
+              idPrimFstAt, idPrimSndAt,
               -- type constructors
               idBit, idAdd, idMax,
               idConc, idConcPrim, idConcPoly, idMeta,
+              idConcAt, idConcPrimAt, idConcPolyAt, idMetaAt,
               idMetaData, idStarArg, idNumArg, idStrArg, idStarConArg, idNumConArg, idOtherConArg,
               idMetaConsNamed, idMetaConsAnon, idMetaField,
               -- classes that the compiler can derive
@@ -26,21 +27,21 @@ import PreIds(
               -- internal classes defined in terms of Generic but still occasionally auto-derived
               idClsUninitialized, idUndefined,
               -- class members
-              idPack, idUnpack,
-              idEqual, idNotEqual,
-              idfshow,
-              idMaxBound, idMinBound,
-              id_defaultValue,
+              idPack, idUnpack, idPackAt, idUnpackAt,
+              idEqual, idNotEqual, idEqualAt,
+              idfshow, idfshowAt,
+              idMaxBound, idMinBound, idMaxBoundAt, idMinBoundAt,
+              id_defaultValue, id_defaultValueAt,
               idFrom, idTo,
               -- internal class members
-              idPrimMakeUninitialized, idPrimUninitialized,
-              idMakeUndef, idBuildUndef,
+              idPrimMakeUninitialized, idPrimUninitializedAt,
+              idMakeUndef, idBuildUndefAt,
               -- functions
               idPrimUnitAt,
-              idFalse, idTrue, idNot, idAnd,
-              idPrimOrd, idPrimChr,
-              idPrimSplit, idPrimConcat, idPrimTrunc,
-              idFormat,
+              idFalseAt, idTrueAt, idNotAt, idAndAt,
+              idPrimOrdAt, idPrimChrAt,
+              idPrimSplitAt, idPrimConcatAt, idPrimTruncAt,
+              idFormatAt,
               )
 import CSyntax
 import CSyntaxUtil
@@ -130,18 +131,18 @@ doDer flags r packageid xs d = [Right [d]]
 
 doPrimTypeDer :: Id -> [Type] -> CTypeclass -> Either EMsg [CDefn]
 doPrimTypeDer i vs (CTypeclass di)
-    | qualEq di idGeneric          = Right [doPrimTypeGeneric i vs]
+    | qualEq di idGeneric          = Right [doPrimTypeGeneric (getPosition di) i vs]
     | otherwise =  internalError ("attempt to derive " ++ ppReadable di
                         ++ " for primitive type: " ++
                         (ppReadable (cTApplys (cTCon i) vs)))
 
-doPrimTypeGeneric :: Id -> [CType] -> CDefn
-doPrimTypeGeneric i vs = Cinstance (CQType [] (TAp (TAp (cTCon idGeneric) ty) rep)) [from, to]
+doPrimTypeGeneric :: Position -> Id -> [CType] -> CDefn
+doPrimTypeGeneric dpos i vs = Cinstance (CQType [] (TAp (TAp (cTCon idGeneric) ty) rep)) [from, to]
   where ty  = cTApplys (cTCon i) vs
         rep = TAp (cTCon idConcPrim) ty
-        from = CLValue idFromNQ [CClause [] [] $ CCon idConcPrim []] []
-        var = mkId noPosition $ mkFString $ "a"
-        to = CLValue idToNQ [CClause [CPCon idConcPrim $ [CPVar var]] [] $ CVar var] []
+        from = CLValue (idFromNQ dpos) [CClause [] [] $ CCon (idConcPrimAt dpos) []] []
+        var = mkId dpos $ mkFString $ "a"
+        to = CLValue (idToNQ dpos) [CClause [CPCon (idConcPrimAt dpos) $ [CPVar var]] [] $ CVar var] []
 
 -- | Derive an instance of a typeclass that the compiler knows about (eg Eq
 -- or FShow) for a given data (sum type), and return the instance definitions.
@@ -182,17 +183,19 @@ doDataDer _ _ xs i vs [cos@(COriginalSummand { cos_arg_types = [CQType _ ty]})] 
         conv (CField { cf_name = f, cf_type = CQType _ t }) =
             CLValue (unQualId f)
                         [CClause [] []
-                         (mkConv con coCon tmpVarXIds tv t (CVar f))] []
+                         (mkConv con coCon (tmpVarXIdsAt dpos) tv t (CVar f))] []
           where kind = fromJustOrErr "Deriving.doDataDer isomorphic: getTypeKind" $
                          getTypeKind t
                 tv = cTVarKind v kind
+        dpos = getPosition di
+        y = id_yAt dpos
         cn = getCOSName cos
         con e = CCon cn [e]
-        coCon e = Ccase (getPosition di)
+        coCon e = Ccase dpos
                         e
-                        [CCaseArm { cca_pattern = CPCon cn [CPVar id_y],
+                        [CCaseArm { cca_pattern = CPCon cn [CPVar y],
                                     cca_filters = [],
-                                    cca_consequent = CVar id_y }]
+                                    cca_consequent = CVar y }]
     in
         Right [inst]
   where tvset = S.fromList (concatMap tv vs)
@@ -228,7 +231,7 @@ doStructDer _ _ xs i vs [field] di
         inst = Cinstance (CQType [CPred di [type_no_qual]]
                           (TAp (cTCon $ typeclassId di) ity)) (map conv fs)
         conv (CField { cf_name = f, cf_type = CQType _ t }) =
-                CLValue (unQualId f) [CClause [] [] (mkConv con coCon tmpVarXIds tv t (CVar f))] []
+                CLValue (unQualId f) [CClause [] [] (mkConv con coCon (tmpVarXIdsAt (getPosition di)) tv t (CVar f))] []
           where kind = fromJustOrErr "Deriving.doStructDer isomorphic: getTypeKind" $
                          getTypeKind t
                 tv = cTVarKind v kind
@@ -292,8 +295,9 @@ doVia xs _ _ (di, tgt)
 doVia xs i vs (di, tgt)
   | Just (Cclass _ _ ident (dv : args) _ _ fs) <- lookup (typeclassId di) xs
   = let
+      dpos = getPosition di
       -- Use tmpVar so the data type variables ids are different than typeclass ones
-      appliedData = cTApplys (cTCon i) (map cTVar $ take (length vs) tmpVarYIds)
+      appliedData = cTApplys (cTCon i) (map cTVar $ take (length vs) (tmpVarYIdsAt dpos))
       appliedClass = cTApplys (cTCon $ iKName ident) $ appliedData : map cTVar args
       ctx = [CPred di (TAp (cTCon tgt) appliedData : map cTVar args)]
       subst' :: CType -> CType
@@ -311,7 +315,7 @@ doVia xs i vs (di, tgt)
           CQType preds ty = cf_type f
           tys = subst ty
           (args', ret) = getCQArrows $ cf_type f
-          vars = zip args' tmpVarXIds
+          vars = zip args' (tmpVarXIdsAt dpos)
           cvar :: (CQType, Id) -> CExpr
           cvar (t, id)
             | Just v <- isCTyVar t
@@ -320,8 +324,9 @@ doVia xs i vs (di, tgt)
           cvar (_, id) = cVar id
           fun_name = unQualId $ cf_name f
           call = CApply (cVar fun_name) $ map cvar vars
+          y = id_yAt dpos
           body = case isCTyVar ret of
-            Just v | v == dv -> Ccase (getPosition di) call [CCaseArm (CPCon tgt [CPVar id_y]) [] (cVar id_y)]
+            Just v | v == dv -> Ccase dpos call [CCaseArm (CPCon tgt [CPVar y]) [] (cVar y)]
             _ -> call
         in CDef fun_name (CQType preds $ uncurry cTApplys tys) [CClause (map (CPVar . snd) vars) [] body]
       mkFun :: CField -> CDefl
@@ -342,16 +347,18 @@ doSEq dpos ti vs fs = Cinstance (CQType ctx (TAp (cTCon idEq) ty)) [eq, ne]
         qt = CQType [] (ty `fn` ty `fn` tBool)
         eq = CLValueSign (CDef (idEqualNQ dpos) qt [eqc]) []
         ne = CLValueSign (CDef (idNotEqualNQ dpos) qt [nec]) []
-        eqc = CClause [CPVar id_x, CPVar id_y] [] eqb
-        nec = CClause [CPVar id_x, CPVar id_y] [] (eNot (cVApply idEqual [vx, vy]))
-        vx = CVar id_x
-        vy = CVar id_y
+        eqc = CClause [CPVar x, CPVar y] [] eqb
+        nec = CClause [CPVar x, CPVar y] [] (eNot dpos (cVApply (idEqualAt dpos) [vx, vy]))
+        x = id_xAt dpos
+        y = id_yAt dpos
+        vx = CVar x
+        vy = CVar y
         eqb =
                 case fs of
-                [] -> eTrue
-                fs -> foldr1 eAnd
-                      [cVApply idEqual [CSelectTT ti vx (cf_name field),
-                                        CSelectTT ti vy (cf_name field)]
+                [] -> eTrue dpos
+                fs -> foldr1 (eAnd dpos)
+                      [cVApply (idEqualAt dpos) [CSelectTT ti vx (cf_name field),
+                                                 CSelectTT ti vy (cf_name field)]
                        | field <- fs ]
 
 -- | Derive Eq for a data (sum type), and return the instance definition
@@ -366,19 +373,22 @@ doDEq dpos i vs ocs cs = Cinstance (CQType ctx (TAp (cTCon idEq) ty)) [eq, ne]
         qt = CQType [] (ty `fn` ty `fn` tBool)
         eq = CLValueSign (CDef (idEqualNQ dpos) qt [eqc]) []
         ne = CLValueSign (CDef (idNotEqualNQ dpos) qt [nec]) []
-        eqc = CClause [CPVar id_x, CPVar id_y] [] eqb
-        nec = CClause [CPVar id_x, CPVar id_y] [] (eNot (cVApply idEqual [vx, vy]))
-        vx = CVar id_x
-        vy = CVar id_y
-        eqb | isEnum ocs = cVApply idEqual [hasSz (cVApply idPrimOrd [vx]) sz,
-                                            cVApply idPrimOrd [vy]]
+        eqc = CClause [CPVar x, CPVar y] [] eqb
+        nec = CClause [CPVar x, CPVar y] [] (eNot dpos (cVApply (idEqualAt dpos) [vx, vy]))
+        x = id_xAt dpos
+        y = id_yAt dpos
+        vx = CVar x
+        vy = CVar y
+        eqb | isEnum ocs = cVApply (idEqualAt dpos)
+                                   [hasSz (cVApply (idPrimOrdAt dpos) [vx]) sz,
+                                    cVApply (idPrimOrdAt dpos) [vy]]
             | otherwise =
                 Ccase dpos
                       vx
                       (map gen ocs ++
-                       [CCaseArm { cca_pattern = CPAny noPosition,
+                       [CCaseArm { cca_pattern = CPAny dpos,
                                    cca_filters = [],
-                                   cca_consequent = eFalse }])
+                                   cca_consequent = eFalse dpos }])
         -- max tag: the highest tag encoding
         max_tag | null cs = 0
                 | otherwise = foldr1 max $ map cis_tag_encoding cs
@@ -392,9 +402,10 @@ doDEq dpos i vs ocs cs = Cinstance (CQType ctx (TAp (cTCon idEq) ty)) [eq, ne]
                 where ts = cos_arg_types cos
                       cn = getCOSName cos
                       n = length ts
-                      id_x1 = head tmpVarXIds
-                      id_y1 = head tmpVarYIds
-                      cmp = if n == 0 then eTrue else cVApply idEqual [CVar id_x1, CVar id_y1]
+                      id_x1 = head (tmpVarXIdsAt dpos)
+                      id_y1 = head (tmpVarYIdsAt dpos)
+                      cmp = if n == 0 then eTrue dpos
+                            else cVApply (idEqualAt dpos) [CVar id_x1, CVar id_y1]
         tpos = getIdPosition i
 
 
@@ -432,31 +443,32 @@ doSBits dpos ti vs fields = Cinstance (CQType ctx (cTApplys (cTCon idBits) [aty,
         n = length fields
 
         pk = CLValueSign (CDef (idPackNQ dpos) (CQType [] (aty `fn` bty)) [pkc]) []
-        pkc = CClause [CPVar id_x] [] pkb
-        vx = CVar id_x
+        pkc = CClause [CPVar x] [] pkb
+        x = id_xAt dpos
+        vx = CVar x
         pkb = case fields of
                 [] -> anyExprAt tiPos
-                _  -> foldr1 eConcat
-                      [cVApply idPack [CSelectTT ti vx (cf_name field)]
+                _  -> foldr1 (eConcat dpos)
+                      [cVApply (idPackAt dpos) [CSelectTT ti vx (cf_name field)]
                        | field <- fields]
 
         un = CLValueSign (CDef (idUnpackNQ dpos) (CQType [] (bty `fn` aty)) [unc]) []
-        unc = CClause [CPVar id_x] [] ukb
+        unc = CClause [CPVar x] [] ukb
         ukb = case fields of
                 [] -> CStruct (Just True) ti []
-                [field] -> CStruct (Just True) ti [(cf_name field, cVApply idUnpack [vx])]
-                _  -> let xs = take (n-1) tmpVarXIds
+                [field] -> CStruct (Just True) ti [(cf_name field, cVApply (idUnpackAt dpos) [vx])]
+                _  -> let xs = take (n-1) (tmpVarXIdsAt dpos)
                           bind = mkBind vx xs
                           mkBind o [] = id
                           mkBind o (x:xs) =
-                                monoDef x (cVApply idPrimSplit [o]) .
-                                mkBind (CSelectTT idPrimPair (CVar x) idPrimSnd) xs
+                                monoDef x (cVApply (idPrimSplitAt dpos) [o]) .
+                                mkBind (CSelectTT (idPrimPairAt dpos) (CVar x) (idPrimSndAt dpos)) xs
                           mkExp [field] y _ =
-                              [(cf_name field, cVApply idUnpack
-                                [CSelectTT idPrimPair (CVar y) idPrimSnd])]
+                              [(cf_name field, cVApply (idUnpackAt dpos)
+                                [CSelectTT (idPrimPairAt dpos) (CVar y) (idPrimSndAt dpos)])]
                           mkExp (field:fields) y (x:xs) =
-                              (cf_name field, cVApply idUnpack
-                               [CSelectTT idPrimPair (CVar x) idPrimFst]) :
+                              (cf_name field, cVApply (idUnpackAt dpos)
+                               [CSelectTT (idPrimPairAt dpos) (CVar x) (idPrimFstAt dpos)]) :
                               mkExp fields x xs
                           mkExp _ _ _ = internalError "Deriving.doSBits.ukb.mkExp: [] _ _ or _ _ []"
                           err = internalError "Deriving.doSBits.ukb.mkExp: no var"
@@ -498,12 +510,12 @@ doDBits dpos enum_name type_vars original_tags tags
         pack_function =
             CDef (idPackNQ dpos) (CQType [] (unpacked_ctype `fn` packed_ctype))
             pack_body
-        pack_body = [CClause [] [] (cVar idPrimOrd)]
+        pack_body = [CClause [] [] (cVar (idPrimOrdAt dpos))]
         unpack_function =
             CDef (idUnpackNQ dpos) (CQType [] (packed_ctype `fn` unpacked_ctype))
                  unpack_body
         -- unpack optimized for [0, 1, ..] (better hardware)
-        unpack_body = [CClause [] [] (cVar idPrimChr)]
+        unpack_body = [CClause [] [] (cVar (idPrimChrAt dpos))]
     in  -- instance Bits unpacked_ctype num_bits_ctype where ...
         Right $
         [Cinstance
@@ -587,31 +599,31 @@ doDBits dpos type_name type_vars original_tags tags =
         pack_clauses
             | num_tags == 1 =
                 [CClause [CPCon1 type_name
-                          (getCISName (headOrErr "doDBits" tags)) (CPVar id_x)] []
-                 (cVApply idPack [vx])]
-            | otherwise = [CClause [CPVar id_x] [] (cVApply idPrimConcat [tag_expr, body_expr])]
+                          (getCISName (headOrErr "doDBits" tags)) (CPVar x)] []
+                 (cVApply (idPackAt dpos) [vx])]
+            | otherwise = [CClause [CPVar x] [] (cVApply (idPrimConcatAt dpos) [tag_expr, body_expr])]
 
-        tag_expr = hasSz (cVApply idPrimOrd [vx]) num_tag_bits_ctype
+        tag_expr = hasSz (cVApply (idPrimOrdAt dpos) [vx]) num_tag_bits_ctype
         body_expr = Ccase decl_position vx $ zipWith mkArm tags field_bit_sizes
 
-        mkArm tag field_sz = CCaseArm { cca_pattern = CPCon1 type_name (getCISName tag) (CPVar id_x)
+        mkArm tag field_sz = CCaseArm { cca_pattern = CPCon1 type_name (getCISName tag) (CPVar x)
                                       , cca_filters = []
                                       , cca_consequent = pkBody field_sz
                                       }
 
-        pkBody sz = cVApply idPrimConcat [anyExprAt decl_position,
-                                          hasSz (cVApply idPack [vx]) sz ]
+        pkBody sz = cVApply (idPrimConcatAt dpos) [anyExprAt decl_position,
+                                                   hasSz (cVApply (idPackAt dpos) [vx]) sz ]
 
         unpack_function = CDef (idUnpackNQ dpos) unpack_type unpack_clauses
         unpack_type = CQType [] (packed_ctype `fn` unpacked_ctype)
         unpack_clauses
             -- if there's only one, unpack the contents
-            | num_tags == 1 = [CClause [CPVar id_x] [] (CCon1 type_name (getCISName (headOrErr "doDBits" tags))
-                                                  (cVApply idUnpack [vx]))]
-             | otherwise = [CClause [CPVar id_x] []
-                            (monoDef id_y (cVApply idPrimSplit [vx]) $
+            | num_tags == 1 = [CClause [CPVar x] [] (CCon1 type_name (getCISName (headOrErr "doDBits" tags))
+                                                  (cVApply (idUnpackAt dpos) [vx]))]
+             | otherwise = [CClause [CPVar x] []
+                            (monoDef y (cVApply (idPrimSplitAt dpos) [vx]) $
                              Ccase dpos
-                                   (hasSz (CSelectTT idPrimPair vy idPrimFst)
+                                   (hasSz (CSelectTT (idPrimPairAt dpos) vy (idPrimFstAt dpos))
                                     num_tag_bits_ctype)
                                    (map mkUn tags))]
         mkUn tag =
@@ -620,10 +632,12 @@ doDBits dpos type_name type_vars original_tags tags =
                        cca_filters = [],
                        cca_consequent = (CCon1 type_name (getCISName tag)
                                          unBody) }
-        unBody = cVApply idUnpack [cVApply idPrimTrunc
-                                   [CSelectTT idPrimPair vy idPrimSnd]]
-        vx = CVar id_x
-        vy = CVar id_y
+        unBody = cVApply (idUnpackAt dpos) [cVApply (idPrimTruncAt dpos)
+                                            [CSelectTT (idPrimPairAt dpos) vy (idPrimSndAt dpos)]]
+        x = id_xAt dpos
+        y = id_yAt dpos
+        vx = CVar x
+        vy = CVar y
     in  Right $
         [Cinstance (CQType provisos
                     (cTApplys (cTCon idBits) [unpacked_ctype,
@@ -658,12 +672,13 @@ doSFShow dpos ti vs fields =
                       (CQType [] (aty `fn` fty))
                       [fshow_clause])
                 []
-        fshow_clause = CClause [CPVar id_x] [] fshow_body
+        fshow_clause = CClause [CPVar x] [] fshow_body
 
-        vx = CVar id_x
+        x = id_xAt dpos
+        vx = CVar x
         fshow_body =
             let sid = getIdBaseString ti
-            in  CTaskApply (CVar idFormat) $
+            in  CTaskApply (CVar (idFormatAt dpos)) $
                     [ stringLiteralAt dpos (sid ++ " { ") ] ++
                     field_fmts ++
                     [ stringLiteralAt dpos
@@ -677,7 +692,7 @@ doSFShow dpos ti vs fields =
                         fstr = getIdBaseString fid
                     in
                         [ stringLiteralAt dpos (fstr ++ ": "),
-                          cVApply idfshow [CSelectTT ti vx (cf_name field)] ]
+                          cVApply (idfshowAt dpos) [CSelectTT ti vx (cf_name field)] ]
                 sepstr = stringLiteralAt dpos ", "
             in  intercalate [sepstr] $ map mkFieldFmt fields
 
@@ -707,7 +722,7 @@ doDFShow dpos enum_name type_vars original_tags tags
                     [CPCon1 enum_name tag_id
                      (CPstruct (Just True) (idPrimUnitAt dpos) [])]
                 fmt_expr =
-                    CTaskApply (CVar idFormat) [ stringLiteralAt dpos tag_str ]
+                    CTaskApply (CVar (idFormatAt dpos)) [ stringLiteralAt dpos tag_str ]
             in  CClause enum_pattern [] fmt_expr
     in
         Cinstance
@@ -733,13 +748,14 @@ doDFShow dpos union_name type_vars original_tags tags =
         mk_fshow_clause tag =
             let tag_id = getCISName tag
                 tag_str = getIdBaseString tag_id
+                x = id_xAt dpos
                 union_pattern =
-                    [CPCon1 union_name tag_id (CPVar id_x)]
+                    [CPCon1 union_name tag_id (CPVar x)]
                 -- XXX if the associated value is void/unit then don't display?
                 fmt_expr =
-                    CTaskApply (CVar idFormat)
+                    CTaskApply (CVar (idFormatAt dpos))
                         [ stringLiteralAt dpos ("tagged " ++ tag_str ++ " "),
-                          cVApply idfshow [CVar id_x] ]
+                          cVApply (idfshowAt dpos) [CVar x] ]
             in  CClause union_pattern [] fmt_expr
     in
         Cinstance
@@ -769,10 +785,10 @@ doDBounded dpos i vs ocs cs =
         lastEmpty = (null . cos_arg_types) (lastOrErr "doDBounded" ocs)
         minBVal = if firstEmpty
                   then (CCon (getCISName (headOrErr "doDBounded" cs)) [])
-                  else (CCon1 i (getCISName (headOrErr "doDBounded" cs)) (CVar idMinBound))
+                  else (CCon1 i (getCISName (headOrErr "doDBounded" cs)) (CVar (idMinBoundAt dpos)))
         maxBVal = if lastEmpty
                   then (CCon (getCISName (lastOrErr "doDBounded" cs)) [])
-                  else (CCon1 i (getCISName (lastOrErr "doDBounded" cs)) (CVar idMaxBound))
+                  else (CCon1 i (getCISName (lastOrErr "doDBounded" cs)) (CVar (idMaxBoundAt dpos)))
         minB = CLValueSign (CDef (idMinBoundNQ dpos) (CQType [] aty) [CClause [] [] minBVal]) []
         maxB = CLValueSign (CDef (idMaxBoundNQ dpos) (CQType [] aty) [CClause [] [] maxBVal]) []
 
@@ -780,8 +796,8 @@ doDDefaultValue :: Position -> Id -> [Type] -> COSummands -> CSummands -> CDefn
 doDDefaultValue dpos i vs ocs (cs : _) = Cinstance (CQType ctx (TAp (cTCon idDefaultValue) ty)) [def]
   where ctx   = [ CPred (CTypeclass idDefaultValue) [getRes (cis_arg_type cs)] ]
         ty    = cTApplys (cTCon i) vs
-        body  = CCon1 i (getCISName cs) (CVar id_defaultValue)
-        def   = CLValueSign (CDef id_defaultValueNQ (CQType [] ty) [CClause [] [] body]) []
+        body  = CCon1 i (getCISName cs) (CVar (id_defaultValueAt dpos))
+        def   = CLValueSign (CDef (id_defaultValueNQ dpos) (CQType [] ty) [CClause [] [] body]) []
 doDDefaultValue dpos i vs ocs [] = internalError ("Data type has no constructors: " ++ ppReadable (dpos, i, vs))
 
 doDGeneric :: SymTab -> Id -> Position -> Id -> [Type] -> COSummands -> Either EMsg [CDefn]
@@ -797,8 +813,8 @@ doSBounded :: Position -> Id -> [Type] -> CFields -> CDefn
 doSBounded dpos i vs fs = Cinstance (CQType ctx (TAp (cTCon idBounded) aty)) [maxB, minB]
   where aty = cTApplys (cTCon i) vs
         ctx = map (\ (CField {cf_type = CQType _ t}) -> CPred (CTypeclass idBounded) [t]) fs
-        minB = mmDef (idMinBoundNQ dpos) idMinBound
-        maxB = mmDef (idMaxBoundNQ dpos) idMaxBound
+        minB = mmDef (idMinBoundNQ dpos) (idMinBoundAt dpos)
+        maxB = mmDef (idMaxBoundNQ dpos) (idMaxBoundAt dpos)
         mmDef md mv =
             let mfs = [ (cf_name f, CVar mv) | f <- fs ]
                 str = CStruct (Just True) i mfs
@@ -808,8 +824,8 @@ doSDefaultValue :: Position -> Id -> [Type] -> CFields -> CDefn
 doSDefaultValue dpos i vs fs = Cinstance (CQType ctx (TAp (cTCon idDefaultValue) ty)) [def]
   where ctx = map (\ (CField {cf_type = CQType _ t}) -> CPred (CTypeclass idDefaultValue) [t]) fs
         ty  = cTApplys (cTCon i) vs
-        str = CStruct (Just True) i [ (cf_name f, CVar id_defaultValue) | f <- fs ]
-        def = CLValueSign (CDef id_defaultValueNQ (CQType [] ty) [CClause [] [] str]) []
+        str = CStruct (Just True) i [ (cf_name f, CVar (id_defaultValueAt dpos)) | f <- fs ]
+        def = CLValueSign (CDef (id_defaultValueNQ dpos) (CQType [] ty) [CClause [] [] str]) []
 
 doSGeneric :: SymTab -> Id -> Position -> Id -> [Type] -> CFields -> Either EMsg [CDefn]
 doSGeneric r packageid dpos i vs fs = mkGenericInstance r packageid dpos i vs False
@@ -878,38 +894,42 @@ mkGenericInstance r packageid dpos i vs isData summands =
                      else TAp (cTCon idConc) ty)]
                 | (j, fn, fty@(CQType _ ty)) <- zip3 [0..] (fieldNames mfns dpos) ftys]]
             | (k, (cn, mfns, ftys)) <- zip [0..] summands]]
-        from = CLValue idFromNQ
+        x = id_xAt dpos
+        meta = idMetaAt dpos
+        conc = idConcAt dpos
+        concPoly = idConcPolyAt dpos
+        from = CLValue (idFromNQ dpos)
           [CClause [if isData
-                    then CPCon1 i cn (CPVar id_x)
-                    else CPVar id_x] [] $
-           CCon idMeta
+                    then CPCon1 i cn (CPVar x)
+                    else CPVar x] [] $
+           CCon meta
             [mkEitherTree dpos k (length summands) $
-             CCon idMeta
+             CCon meta
               [mkTuple dpos
-               [CCon idMeta
+               [CCon meta
                 [if fieldHigherRank fty
-                 then CCon idConcPoly
+                 then CCon concPoly
                   [CStruct (Just True)
                     (genericRepWrapName dpos i isData cn fn)
-                    [(idPolyWrapField, CSelect (CVar id_x) fn)]]
-                 else CCon idConc [if isJust mfns || length ftys > 1
-                                   then CSelect (CVar id_x) fn
-                                   else CVar id_x]]
+                    [(idPolyWrapFieldAt dpos, CSelect (CVar x) fn)]]
+                 else CCon conc [if isJust mfns || length ftys > 1
+                                 then CSelect (CVar x) fn
+                                 else CVar x]]
                | (fn, fty) <- zip (fieldNames mfns dpos) ftys]]]
           | (k, (cn, mfns, ftys)) <- zip [0..] summands] []
-        to = CLValue idToNQ
+        to = CLValue (idToNQ dpos)
           [CClause
-           [CPCon idMeta
+           [CPCon meta
             [pMkEitherTree dpos k (length summands) $
-             CPCon idMeta
+             CPCon meta
               [pMkTuple dpos
-               [CPCon idMeta
-                [CPCon (if fieldHigherRank fty then idConcPoly else idConc)
+               [CPCon meta
+                [CPCon (if fieldHigherRank fty then concPoly else conc)
                  [CPVar $ mkId dpos $ mkFString $ "a" ++ show (j :: Int)]]
                | (j, fty) <- zip [1..] ftys]]]] [] $
             let args = [
                   if fieldHigherRank fty
-                  then CSelect (CVar $ mkId dpos $ mkFString $ "a" ++ show j) idPolyWrapField
+                  then CSelect (CVar $ mkId dpos $ mkFString $ "a" ++ show j) (idPolyWrapFieldAt dpos)
                   else CVar $ mkId dpos $ mkFString $ "a" ++ show (j :: Int)
                   | (j, fty) <- zip [1..] ftys]
             in case mfns of
@@ -940,17 +960,19 @@ mkGenericRepWrap r pos tid isData cid fid ty_vars fty =
    -- for the wrapper, since the ConcPoly instances call to these through the evaluator primitives
    Right [
       Cinstance (CQType [] (TAp (cTCon idClsUninitialized) (cTApplys (cTCon i) ty_vars)))
-        [CLValue idMakeUninitializedNQ
-          [CClause [CPVar id_x, CPVar id_y] []
-            (CStruct (Just True) i [(idPolyWrapField, CApply (CVar idPrimUninitialized) [CVar id_x, CVar id_y])])] []],
+        [CLValue (idMakeUninitializedNQ pos)
+          [CClause [CPVar x, CPVar y] []
+            (CStruct (Just True) i [(idPolyWrapFieldAt pos, CApply (CVar (idPrimUninitializedAt pos)) [CVar x, CVar y])])] []],
       Cinstance (CQType [] (TAp (cTCon idUndefined) (cTApplys (cTCon i) ty_vars)))
-        [CLValue idMakeUndefinedNQ
-          [CClause [CPVar id_x, CPVar id_y] []
-            (CStruct (Just True) i [(idPolyWrapField, CApply (CVar idBuildUndef) [CVar id_x, CVar id_y])])] []]]]
+        [CLValue (idMakeUndefinedNQ pos)
+          [CClause [CPVar x, CPVar y] []
+            (CStruct (Just True) i [(idPolyWrapFieldAt pos, CApply (CVar (idBuildUndefAt pos)) [CVar x, CVar y])])] []]]]
   where i = genericRepWrapName pos tid isData cid fid
+        x = id_xAt pos
+        y = id_yAt pos
         vs = map (getTyVarId . head . tv) ty_vars
         fields =
-          [CField {cf_name = idPolyWrapField,
+          [CField {cf_name = idPolyWrapFieldAt pos,
                    cf_pragmas = Nothing,
                    cf_type = fty,
                    cf_default = [],
@@ -974,16 +996,16 @@ isCTyVar (CQType _ t) = isTyVar t
 
 -- -------------------------
 
-eNot :: CExpr -> CExpr
-eNot e = cVApply idNot [e]
-eAnd :: CExpr -> CExpr -> CExpr
-eAnd e1 e2 = cVApply idAnd [e1, e2]
-eConcat :: CExpr -> CExpr -> CExpr
-eConcat e1 e2 = cVApply idPrimConcat [e1, e2]
+eNot :: Position -> CExpr -> CExpr
+eNot pos e = cVApply (idNotAt pos) [e]
+eAnd :: Position -> CExpr -> CExpr -> CExpr
+eAnd pos e1 e2 = cVApply (idAndAt pos) [e1, e2]
+eConcat :: Position -> CExpr -> CExpr -> CExpr
+eConcat pos e1 e2 = cVApply (idPrimConcatAt pos) [e1, e2]
 
-eTrue, eFalse :: CExpr
-eTrue = CCon idTrue []
-eFalse = CCon idFalse []
+eTrue, eFalse :: Position -> CExpr
+eTrue pos = CCon (idTrueAt pos) []
+eFalse pos = CCon (idFalseAt pos) []
 
 monoDef :: Id -> CExpr -> CExpr -> CExpr
 monoDef v b e = CApply (CLam (Right v) e) [b]
@@ -1010,16 +1032,16 @@ idMaxBoundNQ :: Position -> Id
 idMaxBoundNQ pos = setIdPosition pos (unQualId idMaxBound)
 idMinBoundNQ :: Position -> Id
 idMinBoundNQ pos = setIdPosition pos (unQualId idMinBound)
-id_defaultValueNQ :: Id
-id_defaultValueNQ = unQualId id_defaultValue
-idMakeUndefinedNQ :: Id
-idMakeUndefinedNQ = unQualId idMakeUndef
-idMakeUninitializedNQ :: Id
-idMakeUninitializedNQ = unQualId idPrimMakeUninitialized
-idFromNQ :: Id
-idFromNQ = unQualId idFrom
-idToNQ :: Id
-idToNQ = unQualId idTo
+id_defaultValueNQ :: Position -> Id
+id_defaultValueNQ pos = setIdPosition pos (unQualId id_defaultValue)
+idMakeUndefinedNQ :: Position -> Id
+idMakeUndefinedNQ pos = setIdPosition pos (unQualId idMakeUndef)
+idMakeUninitializedNQ :: Position -> Id
+idMakeUninitializedNQ pos = setIdPosition pos (unQualId idPrimMakeUninitialized)
+idFromNQ :: Position -> Id
+idFromNQ pos = setIdPosition pos (unQualId idFrom)
+idToNQ :: Position -> Id
+idToNQ pos = setIdPosition pos (unQualId idTo)
 
 ----
 
@@ -1103,5 +1125,50 @@ getViaTC _ = Nothing
 
 getViaDerivs :: [CDeriving] -> [(CTypeclass, Id)]
 getViaDerivs = mapMaybe getViaTC
+
+-- -------------------------
+
+-- | The instances that the deriving clauses in a package ask for, as
+-- (qualified class, qualified type name, position of the class in the
+-- clause).  A stock class is the one 'derive' makes an instance of.
+-- Classes added by 'addAutoDerivs' are not included.
+derivedInstances :: SymTab -> Id -> [CDefn] -> [(Id, Id, Position)]
+derivedInstances r packageid ds =
+    [ (cls, qualId packageid (iKName ik), getPosition ci)
+    | (ik, derivs) <- mapMaybe declDerivs ds
+    , (ci, cls) <- [ (ci, cls) | CTypeclass ci <- getStockDerivs derivs
+                               , Just cls <- [find (qualEq ci) stockClasses] ] ++
+                   [ (ci, qualClassId r ci) | (CTypeclass ci, _) <- getViaDerivs derivs ] ]
+  where declDerivs d@(Cdata {}) = Just (cd_name d, cd_derivings d)
+        declDerivs (Cstruct _ _ ik _ _ derivs) = Just (ik, derivs)
+        declDerivs _ = Nothing
+        stockClasses = [idEq, idBits, idBounded, idDefaultValue, idFShow, idGeneric]
+
+qualClassId :: SymTab -> Id -> Id
+qualClassId r i = case findSClass r (CTypeclass i) of
+                    Just c -> typeclassId (name c)
+                    Nothing -> i
+
+qualTypeId :: SymTab -> Id -> Id
+qualTypeId r i = case findType r i of
+                   Just (TypeInfo { ti_qual_id = Just qi }) -> qi
+                   _ -> i
+
+-- | If the instance with this head was created by a deriving clause
+-- (see 'derivedInstances'), add a note to each error saying so, which
+-- points at the class in that clause (unless the error is already
+-- reported at that position).  The generated code has no source
+-- positions of its own, so without the note an error in it can show up
+-- with an unknown position and no hint of where it came from.
+addDerivedInstanceNote :: SymTab -> [(Id, Id, Position)] -> CType -> [EMsg] -> [EMsg]
+addDerivedInstanceNote r derived inst_head emsgs = fromMaybe emsgs $ do
+    (TCon (TyCon cls _ _), arg : _) <- Just (splitTAp inst_head)
+    (TCon (TyCon ty _ _), _) <- Just (splitTAp arg)
+    let cls' = qualClassId r cls
+        ty' = qualTypeId r ty
+    (_, _, pos) <- find (\ (c, t, _) -> c == cls' && t == ty') derived
+    let mpos p = if p == pos then Nothing else Just pos
+    return [ (p, EInDerivedInstance (pfpString cls) (pfpString ty) (mpos p) e)
+           | (p, e) <- emsgs ]
 
 -- -------------------------

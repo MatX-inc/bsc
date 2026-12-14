@@ -2,7 +2,7 @@ module SystemCWrapper (checkSystemCIfc, wrapSystemC) where
 
 import Flags(Flags(..), verbose)
 import Error(internalError, ErrMsg(..), ErrorHandle, bsError)
-import Position(noPosition)
+import Position(getPosition)
 import Id(getIdBaseString, getIdString, isRdyId, dropReadyPrefixId)
 import Pragma(isAlwaysRdy, isEnWhenRdy)
 import FileNameUtil(mkCxxName, mkHName)
@@ -32,7 +32,7 @@ checkSystemCIfc errh flags sim_system = do
         pps = sp_pps top_pkg
     let pathinfo@(VPathInfo paths) = sp_pathinfo top_pkg
         path_desc = ppReadable pathinfo
-        path_err = (noPosition,ESystemCWrapperComboPaths path_desc)
+        path_err = (getPosition (ssys_top sim_system),ESystemCWrapperComboPaths path_desc)
     when (not (null paths)) $ bsError errh [path_err]
     let isBad m@(AIDef {})         = not (null (aIfaceArgs m))
         isBad m@(AIActionValue {}) = -- we allow ActionValue methods only
@@ -44,7 +44,7 @@ checkSystemCIfc errh flags sim_system = do
                       | m <- sp_interface top_pkg
                       , isBad m
                       ]
-        method_err = (noPosition,ESystemCWrapperInvalidMethods bad_methods)
+        method_err = (getPosition (ssys_top sim_system),ESystemCWrapperInvalidMethods bad_methods)
     when (not (null bad_methods)) $ bsError errh [method_err]
     let is_value_method m d@(AIDef {})         = (aif_name d) == m
         is_value_method m d@(AIActionValue {}) = (aif_name d) == m
@@ -65,7 +65,7 @@ checkSystemCIfc errh flags sim_system = do
                ([],_)  -> (mname, mdoc)
                (_,_)   -> (mname, rdoc <+> (text "and") <+> mdoc)
         rbms_desc = map describe rbms
-        rbm_err = (noPosition,ESystemCWrapperRuleBeforeMethod rbms_desc)
+        rbm_err = (getPosition (ssys_top sim_system),ESystemCWrapperRuleBeforeMethod rbms_desc)
     when (not (null rbms)) $ bsError errh [rbm_err]
 
 wrapSystemC:: Flags -> SimSystem -> IO [(String,String)]
