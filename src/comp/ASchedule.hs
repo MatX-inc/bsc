@@ -8,9 +8,9 @@ module ASchedule(
 
                  -- elements of AScheduleInfo
                  MethodUsesMap, MethodUsers, MethodId(..), UniqueUse(..),
-                 RAT,
-                 ExclusiveRulesDB(..),
-                 areRulesExclusive
+                 RAT(..), PortAlloc(..), MuxArb(..),
+                 RuleDisjointDB(..),
+                 areRulesDisjoint
                  ) where
 
 #if defined(__GLASGOW_HASKELL__) && (__GLASGOW_HASKELL__ >= 804)
@@ -73,7 +73,7 @@ import AUses(-- re-exported interface
 import Wires(WireProps(..), ClockDomain(..))
 import APaths(PathUrgencyPairs, PathNode)
 import AScheduleInfo
-import RSchedule(rSchedule, RAT)
+import RSchedule(rSchedule, RAT(..), PortAlloc(..), MuxArb(..), resolveRatMuxArb)
 import DisjointTest(DisjointTestState, initDisjointTestState,
                     checkDisjointExprWithCtx,
                     RuleDisjointTest, genDisjointSet)
@@ -417,7 +417,7 @@ data SState = SState {
                 sm_method_uses_map      :: Maybe MethodUsesMap,
                 sm_rule_uses_map        :: Maybe RuleUsesMap,
                 sm_resource_alloc_table :: Maybe RAT,
-                sm_exclusive_rules_db   :: Maybe ExclusiveRulesDB,
+                sm_rule_disjoint_db     :: Maybe RuleDisjointDB,
                 sm_sched_order          :: Maybe [SchedNode],
                 sm_schedule             :: Maybe ASchedule,
                 sm_sched_graph          :: Maybe [(SchedNode, [SchedNode])],
@@ -431,7 +431,7 @@ initSState = SState {
                sm_method_uses_map      = Nothing,
                sm_rule_uses_map        = Nothing,
                sm_resource_alloc_table = Nothing,
-               sm_exclusive_rules_db   = Nothing,
+               sm_rule_disjoint_db     = Nothing,
                sm_sched_order          = Nothing,
                sm_schedule             = Nothing,
                sm_sched_graph          = Nothing,
@@ -945,7 +945,7 @@ aSchedule_step1 errh flags prefix pps amod = do
 
   do s <- get
      let rrdb1 = tr "ruleRelationDB" $
-                 mkRuleRelationDB ruleNames rule_disjoint
+                 mkRuleRelationDB ruleNames
                      cfConflictMap0 scConflictMap0
                      [] [] scConflictEdgesSP []
      put (s { sm_rule_relation_db = Just rrdb1 })
@@ -1061,7 +1061,7 @@ aSchedule_step1 errh flags prefix pps amod = do
 
   do s <- get
      let rrdb2 = tr "ruleRelationDB" $
-                 mkRuleRelationDB ruleNames rule_disjoint
+                 mkRuleRelationDB ruleNames
                      cfConflictMap0 scConflictMap0
                      resDrops' [] scConflictEdgesSP []
      put (s { sm_rule_relation_db = Just rrdb2 })
@@ -1328,7 +1328,7 @@ aSchedule_step2 errh flags prefix pps urgency_pairs amod ( scConflictMap0
 
   do s <- get
      let rrdb3 = tr "ruleRelationDB" $
-                 mkRuleRelationDB ruleNames rule_disjoint
+                 mkRuleRelationDB ruleNames
                      cfConflictMap0 scConflictMap0
                      resDrops' cycleDrops scConflictEdgesSP []
      put (s { sm_rule_relation_db = Just rrdb3 })
@@ -1345,9 +1345,14 @@ aSchedule_step2 errh flags prefix pps urgency_pairs amod ( scConflictMap0
               cfConflictMapFinal scConflictMapFinal
               resDrops' cycleDrops scConflictEdgesSP
 
-  -- record the db in the state
+  -- record the disjoint-rules db and refine multi-use port arbitration in RAT
   s <- get
-  put (s { sm_exclusive_rules_db = Just exclusive_rules_db })
+  let rat' = case (sm_method_uses_map s, sm_resource_alloc_table s) of
+               (Just mumap, Just rat) ->
+                   Just (resolveRatMuxArb mumap (areRulesExclusive exclusive_rules_db) rat)
+               (_, mrat) -> mrat
+  put (s { sm_resource_alloc_table = rat',
+           sm_rule_disjoint_db = Just (erdbToRuleDisjointDB exclusive_rules_db) })
 
   -- ====================
   -- Compute the static TRS reference order within a cycle
@@ -1824,7 +1829,7 @@ aSchedule_step3 errh flags prefix pps amod ( scConflictMap0
   -- XXX we should be able to pass just the final cf/sc maps to this function,
   -- XXX in place of the five separate maps/lists of conflicts
   let ruleRelationDB = tr "ruleRelationDB" $
-                       mkRuleRelationDB ruleNames rule_disjoint
+                       mkRuleRelationDB ruleNames
                            cfConflictMap0 scConflictMap0
                            resDrops' cycleDrops scConflictEdgesSP
                            (arb_earliness_edges ++ arb_earliness_ffunc_edges)
@@ -1835,7 +1840,8 @@ aSchedule_step3 errh flags prefix pps amod ( scConflictMap0
 
   -- Show rule queries,
   -- if the commandline flag was used to request dump of rule relationships
-  tr "doQueries" $ convIO $ doQueries errh flags ruleNames ruleRelationDB
+  tr "doQueries" $ convIO $
+      doQueries errh flags ruleNames rule_disjoint ruleRelationDB
 
   -- ====================
   -- vSchedInfo
@@ -3946,8 +3952,21 @@ errCascadedDomainCrossing a unsynced =
   where describe m = pPrint PDReadable 0 m
 
 -- ========================================================================
--- Database of rule exclusivity (for proper muxing in later stages)
+-- Database of rule exclusivity (used within scheduling for RAT mux
+-- arbitration and static TRS two-rule verification)
 --
+
+newtype ExclusiveRulesDB =
+    ExclusiveRulesDB (M.Map ARuleId (S.Set ARuleId, S.Set ARuleId))
+
+areRulesExclusive :: ExclusiveRulesDB -> ARuleId -> ARuleId -> Bool
+areRulesExclusive (ExclusiveRulesDB exclusive_fmap) r1 r2 =
+    let (disj_set, excl_set) = M.findWithDefault (S.empty, S.empty) r1 exclusive_fmap
+    in  S.member r2 disj_set || S.member r2 excl_set
+
+erdbToRuleDisjointDB :: ExclusiveRulesDB -> RuleDisjointDB
+erdbToRuleDisjointDB (ExclusiveRulesDB exclusive_map) =
+    RuleDisjointDB (M.map fst exclusive_map)
 
 -- create a map indexed by two rules with per-pair conflict information values
 -- XXX this probably still computes disjointness for too many rules
@@ -4056,14 +4075,14 @@ mkExclusiveRulesDB transposed rule_names rule_uses_map are_disjoint are_cf cf_ma
 -- User-requested rule relationship queries
 --
 
-mkRuleRelationDB :: [ARuleId] -> (ARuleId -> ARuleId -> Bool) ->
+mkRuleRelationDB :: [ARuleId] ->
                     ConflictMap -> ConflictMap ->
                     [(ARuleId, ARuleId, [Conflicts])] ->
                     [(ARuleId, ARuleId, [Conflicts])] ->
                     [(ARuleId, ARuleId, [Conflicts])] ->
                     [(CSNode, CSNode, CSEdge)] ->
                     RuleRelationDB
-mkRuleRelationDB rule_names rule_disjoint cf_map sc_map
+mkRuleRelationDB rule_names cf_map sc_map
                  res_drops cycle_drops sched_pragma_drops arb_edges =
   let
       arb_map :: M.Map (ARuleId, ARuleId) Conflicts
@@ -4101,22 +4120,22 @@ mkRuleRelationDB rule_names rule_disjoint cf_map sc_map
                      , mPragma = get_conflict sched_pragma_drops
                      , mArb = M.lookup (rule1, rule2) arb_map
                      }
-              minfo = if (info /= defaultRuleRelationship)
-                      then (Just info)
-                      else Nothing
-          in ((rule1,rule2), rule1 `rule_disjoint` rule2, minfo)
+          in ((rule1,rule2), info)
 
       infos = [ getPairInfo r1 r2 | r1 <- rule_names, r2 <- rule_names ]
 
-  in rrdbFromList infos
+  in RuleRelationDB (M.fromList [ p | p@(_, info) <- infos,
+                                      info /= defaultRuleRelationship ])
 
-doQueries :: ErrorHandle -> Flags -> [ARuleId] -> RuleRelationDB -> IO ()
-doQueries errh flags rule_names relationDB =
+doQueries :: ErrorHandle -> Flags -> [ARuleId] -> RuleDisjointTest ->
+             RuleRelationDB -> IO ()
+doQueries errh flags rule_names rule_disjoint relationDB =
     mapM_ print_sched_infos (schedQueries flags)
     where -- print info for a pair of rules
           print_sched_info (rule1, rule2) =
-              let (disj,rri) = getRuleRelation relationDB rule1 rule2
-                  doc = printRuleRelationInfo rule1 rule2 disj rri
+              let disj = rule_disjoint rule1 rule2
+                  rri = getRuleRelation relationDB rule1 rule2
+                  doc = printRuleRelationInfo rule1 rule2 (Just disj) rri
               in  putStrLn (ppDoc doc)
           -- print info for multiple rules specified in one query flag
           print_sched_infos (rules1, rules2) =
