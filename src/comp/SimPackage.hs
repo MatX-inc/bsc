@@ -25,8 +25,6 @@ module SimPackage(
                   getSimPackageInputs,
                   getPortInfo,
 
-                  exclRulesDBToDisjRulesDB,
-
                   simPruneSubtree
                  ) where
 
