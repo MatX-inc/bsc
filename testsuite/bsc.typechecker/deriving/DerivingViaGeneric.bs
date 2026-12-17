@@ -1,0 +1,9 @@
+package DerivingViaGeneric() where
+
+data W a = W a
+
+data D n = D (Bit n)
+  deriving Generic via W
+
+struct S a = { field :: a }
+  deriving Prelude.Generic via DerivingViaGeneric.W

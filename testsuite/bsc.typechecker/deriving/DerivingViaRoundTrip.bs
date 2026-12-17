@@ -1,0 +1,23 @@
+package DerivingViaRoundTrip(sysDerivingViaRoundTrip) where
+
+import qualified DerivingViaOps
+
+-- The hidden constructor payload has no Base instance.
+data Pair = Pair (Bit 4) (Bit 4)
+  deriving (Bits)
+  deriving (DerivingViaOps.Ops via DerivingViaOps.Wrapper)
+
+instance DerivingViaOps.Base Pair where {}
+
+-- Capturing this binding would return 24 instead of 23.
+score :: DerivingViaOps.Wrapper Pair -> Bit 8
+score (DerivingViaOps.Wrapper via) = pack via + 1
+
+sysDerivingViaRoundTrip :: Module Empty
+sysDerivingViaRoundTrip = module
+  rules
+    when True ==> do
+      let x = DerivingViaOps.mix DerivingViaOps.seed (Pair 3 4)
+          y = DerivingViaOps.adjust x True
+      $display "%h %h %h" (pack x) (DerivingViaOps.score y) (pack (DerivingViaOps.same y (Pair 2 3)))
+      $finish

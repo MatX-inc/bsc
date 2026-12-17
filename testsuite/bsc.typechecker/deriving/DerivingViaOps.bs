@@ -1,0 +1,21 @@
+package DerivingViaOps where
+
+data Wrapper a = Wrapper a
+
+class Base a where {}
+
+instance Base (Wrapper a) where {}
+
+class (Base a) => Ops a where
+  seed :: a
+  mix :: a -> a -> a
+  same :: a -> a -> Bool
+  adjust :: a -> Bool -> a
+  score :: a -> Bit 8
+
+instance (Bits a 8) => Ops (Wrapper a) where
+  seed = Wrapper (unpack 0x12)
+  mix (Wrapper x) (Wrapper y) = Wrapper (unpack (pack y - pack x))
+  same (Wrapper x) (Wrapper y) = pack x == pack y
+  adjust (Wrapper x) inc = Wrapper (if inc then unpack (pack x + 1) else x)
+  score (Wrapper x) = pack x

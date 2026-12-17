@@ -1,0 +1,27 @@
+\subsubsection{SplitPorts}
+\index{SplitPorts (package)}
+\index[typeclass]{SplitPorts}
+
+The \te{SplitPorts} package provides two ways to split a value into
+ports at a synthesized module boundary.  In Bluespec Classic, a
+\te{deriving} clause selects the split for a user-defined type.
+For example, the following declaration gives \te{Point} separate
+ports for \te{x} and \te{y} while keeping \te{Point} in the interface.
+
+\begin{verbatim}
+import SplitPorts
+
+struct Point =
+  { x :: UInt 8
+  ; y :: UInt 8
+  } deriving (Bits)
+    deriving SplitPorts via ShallowSplit
+\end{verbatim}
+
+\te{ShallowSplit} uses the \te{SplitPorts} instance of each field.
+To split nested structures recursively, use
+\te{deriving SplitPorts via DeepSplit} instead.
+
+BSV has no \te{deriving via} clause.  In BSV, use the wrapper type
+\te{ShallowSplit\#(Point)} or \te{DeepSplit\#(Point)} at the interface,
+or write an explicit \te{SplitPorts} instance.

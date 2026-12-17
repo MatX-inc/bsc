@@ -1,0 +1,9 @@
+package DerivingViaBadWrappers() where
+
+data Box a = Box (Maybe a)
+data Wrong a = Different a
+data Extra a b = Extra a
+
+data T = T deriving Eq via Box
+           deriving Eq via Wrong
+           deriving Eq via Extra

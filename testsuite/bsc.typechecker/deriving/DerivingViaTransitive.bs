@@ -1,0 +1,14 @@
+package DerivingViaTransitive() where
+
+import DerivingViaNames
+
+-- Resolve the visible Ops even though its dependency also defines Ops.
+data W a = W a
+
+instance Ops (W a) where
+  op _ = True
+
+data T = T deriving Ops via W
+
+check :: Bool
+check = op T

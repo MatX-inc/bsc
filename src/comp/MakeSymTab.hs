@@ -511,6 +511,8 @@ convInst errh mi r di@(Cinstance qt@(CQType _ t) ds) =
         altId (CLValueSign (CDef i qt cs) me) = CLValueSign (CDef (mkUId i) qt cs) me
         altId _ = internalError "MakeSymTab.convInst altId"
         mkf d = (i, CVar (mkUId i)) where i = getLName d
+        -- A superclass field of a qualified-only class needs its qualifier too.
+        qualifiedOnly = (name <$> findSClass r (CTypeclass (unQualId c))) /= Just (name cls)
         sds = {-trace (ppReadable supsi)-} supsi
           where sups = super cls
                 -- keep the position of the subclass contexts around
@@ -533,7 +535,7 @@ convInst errh mi r di@(Cinstance qt@(CQType _ t) ds) =
                         let tc = fromJustOrErr "convInst bnd: leftCon" (leftCon t)
                             ts = tyConArgs t
                             cqt = CQType [CPred (CTypeclass tc) ts] noType
-                        in  (setIdPosition pos (unQualId tc),
+                        in  (setIdPosition pos (if qualifiedOnly then tc else unQualId tc),
                              -- XXX Lennart's comment: hacky encoding of dict
                              -- XXX "tiExpr" looks for this construction
                              CHasType (anyExprAt (getPosition di)) cqt)

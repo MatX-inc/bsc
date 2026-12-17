@@ -257,9 +257,7 @@ instance NFData IdK where
 
 data CDeriving
         = CStock [CTypeclass]
-        | CVia CTypeclass Id -- Deriving via target is captured _just_ as an Id.  Perhaps
-                             --   there is a case to permit more generic type expression
-                             --   here, but for now it doesn't seem to be the case
+        | CVia CTypeclass Id -- The wrapper is a type constructor applied to the derived type.
         deriving (Eq, Ord, Show)
 
 instance NFData CDeriving where

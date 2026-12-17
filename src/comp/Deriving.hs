@@ -66,9 +66,7 @@ import qualified Data.Set as S
 derive :: ErrorHandle -> Flags -> SymTab -> CPackage -> IO CPackage
 derive errh flags r (CPackage i exps imps impsigs fixs ds includes) =
     let all_ds = ds ++ concat [ cs | (CImpSign _ _ (CSignature _ _ _ cs)) <- impsigs ]
-        -- Create an environment, that maps IDs to definitions for *all*
-        -- top-level definitions (eg value defns, type decls, tyepeclass decls,
-        -- instance defns etc). NB we only need the typeclass decls
+        -- Imported declarations retain their qualifiers in the definitions.
         env = [ (unQualId i, d) | d <- all_ds, (Right i) <- [getName d] ]
     in  case checkEither (concatMap (doDer flags r i env) ds) of
           -- If deriving succeeded, return the updated CPackage with the extra
@@ -95,10 +93,10 @@ doDer flags r packageid xs data_decl@(Cdata {}) =
         orig_sums = cd_original_summands data_decl
         int_sums = cd_internal_summands data_decl
         derivs = cd_derivings data_decl
-        stockDerivs = addAutoDerivs flags r qual_name ty_vars (getStockDerivs derivs)
+        stockDerivs = addAutoDerivs flags r qual_name ty_vars derivs
     in Right [data_decl]
        : map (doDataDer r packageid xs qual_name ty_vars orig_sums int_sums) stockDerivs
-       ++ map (doVia xs qual_name ty_vars) (getViaDerivs derivs)
+       ++ map (doVia r packageid xs qual_name ty_vars) (getViaDerivs derivs)
 doDer flags r packageid xs struct_decl@(Cstruct _ s i ty_var_names fields derivs) =
     let unqual_name = iKName i
         qual_name = qualId packageid unqual_name
@@ -107,10 +105,10 @@ doDer flags r packageid xs struct_decl@(Cstruct _ s i ty_var_names fields derivs
                  _ -> internalError "Deriving.doDer Cstruct: findType"
         ty_var_kinds = getArgKinds kind
         ty_vars = zipWith cTVarKind ty_var_names ty_var_kinds
-        stockDerivs = addAutoDerivs flags r qual_name ty_vars (getStockDerivs derivs)
+        stockDerivs = addAutoDerivs flags r qual_name ty_vars derivs
     in Right [struct_decl]
        : map (doStructDer r packageid xs qual_name ty_vars fields) stockDerivs
-       ++ map (doVia xs qual_name ty_vars) (getViaDerivs derivs)
+       ++ map (doVia r packageid xs qual_name ty_vars) (getViaDerivs derivs)
 doDer flags r packageid xs prim_decl@(CprimType (IdKind i kind))
     -- "special" typeclasses only need to be derived for ordinary types
     | res_kind /= KStar = [Right [prim_decl]]
@@ -247,91 +245,88 @@ doStructDer _ _ _ i vs cs (CTypeclass di) =
 
 -- -------------------------
 
--- | DerivingVia can deal only with datatypes that have single
--- constructor that matches the name of the data type itself.
-viaTargetShapeOK :: [(Id, CDefn)] -> Id -> Bool
-viaTargetShapeOK xs tgt =
-    let -- an explicitly qualified target must match the qualifier of
-        -- the definition itself, not just the first unqualified hit:
-        -- a local type may shadow the imported one the user named,
-        -- and judging the wrong definition's shape would let a
-        -- multi-constructor target through (or reject a good one)
-        sameQual d = case getName d of
-                       Right n -> getIdQualString n == getIdQualString tgt
-                       Left _  -> False
-        candidates = [ d | (i, d) <- xs, i == unQualId tgt,
-                           getIdQualString tgt == "" || sameQual d ]
-    in case candidates of
-         (Cdata { cd_original_summands = [summand] } : _) ->
-             length (cos_arg_types summand) == 1 &&
-             any (qualEq tgt) (cos_names summand)
-         _ -> False
+-- The environment includes transitive and qualified-only imports. Resolve
+-- the name in scope before selecting the declaration by package.
+resolveDefn :: SymTab -> Id -> [(Id, CDefn)] -> Id -> Maybe (Id, CDefn)
+resolveDefn r packageid xs i =
+    case findType r i of
+      Just (TypeInfo (Just qi) _ _ _ _) ->
+          listToMaybe [ (qi, d) | (k, d) <- xs, k == unQualId qi,
+                                  Right n <- [getName d],
+                                  defQual n == getIdQual qi ]
+      _ -> Nothing
+  where defQual n | isUnqualId n = getIdBase packageid
+                  | otherwise    = getIdQual n
 
--- | Derive an instance of a typeclass using Deriving via mechanism
--- for a given data, and return the instance definitions.
---  packageid = id name of the package
---  xs  =  available bindings
---  i   =  qualified id of the data type
---  vs  =  argument type variables of the data type
---  di  =  the class to be derived
---  tgt =  data type via which to derive
--- The via delegation wraps arguments with (CCon tgt [x]) and unwraps
--- results with a single-arm case on (CPCon tgt [y]), so the target must
--- be a data type with exactly one constructor, named like the type,
--- taking exactly one argument.  Anything else would generate a partial
--- case whose fall-through is an unspecified value in the generated
--- hardware, with no diagnostic anywhere downstream.
-doVia :: [(Id, CDefn)] -> Id -> [Type] ->
-             (CTypeclass, Id) -> Either EMsg [CDefn]
-doVia xs _ _ (di, tgt)
-  | Just (Cclass {}) <- lookup (typeclassId di) xs
-  , not (viaTargetShapeOK xs tgt)
-  = Left (getPosition di,
-          ECannotDerive (pfpString di ++ " via " ++ pfpString tgt ++
-                         ": the via target must be a data type whose single" ++
-                         " constructor is named " ++ pfpString tgt ++
-                         " and takes a single argument"))
-doVia xs i vs (di, tgt)
-  | Just (Cclass _ _ ident (dv : args) _ _ fs) <- lookup (typeclassId di) xs
-  = let
-      -- Use tmpVar so the data type variables ids are different than typeclass ones
-      appliedData = cTApplys (cTCon i) (map cTVar $ take (length vs) tmpVarYIds)
-      appliedClass = cTApplys (cTCon $ iKName ident) $ appliedData : map cTVar args
-      ctx = [CPred di (TAp (cTCon tgt) appliedData : map cTVar args)]
-      subst' :: CType -> CType
-      subst' t'
-        | Just t <- isTyVar t'
-        , t == dv
-        = appliedData
-      subst' t = t
-      subst :: CType -> (CType, [CType])
-      subst ty = let (a, rs) = splitTAp ty
-                 in (subst' a, map subst' rs)
-      mkCDef :: CField -> CDef
-      mkCDef f =
-        let
-          CQType preds ty = cf_type f
-          tys = subst ty
-          (args', ret) = getCQArrows $ cf_type f
-          vars = zip args' tmpVarXIds
-          cvar :: (CQType, Id) -> CExpr
-          cvar (t, id)
-            | Just v <- isCTyVar t
-            , v == dv
-            = CCon tgt [cVar id]
-          cvar (_, id) = cVar id
-          fun_name = unQualId $ cf_name f
-          call = CApply (cVar fun_name) $ map cvar vars
-          body = case isCTyVar ret of
-            Just v | v == dv -> Ccase (getPosition di) call [CCaseArm (CPCon tgt [CPVar id_y]) [] (cVar id_y)]
-            _ -> call
-        in CDef fun_name (CQType preds $ uncurry cTApplys tys) [CClause (map (CPVar . snd) vars) [] body]
-      mkFun :: CField -> CDefl
-      mkFun f = CLValueSign (mkCDef f) []
-    in Right $ pure $ Cinstance (CQType ctx appliedClass) (map mkFun fs)
+-- A one-arm unwrap must be total. A named field introduces a hidden
+-- struct, so even a single-field record cannot wrap the argument directly.
+viaWrapper :: SymTab -> Id -> [(Id, CDefn)] -> Id -> Maybe Id
+viaWrapper r packageid xs tgt =
+    case resolveDefn r packageid xs tgt of
+      Just (qtgt, Cdata { cd_visible = True,
+                          cd_type_vars = [v],
+                          cd_original_summands =
+                              [COriginalSummand { cos_names = cns,
+                                                  cos_arg_types = [CQType [] t],
+                                                  cos_field_names = Nothing }] })
+        | isTyVar t == Just v
+        , any (qualEq qtgt) cns
+        -> Just qtgt
+      _ -> Nothing
 
-doVia _ _ _ (di, tgt) =
-  Left (getPosition di, ECannotDerive (pfpString di ++ " via " ++ pfpString tgt))
+-- Derive C (T xs) b by delegating to C (W (T xs)) b.
+doVia :: SymTab -> Id -> [(Id, CDefn)] -> Id -> [Type] ->
+         (CTypeclass, Id) -> Either EMsg [CDefn]
+doVia r packageid xs i vs (di, tgt) =
+    case resolveDefn r packageid xs (typeclassId di) of
+      Just (qcls, Cclass _ _ _ (dv : _) _ _ fs)
+        | Just cls <- findSClass r (CTypeclass qcls)
+        , (dtv : etvs) <- csig cls ->
+            case (viaWrapper r packageid xs tgt, unconvertedMethod dv fs) of
+              (Nothing, _) ->
+                  illegal (": the via target must be a data type with one" ++
+                           " type parameter and one visible constructor," ++
+                           " named like the type, whose only argument is" ++
+                           " the parameter, with no field name")
+              (Just qtgt, _) | qtgt == i ->
+                  illegal ": a type cannot be derived via itself"
+              _ | tv_kind dtv /= KStar ->
+                  illegal ": the first class parameter must have kind *"
+              (_, Just m) ->
+                  illegal (": cannot delegate method " ++ pfpString m ++
+                           ", the class parameter must be a whole argument" ++
+                           " or the whole result of the method")
+              (Just qtgt, Nothing) ->
+                  Right [viaInst (setIdPosition dpos qcls)
+                                 (setIdPosition dpos qtgt)
+                                 (cTVarKind dv (tv_kind dtv)) etvs fs]
+      Just (_, CIclass {}) ->
+          illegal ": the methods of the class are not exported"
+      _ -> illegal ""
+  where
+    dpos = getPosition di
+    illegal why = Left (dpos, ECannotDerive (pfpString di ++ " via " ++
+                                             pfpString tgt ++ why))
+    viaInst :: Id -> Id -> CType -> [TyVar] -> CFields -> CDefn
+    viaInst cls w dvT etvs fs =
+        let ity = cTApplys (cTCon (setIdPosition dpos i)) vs
+            -- Keep class parameters distinct from the type parameters of T.
+            ets = zipWith (\ y v -> cTVarKind y (tv_kind v)) tmpVarYIds etvs
+            -- Disambiguate constructors with the same name in other types.
+            wrap e = CCon1 w w e
+            unwrap e = Ccase dpos e
+                             [CCaseArm { cca_pattern = CPCon1 w w (CPVar id_y),
+                                         cca_filters = [],
+                                         cca_consequent = CVar id_y }]
+            -- Leave the method signature and provisos to MakeSymTab.convInst.
+            -- An imported method needs its qualifier on both sides of the binding.
+            conv (CField { cf_name = f, cf_type = CQType _ t }) =
+                let m = setIdPosition dpos f
+                in  CLValue m [CClause [] []
+                               (mkConv unwrap wrap tmpVarXIds dvT t (CVar m))] []
+        in  Cinstance (CQType [CPred (CTypeclass cls) (TAp (cTCon w) ity : ets)]
+                              (cTApplys (cTCon cls) (ity : ets)))
+                      (map conv fs)
 
 -- -------------------------
 
@@ -971,9 +966,6 @@ isTyVar :: CType -> Maybe Id
 isTyVar (TVar tvar) = Just $ tv_name tvar
 isTyVar _ = Nothing
 
-isCTyVar :: CQType -> Maybe Id
-isCTyVar (CQType _ t) = isTyVar t
-
 -- -------------------------
 
 eNot :: CExpr -> CExpr
@@ -1033,6 +1025,22 @@ mkConv con coCon (x:xs) v (TAp (TAp (TCon (TyCon arr _ _)) a) r) | arr == idArro
                     (CApply e [mkConv coCon con xs v a (CVar x)]))
 mkConv _ _ _ v t = \ e -> e
 
+-- mkConv descends through arrows, including function arguments. Without
+-- a converted occurrence the delegated call can resolve to itself.
+unconvertedMethod :: Id -> CFields -> Maybe Id
+unconvertedMethod v fs =
+    listToMaybe [ unQualId f | CField { cf_name = f, cf_type = CQType _ t } <- fs,
+                               not (occurs t && converted t) ]
+  where
+    occurs (TVar u) = tv_name u == v
+    occurs (TAp a b) = occurs a || occurs b
+    occurs _ = False
+
+    converted (TVar _) = True
+    converted (TAp (TAp (TCon (TyCon arr _ _)) a) r)
+        | arr == idArrow noPosition = converted a && converted r
+    converted t = not (occurs t)
+
 -- generate errors for duplicate tag encodings
 duplicate_tag_encoding_errors :: Id -> [CInternalSummand] -> [EMsg]
 duplicate_tag_encoding_errors type_name [] = []
@@ -1083,14 +1091,16 @@ addAutoDeriv flags r i tvs clsId derivs =
 -- All types are automatically given instances for the typeclasses in
 -- autoderivedClasses if an explicit instance isn't provided by the user.
 -- Implement this by adding the classes to the derive list for each type.
-addAutoDerivs :: Flags -> SymTab -> Id -> [CType] -> [CTypeclass]
-                  -> [CTypeclass]
+addAutoDerivs :: Flags -> SymTab -> Id -> [CType] -> [CDeriving] -> [CTypeclass]
 addAutoDerivs flags r i tvs derivs =
-  -- trace ("autoderivedClasses for " ++ show i ++ ": " ++ ppReadable autoderivedClasses) $
-  foldr (f . setPos) derivs autoderivedClasses
-   where pos    = getIdPosition i
-         setPos clsId = setIdPosition pos (unQualId clsId)
-         f = addAutoDeriv flags r i tvs
+  foldr add (getStockDerivs derivs) autoderivedClasses
+  where
+    -- The instances requested by via clauses are not in the table yet.
+    viaClasses = S.fromList [ typeclassId (name cls)
+                            | CVia tc _ <- derivs, Just cls <- [findSClass r tc] ]
+    add clsId ds
+      | S.member clsId viaClasses = ds
+      | otherwise = addAutoDeriv flags r i tvs (setIdPosition (getIdPosition i) (unQualId clsId)) ds
 
 getStockTC :: CDeriving -> [CTypeclass]
 getStockTC (CStock tcs) = tcs
@@ -1100,7 +1110,7 @@ getStockDerivs :: [CDeriving] -> [CTypeclass]
 getStockDerivs = concatMap getStockTC
 
 getViaTC :: CDeriving -> Maybe (CTypeclass, Id)
-getViaTC (CVia tc id) = Just (tc, id)
+getViaTC (CVia tc tgt) = Just (tc, tgt)
 getViaTC _ = Nothing
 
 getViaDerivs :: [CDeriving] -> [(CTypeclass, Id)]
