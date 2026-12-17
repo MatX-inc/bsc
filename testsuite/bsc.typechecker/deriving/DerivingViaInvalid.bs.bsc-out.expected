@@ -1,0 +1,12 @@
+checking package dependencies
+compiling DerivingViaInvalid.bs
+Error: "DerivingViaInvalid.bs", line 4, column 11: (T0000)
+  Illegal deriving: Eq via W: a type cannot be derived via itself
+Error: "DerivingViaInvalid.bs", line 17, column 20: (T0000)
+  Illegal deriving: Higher via W: the first class parameter must have kind *
+Error: "DerivingViaInvalid.bs", line 18, column 20: (T0000)
+  Illegal deriving: Absent via W: cannot delegate method absent, the class
+  parameter must be a whole argument or the whole result of the method
+Error: "DerivingViaInvalid.bs", line 19, column 20: (T0000)
+  Illegal deriving: HiddenArg via W: cannot delegate method hiddenArg, the
+  class parameter must be a whole argument or the whole result of the method

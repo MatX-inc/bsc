@@ -1,0 +1,15 @@
+package DerivingViaNames(Ops(..), Wrapper(..), Secret, Imported, Abstract) where
+
+import qualified DerivingViaOps
+
+type Imported a = DerivingViaOps.Wrapper a
+
+data Wrapper a = Wrapper a | Other a
+
+data Secret a = Secret a
+
+class Abstract a where
+  hide :: a -> Bool
+
+class Ops a where
+  op :: a -> Bool

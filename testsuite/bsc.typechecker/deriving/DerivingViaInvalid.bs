@@ -1,0 +1,19 @@
+package DerivingViaInvalid() where
+
+data W a = W a
+  deriving Eq via W
+
+class Higher f where
+  higher :: f Bool -> Bool
+
+class Absent a where
+  absent :: Bool
+
+type Alias a = a
+
+class HiddenArg a where
+  hiddenArg :: Alias a -> Bool
+
+data T = T deriving Higher via W
+           deriving Absent via W
+           deriving HiddenArg via W

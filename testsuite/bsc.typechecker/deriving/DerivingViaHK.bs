@@ -1,5 +1,5 @@
 package DerivingViaHK() where
-
+-- A constructor around the argument prevents direct delegation.
 class Weird a where
   weird :: Maybe a -> Bool
 

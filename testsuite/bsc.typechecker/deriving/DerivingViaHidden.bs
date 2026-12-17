@@ -1,0 +1,10 @@
+package DerivingViaHidden() where
+
+import DerivingViaNames
+
+data W a = W a
+
+-- A transitive import also defines a single-constructor Wrapper.
+data T = T deriving Ops via Wrapper
+           deriving Ops via Secret
+           deriving Abstract via W

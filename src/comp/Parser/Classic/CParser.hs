@@ -488,7 +488,9 @@ pDataB b = l L_data ..+ pTyConIdK +.+ many pTyVarId +.+ eql b +.+ sepBy1 pSumman
                                                     cf_orig_type = Nothing,
                                                     cf_default = [],
                                                     cf_type = typ })
-                                             | (name,typ) <- fs] ids],
+                                             | (name,typ) <- fs]
+                                         -- Only stock instances apply to constructor payloads.
+                                         [d | d@(CStock _) <- ids]],
                                        foldl TAp (cTCon (iKName ctik))
                                                  (map cTVar vs))
                 getTs (constr_names, Left ts) =
@@ -533,14 +535,12 @@ pSummand' = pSummandConIds `into` \ constr_names ->
 
 pDeriving :: CParser CDeriving
 pDeriving = l L_deriving ..+
-          ( pDerivingStock
+          ( lp ..+ (pDerivingVia ||! (sepBy pTypeclass cm >>- CStock)) +.. rp
         ||! pDerivingVia)
 
-pDerivingStock :: CParser CDeriving
-pDerivingStock = lp ..+ sepBy pTypeclass cm +.. rp         >>- CStock
-
+-- Only a deriving clause gives "via" a special meaning.
 pDerivingVia :: CParser CDeriving
-pDerivingVia = pTypeclass +.+ l L_via ..+ pTyConId          >>> CVia
+pDerivingVia = pTypeclass +.+ literal (mkFString "via") ..+ pTyConId >>> CVia
 
 pDer :: CParser [CDeriving]
 pDer = many pDeriving

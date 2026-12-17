@@ -1,0 +1,31 @@
+package DerivingViaContext() where
+
+class Serialize a where
+  serialize :: (Bits a n) => a -> Bit n
+  keep :: a -> b -> a
+  select :: Bool -> a -> a
+
+data W a = W a deriving (Bits)
+
+instance Serialize (W a) where
+  serialize = pack
+  keep x _ = x
+  select _ x = x
+
+data D n = D (Bit n)
+  deriving (Bits)
+  deriving Serialize via W
+
+-- The numeric class parameter must stay distinct from the data parameter.
+class Width a n | a -> n where
+  asBits :: a -> Bit n
+
+instance (Bits a n) => Width (W a) n where
+  asBits (W x) = pack x
+
+data Extended n = Extended Bool (Bit n)
+  deriving (Bits)
+  deriving Width via W
+
+checkWidth :: Extended 7 -> Bit 8
+checkWidth = asBits

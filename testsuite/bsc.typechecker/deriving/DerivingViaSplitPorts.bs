@@ -1,0 +1,71 @@
+package DerivingViaSplitPorts where
+
+import SplitPorts
+
+-- Deriving and explicitly wrapping a method argument give the same ports.
+
+struct Bar =
+  { x :: UInt 8
+  ; y :: UInt 16
+  } deriving (Bits)
+    deriving SplitPorts via ShallowSplit
+
+-- the same fields, split by wrapping the type
+struct Baz =
+  { x :: UInt 8
+  ; y :: UInt 16
+  } deriving (Bits)
+
+-- a constructor with several arguments
+data Qux = Qux (UInt 8) (UInt 16)
+  deriving (Bits)
+  deriving SplitPorts via ShallowSplit
+
+-- Deep splitting also reaches the fields of the nested struct.
+struct Nested =
+  { point :: Baz
+  ; code :: UInt 4
+  } deriving (Bits)
+    deriving SplitPorts via DeepSplit
+
+interface Ifc =
+  putBar :: Bar -> Action
+  putBaz :: ShallowSplit Baz -> Action
+  putQux :: Qux -> Action
+  putDeep :: Nested -> Action
+  getBar :: Bit 24
+  getBaz :: Bit 24
+  getQux :: Bit 24
+  getDeep :: Bit 28
+
+{-# synthesize mkDerivingViaSplitPorts #-}
+mkDerivingViaSplitPorts :: Module Ifc
+mkDerivingViaSplitPorts = module
+  bar :: Reg Bar <- mkReg (Bar { x = 0; y = 0 })
+  baz :: Reg Baz <- mkReg (Baz { x = 0; y = 0 })
+  qux :: Reg Qux <- mkReg (Qux 0 0)
+  deep :: Reg (Bit 28) <- mkReg 0
+  interface
+    putBar b = bar := b
+    putBaz (ShallowSplit b) = baz := b
+    putQux q = qux := q
+    putDeep n = deep := pack n
+    getBar = pack bar
+    getBaz = pack baz
+    getQux = pack qux
+    getDeep = deep
+
+sysDerivingViaSplitPorts :: Module Empty
+sysDerivingViaSplitPorts = module
+  dut <- mkDerivingViaSplitPorts
+  done :: Reg Bool <- mkReg False
+  rules
+    when not done ==> do
+      dut.putBar (Bar { x = 0x12; y = 0x3456 })
+      dut.putBaz (ShallowSplit (Baz { x = 0x90; y = 0x1234 }))
+      dut.putQux (Qux 0x78 0x9012)
+      dut.putDeep (Nested { point = Baz { x = 0x56; y = 0x7890 }; code = 0x1 })
+      done := True
+    when done ==> do
+      $display "%h %h %h %h" dut.getBar dut.getBaz dut.getQux dut.getDeep
+      $finish
