@@ -31,6 +31,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Every job here, the reusable build workflows included, only reads the repo
+permissions:
+  contents: read
+
 jobs:
 
   # ------------------------------
@@ -41,7 +45,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - name: Check tabs and whitespace
         shell: bash
         run: ".github/workflows/check_whitespace.sh"
@@ -51,7 +55,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - name: Check CONFDIR
         run: |
           cd testsuite
@@ -85,7 +89,6 @@ jobs:
       ccache: false
       # push-trigger runs (inputs empty) use the committed default
       matx_verilator_mode: ${{ inputs.verilator_mode || 'ratchet' }}
-    secrets: inherit
 
   build-and-test-macos:
     strategy:
@@ -109,7 +112,6 @@ jobs:
       # No macOS verilator leg: the deployed simulator is linux-x86_64,
       # the 3-core/7GB macOS runners OOM under verilator g++, and their
       # queue starvation (observed 24h) would hold releases hostage.
-    secrets: inherit
 
   # ------------------------------
   # Tests using other recent versions of GHC, particularly newer ones,
@@ -169,7 +171,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - name: Install dependencies
         shell: bash
         run: "sudo .github/workflows/install_dependencies_doc_ubuntu.sh"
@@ -187,13 +189,13 @@ jobs:
       # therefore we provide an option without the tarfile layer.
       - name: Upload artifact
         # This artifact (PDFs inside inst.tar.gz inside artifact.zip) is for release packaging.
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: ${{ matrix.os }} build doc
           path: inst.tar.gz
       - name: Upload doc not tar
         # This artifact (PDFs inside artifact.zip) is for viewing the built documents.
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: ${{matrix.os}}-doc-not-tar
           path: inst/doc
@@ -208,7 +210,7 @@ jobs:
   #   runs-on: ${{ matrix.os }}
   #   timeout-minutes: 60
   #   steps:
-  #     - uses: actions/checkout@v6
+  #     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
   #     - name: Install dependencies
   #       shell: bash
   #       env:
@@ -231,13 +233,13 @@ jobs:
   #     # therefore we provide an option without the tarfile layer.
   #     - name: Upload artifact
   #       # This artifact (PDFs inside inst.tar.gz inside artifact.zip) is for release packaging.
-  #       uses: actions/upload-artifact@v6
+  #       uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
   #       with:
   #         name: ${{ matrix.os }} build doc
   #         path: inst.tar.gz
   #     - name: Upload doc not tar
   #       # This artifact (PDFs inside artifact.zip) is for viewing the built documents.
-  #       uses: actions/upload-artifact@v6
+  #       uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
   #       with:
   #         name: ${{matrix.os}}-doc-not-tar
   #         path: inst/doc
@@ -257,7 +259,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - name: Install dependencies
         shell: bash
         run: "sudo .github/workflows/install_dependencies_releasenotes_ubuntu.sh"
@@ -266,7 +268,7 @@ jobs:
           make install-release
           tar czf inst.tar.gz inst
       - name: Upload artifact
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: ${{ matrix.os }} releasenotes
           path: inst.tar.gz
