@@ -33,6 +33,17 @@ on:
         required: false
         default: false
         type: boolean
+      ccache:
+        # Build through ccache, restoring and saving its cache. A build
+        # whose inst.tar.gz may be published (matx-release.yml) turns
+        # this off: any job on the same ref, including the test jobs that
+        # run code from other repos, can write an Actions cache entry
+        # under any key, so a restored cache could carry planted objects
+        # or a ccache.conf into the release. Only the build job reads
+        # this; the test jobs' caches never reach inst.tar.gz.
+        required: false
+        default: true
+        type: boolean
 
 jobs:
   build-macOS:
@@ -66,6 +77,7 @@ jobs:
       # in the key so that a new cache file is generated after every build,
       # and have the restore-key use the most recent.
       - name: CCache cache files
+        if: inputs.ccache
         uses: actions/cache@v5
         with:
           path: ${{ GITHUB.WORKSPACE }}/ccache
@@ -76,8 +88,12 @@ jobs:
         env:
           CCACHE_DIR: ${{ GITHUB.WORKSPACE }}/ccache
         run: |
-          ccache --zero-stats --max-size 250M
-          export PATH=$(brew --prefix)/opt/ccache/libexec:$PATH
+          if [ "${{ inputs.ccache }}" = true ]; then
+              ccache --zero-stats --max-size 250M
+              export PATH=$(brew --prefix)/opt/ccache/libexec:$PATH
+          else
+              export CCACHE_DISABLE=1
+          fi
 
           # Hack: Remove incompatible TCL header that something has installed
           # in /usr/local/include in the GitHub CI image. This dir is at the
@@ -111,6 +127,7 @@ jobs:
 
           tar czf inst.tar.gz inst
       - name: CCache stats
+        if: inputs.ccache
         env:
           CCACHE_DIR: ${{ GITHUB.WORKSPACE }}/ccache
         run: ccache --show-stats

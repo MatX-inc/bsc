@@ -80,6 +80,9 @@ jobs:
       hls_version: ${{ (inputs.ghc_version || '9.6.7') == '9.6.7' && '2.13.0.0' || '' }}
       timeout_override: ${{ matrix.timeout_override }}
       bluehs: true
+      # matx-prerelease publishes this build's inst.tar.gz, so it must
+      # not restore a compiler cache that other jobs can write
+      ccache: false
       # push-trigger runs (inputs empty) use the committed default
       matx_verilator_mode: ${{ inputs.verilator_mode || 'ratchet' }}
     secrets: inherit
@@ -99,6 +102,9 @@ jobs:
       hls_version: ${{ (inputs.ghc_version || '9.6.7') == '9.6.7' && '2.13.0.0' || '' }}
       timeout_override: ${{ matrix.timeout_override }}
       bluehs: true
+      # matx-prerelease publishes this build's inst.tar.gz, so it must
+      # not restore a compiler cache that other jobs can write
+      ccache: false
       brew_update: ${{ matrix.brew_update }}
       # No macOS verilator leg: the deployed simulator is linux-x86_64,
       # the 3-core/7GB macOS runners OOM under verilator g++, and their
