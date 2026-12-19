@@ -565,9 +565,11 @@ jobs:
           path: fragments
 
       - name: Judge against manifests
+        env:
+          MATX_VERILATOR_MODE: ${{ inputs.matx_verilator_mode }}
         run: |
           ./testsuite/scripts/ci-vsim-verdict.sh judge \
-              "${{ inputs.matx_verilator_mode }}" \
+              "$MATX_VERILATOR_MODE" \
               testsuite/ci-manifests/verilator fragments testsuite
 
   test-toooba-ubuntu:
