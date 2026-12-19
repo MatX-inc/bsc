@@ -136,7 +136,6 @@ jobs:
   #     os: ubuntu-24.04
   #     ghc_version: ${{ matrix.ghc.version }}
   #     hls_version: ${{ matrix.ghc.hls }}
-  #   secrets: inherit
 
   # build-and-test-ghc-macos:
   #   strategy:
@@ -157,7 +156,6 @@ jobs:
   #     os: macos-15
   #     ghc_version: ${{ matrix.ghc.version }}
   #     hls_version: ${{ matrix.ghc.hls }}
-  #   secrets: inherit
 
   # ------------------------------
   # Test the building of documentation
