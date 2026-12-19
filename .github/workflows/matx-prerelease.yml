@@ -24,7 +24,20 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      actions: read
+      checks: read
+      attestations: read
     steps:
+      # A dispatch runs the copy of this file on the dispatched ref, and
+      # only main's copy is kept up to date with the checks below
+      - name: Check this was dispatched from main
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "Dispatched from ${GITHUB_REF}; dispatch matx-prerelease from main" >&2
+            exit 1
+          fi
+
       - name: Check the run built this repo and succeeded
         env:
           GH_TOKEN: ${{ github.token }}
@@ -37,6 +50,17 @@ jobs:
           workflow=$(jq -r .name <<<"$run")
           if [ "$workflow" != "matx-release" ]; then
             echo "Run ${RUN_ID} is a '${workflow}' run, not matx-release" >&2
+            exit 1
+          fi
+          # A workflow's name is whatever its file says, so also check which
+          # file ran, from which repo, and on what event
+          path=$(jq -r .path <<<"$run")
+          head_repo=$(jq -r .head_repository.full_name <<<"$run")
+          event=$(jq -r .event <<<"$run")
+          if [ "$path" != ".github/workflows/matx-release.yml" ] \
+             || [ "$head_repo" != "$GITHUB_REPOSITORY" ] \
+             || { [ "$event" != push ] && [ "$event" != workflow_dispatch ]; }; then
+            echo "Run ${RUN_ID} ran ${path} from ${head_repo} on ${event}, not this repo's matx-release.yml on a push or dispatch" >&2
             exit 1
           fi
           if [ "$conclusion" != "success" ]; then
@@ -80,19 +104,105 @@ jobs:
           echo "GHC=${ghc}" >> "$GITHUB_ENV"
 
       - name: Download Ubuntu build artifact
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
         with:
           name: ${{ env.UBUNTU_ARTIFACT }}
           run-id: ${{ inputs.run_id }}
           github-token: ${{ github.token }}
           path: linux-x86_64
       - name: Download macOS build artifact
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
         with:
           name: ${{ env.MACOS_ARTIFACT }}
           run-id: ${{ inputs.run_id }}
           github-token: ${{ github.token }}
           path: darwin-aarch64
+
+      # Any job in the run can replace an artifact, so publish a tarball only
+      # if it has the digest that its build job recorded right after making it
+      - name: Check each tarball is the one its build job made
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # A re-run attempt copies the jobs it doesn't run under new ids and
+          # without their annotations, so look at the build job of every attempt
+          jobs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/jobs?filter=all" --paginate --jq '.jobs[] | "\(.id) \(.name)"')
+          for pair in "ubuntu-22.04:linux-x86_64" "macos-15:darwin-aarch64"; do
+            os=${pair%%:*}
+            dir=${pair#*:}
+            digests=""
+            while read -r id name; do
+              case "$name" in
+                *" / Build: ${os} ghc-${GHC}")
+                  notes=$(gh api "repos/${GITHUB_REPOSITORY}/check-runs/${id}/annotations" --paginate \
+                          --jq '.[] | select(.annotation_level == "notice" and .title == "inst.tar.gz digest") | .message' </dev/null)
+                  if [ "$(grep -c . <<<"$notes")" -gt 1 ]; then
+                    echo "Build job ${id} has more than one 'inst.tar.gz digest' notice: ${notes}" >&2
+                    exit 1
+                  fi
+                  if [ -n "$notes" ]; then
+                    digests="${digests}${notes}"$'\n'
+                  fi ;;
+              esac
+            done <<<"$jobs"
+            if [ -z "$digests" ]; then
+              echo "No '... / Build: ${os} ghc-${GHC}' job in run ${RUN_ID} has an 'inst.tar.gz digest' notice" >&2
+              exit 1
+            fi
+            have="sha256:$(sha256sum "${dir}/inst.tar.gz" | cut -d ' ' -f 1)"
+            if ! grep -qxF "$have" <<<"$digests"; then
+              echo "The ${os} inst.tar.gz is ${have}, but its build job made: ${digests}" >&2
+              exit 1
+            fi
+            echo "The ${os} inst.tar.gz is the one its build job made: ${have}"
+          done
+
+      # A digest notice is an annotation, and a job's token may be able to
+      # annotate other jobs; an attestation needs an OIDC token, which only
+      # the build jobs can mint
+      - name: Check each tarball was attested by its build job in this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! [[ $RUN_ID =~ ^[0-9]+$ ]]; then
+            echo "Run ID '${RUN_ID}' is not a number" >&2
+            exit 1
+          fi
+          want_config="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/matx-release.yml@"
+          want_run="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/attempts/"
+          for pair in "linux-x86_64:build-and-test-ubuntu.yml" "darwin-aarch64:build-and-test-macos.yml"; do
+            dir=${pair%%:*}
+            signer=${pair#*:}
+            if ! found=$(gh attestation verify "${dir}/inst.tar.gz" \
+                             --repo "$GITHUB_REPOSITORY" \
+                             --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/${signer}" \
+                             --source-digest "$HEAD_SHA" \
+                             --deny-self-hosted-runners \
+                             --format json \
+                             --jq '.[].verificationResult.signature.certificate | "\(.buildConfigURI) \(.runInvocationURI)"'); then
+              echo "No attestation of the ${dir} inst.tar.gz verifies as signed by ${signer} at ${HEAD_SHA}" >&2
+              exit 1
+            fi
+            ok=""
+            while read -r config run; do
+              attempt=${run#"$want_run"}
+              if [ "${config#"$want_config"}" != "$config" ] && [ "$attempt" != "$run" ] \
+                 && [[ $attempt =~ ^[0-9]+$ ]]; then
+                ok=$run
+              fi
+            done <<<"$found"
+            if [ -z "$ok" ]; then
+              echo "The ${dir} inst.tar.gz has attestations from ${signer}, but none from matx-release run ${RUN_ID}: ${found}" >&2
+              exit 1
+            fi
+            echo "The ${dir} inst.tar.gz was attested by ${signer} in ${ok}"
+          done
 
       - name: Create pre-release
         env:
