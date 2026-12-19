@@ -27,6 +27,16 @@ jobs:
       actions: read
       checks: read
     steps:
+      # A dispatch runs the copy of this file on the dispatched ref, and
+      # only main's copy is kept up to date with the checks below
+      - name: Check this was dispatched from main
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "Dispatched from ${GITHUB_REF}; dispatch matx-prerelease from main" >&2
+            exit 1
+          fi
+
       - name: Check the run built this repo and succeeded
         env:
           GH_TOKEN: ${{ github.token }}
