@@ -26,6 +26,7 @@ jobs:
       contents: write
       actions: read
       checks: read
+      attestations: read
     steps:
       # A dispatch runs the copy of this file on the dispatched ref, and
       # only main's copy is kept up to date with the checks below
@@ -157,6 +158,50 @@ jobs:
               exit 1
             fi
             echo "The ${os} inst.tar.gz is the one its build job made: ${have}"
+          done
+
+      # A digest notice is an annotation, and a job's token may be able to
+      # annotate other jobs; an attestation needs an OIDC token, which only
+      # the build jobs can mint
+      - name: Check each tarball was attested by its build job in this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! [[ $RUN_ID =~ ^[0-9]+$ ]]; then
+            echo "Run ID '${RUN_ID}' is not a number" >&2
+            exit 1
+          fi
+          want_config="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/matx-release.yml@"
+          want_run="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/attempts/"
+          for pair in "linux-x86_64:build-and-test-ubuntu.yml" "darwin-aarch64:build-and-test-macos.yml"; do
+            dir=${pair%%:*}
+            signer=${pair#*:}
+            if ! found=$(gh attestation verify "${dir}/inst.tar.gz" \
+                             --repo "$GITHUB_REPOSITORY" \
+                             --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/${signer}" \
+                             --source-digest "$HEAD_SHA" \
+                             --deny-self-hosted-runners \
+                             --format json \
+                             --jq '.[].verificationResult.signature.certificate | "\(.buildConfigURI) \(.runInvocationURI)"'); then
+              echo "No attestation of the ${dir} inst.tar.gz verifies as signed by ${signer} at ${HEAD_SHA}" >&2
+              exit 1
+            fi
+            ok=""
+            while read -r config run; do
+              attempt=${run#"$want_run"}
+              if [ "${config#"$want_config"}" != "$config" ] && [ "$attempt" != "$run" ] \
+                 && [[ $attempt =~ ^[0-9]+$ ]]; then
+                ok=$run
+              fi
+            done <<<"$found"
+            if [ -z "$ok" ]; then
+              echo "The ${dir} inst.tar.gz has attestations from ${signer}, but none from matx-release run ${RUN_ID}: ${found}" >&2
+              exit 1
+            fi
+            echo "The ${dir} inst.tar.gz was attested by ${signer} in ${ok}"
           done
 
       - name: Create pre-release
