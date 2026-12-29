@@ -56,14 +56,16 @@ import Control.Monad(when)
 import Control.Monad.Except(ExceptT, runExceptT, throwError, catchError)
 import Control.Monad.State(State, StateT, runState, runStateT,
                            lift, gets, get, put, modify)
-import Data.Array(Array, listArray, assocs)
+import Data.Array(Array, listArray, assocs, bounds, (!))
+import Data.Graph(graphFromEdges, scc)
+import Data.List(foldl')
 import FStringCompat(fstringId)
 import qualified Data.IntMap.Strict as IM
 import qualified Data.IntSet as IS
 import qualified Data.Map as M
 import qualified Data.Set as S
 import Data.Maybe(fromMaybe)
-import Util(headOrErr)
+import Util(headOrErr, fromJustOrErr)
 
 -------
 
@@ -590,10 +592,40 @@ data GTree = GTree { gtKey :: !Int, gtReach :: !IS.IntSet, gtSubs :: [GTree] }
 classKey :: Class -> Int
 classKey c = fstringId (getIdBase (typeclassId (name c)))
 
+-- The node of class c0.  Each class that c0 reaches through superclasses
+-- gets one node, shared by every path to it, so a hierarchy with shared
+-- superclasses costs one visit per class.  The reach sets are built over
+-- the strongly connected components of the superclass graph, superclasses
+-- first, and the classes of a cycle share one set, so the construction
+-- ends on a superclass cycle.  (The nodes of a cycle refer to each other:
+-- gtSubs is then an endless tree, to be walked lazily.)
 classTree :: Class -> GTree
-classTree c = GTree k (IS.insert k (IS.unions (map gtReach subs))) subs
-  where k = classKey c
-        subs = [ classTree c' | (_, IsIn c' _) <- super c ]
+classTree c0
+  | null (super c0) = GTree (classKey c0) (IS.singleton (classKey c0)) []
+  | otherwise = node c0
+  where
+    cid c = typeclassId (name c)
+    supers c = [ c' | (_, IsIn c' _) <- super c ]
+    classes = visit S.empty [c0]
+    visit _ [] = []
+    visit seen (c:rest)
+      | cid c `S.member` seen = visit seen rest
+      | otherwise = c : visit (S.insert (cid c) seen) (supers c ++ rest)
+    (graph, fromVertex, toVertex) =
+        graphFromEdges [ (c, cid c, map cid (supers c)) | c <- classes ]
+    cls v = case fromVertex v of (c, _, _) -> c
+    vertex c = fromJustOrErr "TIMonad.classTree: vertex" (toVertex (cid c))
+    reach = foldl' addComp IM.empty (scc graph)
+    addComp m comp =
+        let vs = foldr (:) [] comp
+            r = IS.unions (IS.fromList (map (classKey . cls) vs) :
+                           [ r' | v <- vs, v' <- graph ! v, Just r' <- [IM.lookup v' m] ])
+        in  foldl' (\ m' v -> IM.insert v r m') m vs
+    nodes = listArray (bounds graph)
+                [ GTree (classKey c) (reachOf v) (map node (supers c))
+                | (v, _) <- assocs graph, let c = cls v ]
+    reachOf v = fromJustOrErr "TIMonad.classTree: reach" (IM.lookup v reach)
+    node c = nodes ! vertex c
 
 data GSeg = GSeg {
     gsList  :: [EPred],
@@ -627,6 +659,9 @@ givensList (Givens segs) = concatMap gsList segs
 givensAppend :: Givens -> Givens -> Givens
 givensAppend (Givens segs1) (Givens segs2) = Givens (segs1 ++ segs2)
 
+-- seg with ps as its list.  The trees and the index of seg are by
+-- position, so ps must be seg's own list under a substitution: the same
+-- length, and each entry of the same class.
 givensOnList :: GSeg -> [EPred] -> Givens
 givensOnList seg ps = mkGivensSegs [seg { gsList = ps }]
 

@@ -981,7 +981,7 @@ tiExpr as td exp@(CForeignFuncC link_id wrap_cqt) = do
     -- for better error message reporting, check the "ctxs" here
 
     -- get the available epreds
-    epreds <- getExplPreds
+    epreds <- getExplGivens
 
     -- function to extract the type which is not bitifiable
     let extractType vp =
@@ -997,7 +997,7 @@ tiExpr as td exp@(CForeignFuncC link_id wrap_cqt) = do
             (vqs :=> _) <- mkQualType (CQType ctxs prim_basetype)
             vpreds <- concatMapM (mkVPred (getPosition exp)) vqs
             -- see whether they can be satisfied
-            (unsat_vpreds, _) <- satisfy epreds vpreds
+            (unsat_vpreds, _) <- satisfyG epreds vpreds
             -- report any unsatisfied preds as errors
             let mkPair vp = let t = extractType vp
                             in  (pfpString t, hasTyVar t)

@@ -2,7 +2,7 @@
 module TCMisc(
         splitF, satisfyFV, satisfy,
         satisfyStream, satisfyFVStream, batchSolveNumericPreds,
-        satisfyG, satisfyStreamG, satisfyFVStreamG,
+        satisfyG, satisfyStreamG, satisfyFVG, satisfyFVStreamG,
         reducePred, Reduction(..),
         reducePredsAggressive, SolveResult(..), expTFun, expTConPred,
         findAssump, mkQualType, closeFD, niceTypes,
@@ -197,6 +197,11 @@ satisfyFVStream vs es ps =
         satTrace ("satisfyFVStream " ++ ppReadable ps) $
         satisfyXStream (Just vs) (mkGivens es) ps
 
+satisfyFVG :: [TyVar] -> Givens -> [VPred] -> TI ([VPred], SolvedBinds)
+satisfyFVG vs es ps =
+        satTrace ("satisfyFV " ++ ppReadable ps) $
+        satisfyX (Just vs) es ps
+
 satisfyFVStreamG :: [TyVar] -> Givens -> [VPred] -> TI ([VPred], SolvedBinds)
 satisfyFVStreamG vs es ps =
         satTrace ("satisfyFVStream " ++ ppReadable ps) $
@@ -215,9 +220,6 @@ satisfyXStream :: DVS -> Givens -> [VPred] -> TI ([VPred], SolvedBinds)
 satisfyXStream dvs es ps = do
         (rs, sbs, _) <- satisfyExG dvs es ps
         return (rs, sbs)
-
-satisfyEx :: DVS -> [EPred] -> [VPred] -> TI ([VPred], SolvedBinds, [EPred])
-satisfyEx dvs es ps = satisfyExG dvs (mkGivens es) ps
 
 satisfyExG :: DVS -> Givens -> [VPred] -> TI ([VPred], SolvedBinds, [EPred])
 satisfyExG _   _  [] = return ([], emptySBs, [])
@@ -512,7 +514,9 @@ sat dvs ps solved pool p =
        let this_point :: TSSatElement
            this_point = (mkTSSatElement dvs ps p)
        incrementSatStack this_point
-       GivenExp p_entries ps_exp <- return (givenExp p ps)
+       let p_entries = freshGivenEntries p ps
+           -- (for the traces below only)
+           ps_exp = concatMap bySuperE (givensList ps)
        return_val <- case lookfor bound_tyvars p (p_entries ++ solved) of
          Just (b, (s, [])) -> do
              satTrace ("sat in super: " ++ ppReadable (p, ps_exp)) $ return ()
@@ -1324,9 +1328,6 @@ bySuperT ep@(EPred e (IsIn c ts)) = ETree ep (map bySuperT esupers) comm
                         in  EPred (CApply (cTApply (CSelectT (typeclassId $ name c) i) ts) [e]) p') (super c)
         comm    = if (isComm c) then [(EPred e (IsIn c (commute ts)))] else []
 
-flattenT :: ETree -> [EPred]
-flattenT (ETree ep subs comm) = ep : concatMap flattenT subs ++ comm
-
 entriesK :: Int -> GTree -> ETree -> [EPred]
 entriesK k (GTree key _ gsubs) (ETree ep esubs comm) =
     (if key == k then (ep :) else id)
@@ -1338,23 +1339,8 @@ pickAt is0 xs0 = go 0 is0 xs0
   where go _ [] _ = []
         go j (i:is) xs = case drop (i - j) xs of
                            (x:xs') -> (i, x) : go (i + 1) is xs'
-                           [] -> internalError "TCMisc.pickAt"
-
-givenEntries :: Int -> [(GSeg, [ETree])] -> [EPred]
-givenEntries k segs =
-    concat [ entriesK k (gsTrees seg ! i) et
-           | (seg, ets) <- segs,
-             (i, et) <- pickAt (IM.findWithDefault [] k (gsIdx seg)) ets ]
-
-data GivenExp = GivenExp [EPred] [EPred]
-
-givenExp :: VPred -> Givens -> GivenExp
-givenExp vp gv =
-    case givensSegs gv of
-      [] -> GivenExp [] []
-      segs -> let trees = [ (seg, map bySuperT (gsList seg)) | seg <- segs ]
-              in  GivenExp (givenEntries (vpClassKey vp) trees)
-                           (concatMap (concatMap flattenT . snd) trees)
+                           [] -> internalError ("TCMisc.pickAt: index " ++ show i ++
+                                                " is past the end of the list")
 
 vpClassKey :: VPred -> Int
 vpClassKey vp = case toPred vp of IsIn c _ -> classKey c
@@ -2063,7 +2049,7 @@ defaultClasses fixedVars givenPreds unsatisfiedPreds =
          -- this is different because we're trying to satisfy preds
          -- whether or not they contain ambiguous vars
          (remaining_ps, new_bindings)
-             <- satisfyFV fixedVars givenPreds (apSub s ps)
+             <- satisfyFVG fixedVars givenG (apSub s ps)
 
          -- find the remaining ambiguous variables
          -- (this used to intersect the tyvars of the remaining preds with
