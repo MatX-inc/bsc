@@ -58,9 +58,10 @@ compare_file_filter_ids GridRules.bsv.bsc-sched-out
 #
 # -KILLschedule stops compilation after scheduling so the (identical,
 # and large) allocation of the downstream backend phases does not
-# dilute the margins.  Plain -verilog is essential: -elab/-sim set
-# genABin, which deliberately reverts disjointness testing to the
-# full-pair sweep for RuleRelationDB completeness.
+# dilute the margins.  The rule pairs that are tested for disjointness
+# are listed by disjointReadPairs (ASchedule.hs), also when a .ba file
+# is written: only -show-rule-rel and -no-sched-transposed test every
+# pair.
 #
 # bsc_compile_verilog is called directly, as the other -KILL tests do
 # (bsc.if, bsc.options, bsc.evaluator): compile_verilog_pass would also
