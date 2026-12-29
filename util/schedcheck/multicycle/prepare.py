@@ -68,7 +68,8 @@ def collect(args):
                    "rows_publish_atomically", "rows_publish_atomically_enclosing",
                    "rows_publish_atomically_physical", "checked_rows_publish_atomically",
                    "checkOrder_publishes_atomically", "rows_source_atomicity",
-                   "opaque_rows_publish_atomically")]
+                   "opaque_rows_publish_atomically",
+                   "rows_cover_iff_supported", "canonical_rows_sound_and_complete")]
         if examples:
             data["MkPair"] = (ROOT / GENERATED).read_bytes()
             roots.extend(["GeneratedPair", "TimedCallsTest", "Overlap", "SurfaceChecks", "RowFootprintExamples"])

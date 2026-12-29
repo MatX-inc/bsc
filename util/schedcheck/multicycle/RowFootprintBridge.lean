@@ -1,5 +1,6 @@
 import PublicSchedule
 import RowAtomicity
+import RowCompleteness
 
 /-!
 Public bridge theorems connecting placement-row checks (`Satisfies`, `check`,
@@ -179,5 +180,40 @@ theorem opaque_rows_publish_atomically [LE T] [DecidableLE T]
   m.opaque_rows_publish_atomically refl trans privAcyclic noSelfStraddle cover nd sat real
 
 end SourceAndOpaqueBridge
+
+section CompletenessAndSynthesis
+
+variable {H M G E K V T P : Type} [DecidableEq H] [LE T]
+
+/-- **Two-Way Bridge Characterization (Necessity + Sufficiency).**
+    On any satisfiable `FootprintModel` with finite live inventory,
+    `m.RowsCoverFootprints rows` holds if and only if every placement
+    satisfying `rows` is footprint-supported. -/
+theorem rows_cover_iff_supported [DecidableEq M] (m : FootprintModel H M G E K V T)
+    (rows : List (Interaction M G)) (ids : List H)
+    (covered : ∀ h, m.sample.live h = true → h ∈ ids)
+    (satOK : NoSCCSeparate m.sample rows) :
+    m.RowsCoverFootprints rows ↔
+      ∀ (owner : H → Option H) (q : List (Option H)),
+        q.Nodup → Satisfies m.sample rows owner q → m.PlacementSupported owner q :=
+  rowsCoverFootprints_iff_all_placements_supported m rows ids covered satOK
+
+/-- **Canonical Principal Row Synthesis.**
+    Every `FootprintModel` with finite live inventory has a sparse canonical
+    row table that covers its footprints, admits every footprint-supported
+    placement, and is principal (weakest sound row set). -/
+theorem canonical_rows_sound_and_complete (m : FootprintModel H M G E K V T)
+    (ids : List H) (cut : H → Multicycle.Calendar.Cut)
+    (sameLive : ∀ h, m.sample.live h = true ↔ h ∈ ids) :
+    (∀ r ∈ m.canonicalRows ids, r.restrictions ≠ []) ∧
+    (m.withCanonicalSample ids cut sameLive).DirectRowsCoverFootprints (m.canonicalRows ids) ∧
+    (∀ (owner : H → P) (q : List P), q.Nodup →
+      (Satisfies (OrderExport.sample ids cut) (m.canonicalRows ids) owner q ↔
+        (∀ h ∈ ids, owner h ∈ q) ∧ m.PlacementSupported owner q)) :=
+  ⟨m.canonicalRows_nonempty ids,
+   m.canonicalRows_directCover ids cut sameLive,
+   fun owner _ nd => m.canonicalRows_exact ids cut sameLive owner nd⟩
+
+end CompletenessAndSynthesis
 
 end Schedcheck.Multicycle

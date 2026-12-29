@@ -181,6 +181,33 @@ theorem forbids_joint_symm (a b : H) :
     Forbids s rows a b .joint ↔ Forbids s rows b a .joint := by
   rw [forbids_joint_iff, forbids_joint_iff, or_comm]
 
+/-- Order-convex interval between `a` and `b` in relation `r` (including both
+    `a`'s and `b`'s strongly connected components and all nodes on directed paths
+    between them). Any placement assigning `owner a = owner b` must assign every
+    node in `InInterval r a b` to the same owner. -/
+def InInterval (r : Rel H) (a b x : H) : Prop :=
+  (Weak r a x ∨ Weak r b x) ∧ (Weak r x a ∨ Weak r x b)
+
+omit [DecidableEq H] in
+theorem inInterval_left (r : Rel H) (a b : H) : InInterval r a b a :=
+  ⟨.inl (.inl rfl), .inl (.inl rfl)⟩
+
+omit [DecidableEq H] in
+theorem inInterval_right (r : Rel H) (a b : H) : InInterval r a b b :=
+  ⟨.inr (.inl rfl), .inr (.inl rfl)⟩
+
+omit [DecidableEq H] in
+theorem inInterval_symm {r : Rel H} {a b x : H} :
+    InInterval r a b x ↔ InInterval r b a x := by
+  simp only [InInterval, or_comm]
+
+omit [DecidableEq H] in
+theorem inInterval_convex {r : Rel H} {a b u v w : H}
+    (hu : InInterval r a b u) (hv : InInterval r a b v)
+    (uw : Weak r u w) (wv : Weak r w v) : InInterval r a b w :=
+  ⟨hu.1.elim (fun au => .inl (au.join uw)) (fun bu => .inr (bu.join uw)),
+   hv.2.elim (fun va => .inl (wv.join va)) (fun vb => .inr (wv.join vb))⟩
+
 /-- The rows forbid position `p` for `(a, b)` either directly or through a
     chain of precedence and separation clauses, allowing transitively reduced
     supplier tables. -/
@@ -188,11 +215,18 @@ def ImpliesForbid (a b : H) : Position → Prop
   | .forward => Path (lower s rows).prior b a
   | .reverse => Path (lower s rows).prior a b
   | .joint =>
-      (lower s rows).separate a b ∨ (lower s rows).separate b a ∨
-      ∃ x y, Weak (lower s rows).prior a x ∧
-        ((lower s rows).separate x y ∨ (lower s rows).separate y x) ∧
-        (lower s rows).prior x y ∧
-        Weak (lower s rows).prior y b
+      ∃ x y, InInterval (lower s rows).prior a b x ∧
+        InInterval (lower s rows).prior a b y ∧
+        (lower s rows).separate x y
+
+theorem impliesForbid_reverse_eq_forward (a b : H) :
+    ImpliesForbid s rows a b .reverse ↔ ImpliesForbid s rows b a .forward :=
+  Iff.rfl
+
+theorem impliesForbid_joint_symm (a b : H) :
+    ImpliesForbid s rows a b .joint ↔ ImpliesForbid s rows b a .joint := by
+  constructor <;> rintro ⟨x, y, hx, hy, sep⟩ <;>
+    exact ⟨x, y, inInterval_symm.mp hx, inInterval_symm.mp hy, sep⟩
 
 theorem forbids_implies {a b : H} {p : Position} (h : Forbids s rows a b p) :
     ImpliesForbid s rows a b p := by
@@ -201,8 +235,8 @@ theorem forbids_implies {a b : H} {p : Position} (h : Forbids s rows a b p) :
   | reverse => exact .one ((forbids_reverse_iff s rows a b).mp h)
   | joint =>
     rcases (forbids_joint_iff s rows a b).mp h with h | h
-    · exact .inl h
-    · exact .inr (.inl h)
+    · exact ⟨a, b, inInterval_left _ a b, inInterval_right _ a b, h⟩
+    · exact ⟨b, a, inInterval_right _ a b, inInterval_left _ a b, h⟩
 
 private theorem prior_path_before {owner : H → P} {q : List P} (nd : q.Nodup)
     (sat : Satisfies s rows owner q) {x y : H} (path : Path (lower s rows).prior x y) :
@@ -217,6 +251,23 @@ private theorem prior_weak_before {owner : H → P} {q : List P} (nd : q.Nodup)
     (sat : Satisfies s rows owner q) {x y : H} (path : Weak (lower s rows).prior x y) :
     owner x = owner y ∨ Before (owner x) (owner y) q :=
   path.elim (fun eq => .inl (congrArg owner eq)) (prior_path_before s rows nd sat)
+
+private theorem inInterval_owner_eq {owner : H → P} {q : List P} (nd : q.Nodup)
+    (sat : Satisfies s rows owner q) {a b x : H} (eqab : owner a = owner b)
+    (hx : InInterval (lower s rows).prior a b x) : owner x = owner a := by
+  have ax : owner a = owner x ∨ Before (owner a) (owner x) q := by
+    rcases hx.1 with h | h
+    · exact prior_weak_before s rows nd sat h
+    · simpa [eqab] using prior_weak_before s rows nd sat h
+  have xa : owner x = owner a ∨ Before (owner x) (owner a) q := by
+    rcases hx.2 with h | h
+    · exact prior_weak_before s rows nd sat h
+    · simpa [eqab] using prior_weak_before s rows nd sat h
+  rcases ax with h | bax
+  · exact h.symm
+  · rcases xa with h | bxa
+    · exact h
+    · exact (before_asymm nd bax bxa).elim
 
 theorem satisfies_not_impliesForbid {owner : H → P} {q : List P} (nd : q.Nodup)
     (sat : Satisfies s rows owner q) {a b : H} {p : Position}
@@ -237,22 +288,42 @@ theorem satisfies_not_impliesForbid {owner : H → P} {q : List P} (nd : q.Nodup
     · exact before_asymm nd ab ba
   | joint =>
     change owner a = owner b at atPos
-    rintro (sep | sep | ⟨x, y, ax, sep, xy, yb⟩)
-    · exact acc.2.1 a b sep atPos
-    · exact acc.2.1 b a sep atPos.symm
-    · have ne : owner x ≠ owner y :=
-        sep.elim (acc.2.1 x y) (fun h => Ne.symm (acc.2.1 y x h))
-      have bxy : Before (owner x) (owner y) q := acc.2.2 _ _ ⟨ne, x, y, xy, rfl, rfl⟩
-      rcases prior_weak_before s rows nd sat ax with eax | bax
-      · rcases prior_weak_before s rows nd sat yb with eyb | byb
-        · exact ne (eax.symm.trans (atPos.trans eyb.symm))
-        · rw [← atPos, eax] at byb
-          exact before_asymm nd bxy byb
-      · rcases prior_weak_before s rows nd sat yb with eyb | byb
-        · rw [atPos, ← eyb] at bax
-          exact before_asymm nd bax bxy
-        · rw [← atPos] at byb
-          exact before_asymm nd (Selection.transitive nd bax bxy) byb
+    rintro ⟨x, y, hx, hy, sep⟩
+    have ex := inInterval_owner_eq s rows nd sat atPos hx
+    have ey := inInterval_owner_eq s rows nd sat atPos hy
+    exact acc.2.1 x y sep (ex.trans ey.symm)
+
+theorem impliesForbid_mono {rows₁ rows₂ : List (Interaction M G)}
+    (hPrior : ∀ x y, (lower s rows₁).prior x y → Path (lower s rows₂).prior x y)
+    (hSep : ∀ x y, (lower s rows₁).separate x y → (lower s rows₂).separate x y)
+    {a b : H} {p : Position} (h : ImpliesForbid s rows₁ a b p) :
+    ImpliesForbid s rows₂ a b p := by
+  have liftWeak : ∀ {u v}, Weak (lower s rows₁).prior u v → Weak (lower s rows₂).prior u v := by
+    intro u v w
+    exact w.elim .inl (fun path => .inr (path.lift id hPrior))
+  cases p with
+  | forward => exact h.lift id hPrior
+  | reverse => exact h.lift id hPrior
+  | joint =>
+    obtain ⟨x, y, hx, hy, sep⟩ := h
+    exact ⟨x, y,
+      ⟨hx.1.imp liftWeak liftWeak, hx.2.imp liftWeak liftWeak⟩,
+      ⟨hy.1.imp liftWeak liftWeak, hy.2.imp liftWeak liftWeak⟩,
+      hSep x y sep⟩
+
+theorem lower_sparse_eq :
+    lower s (OrderExport.sparse rows) = lower s rows := by
+  unfold lower
+  congr 1
+  · funext a b
+    exact propext (or_congr (OrderExport.sparsify s rows a b .before)
+      (OrderExport.sparsify s rows b a .after))
+  · funext a b
+    exact propext (OrderExport.sparsify s rows a b .separate)
+
+theorem impliesForbid_sparse_iff (a b : H) (p : Position) :
+    ImpliesForbid s (OrderExport.sparse rows) a b p ↔ ImpliesForbid s rows a b p := by
+  cases p <;> simp [ImpliesForbid, lower_sparse_eq]
 
 theorem satisfies_iff_not_forbids (owner : H → P) {q : List P} (nd : q.Nodup) :
     Satisfies s rows owner q ↔
@@ -409,6 +480,22 @@ theorem supports_reverse_iff (m : FootprintModel H M G E K V T) (ha hb : H) :
   · intro h a ha' b hb' dep
     exact h b hb' a ha' dep.symm
 
+theorem supports_joint_symm (m : FootprintModel H M G E K V T) (ha hb : H) :
+    m.Supports ha hb .joint ↔ m.Supports hb ha .joint := by
+  constructor
+  · intro h b hb' a ha' dep
+    obtain ⟨disj, ab, ba⟩ := h a ha' b hb' dep.symm
+    exact ⟨disj.symm, ba, ab⟩
+  · intro h a ha' b hb' dep
+    obtain ⟨disj, ba, ab⟩ := h b hb' a ha' dep.symm
+    exact ⟨disj.symm, ab, ba⟩
+
+/-- A placement `(owner, q)` is footprint-supported when every distinct pair of
+    live calls lands in a position permitted by `m.Supports`. -/
+def PlacementSupported (m : FootprintModel H M G E K V T) (owner : H → P) (q : List P) : Prop :=
+  ∀ ha hb, m.sample.live ha = true → m.sample.live hb = true → ha ≠ hb →
+    ∀ p : Position, At (owner ha) (owner hb) q p → m.Supports ha hb p
+
 /-- Supplier soundness: the rows forbid (directly or via a clause chain) every
     placement position between distinct live calls that the footprints cannot
     support. -/
@@ -428,6 +515,28 @@ theorem DirectRowsCoverFootprints.toRowsCover [DecidableEq M] [DecidableEq H]
     {m : FootprintModel H M G E K V T} {rows : List (Interaction M G)}
     (h : m.DirectRowsCoverFootprints rows) : m.RowsCoverFootprints rows :=
   fun ha hb la lb ne p unsup => forbids_implies m.sample rows (h ha hb la lb ne p unsup)
+
+theorem rows_support_placement [DecidableEq M] [DecidableEq H]
+    {m : FootprintModel H M G E K V T} {rows : List (Interaction M G)}
+    (cover : m.RowsCoverFootprints rows)
+    {owner : H → P} {q : List P} (nd : q.Nodup)
+    (sat : Satisfies m.sample rows owner q) :
+    m.PlacementSupported owner q := by
+  intro ha hb la lb ne p atPos
+  apply Classical.byContradiction
+  intro unsup
+  exact satisfies_not_impliesForbid m.sample rows nd sat atPos (cover ha hb la lb ne p unsup)
+
+theorem rowsCoverFootprints_mono [DecidableEq M] [DecidableEq H]
+    {m : FootprintModel H M G E K V T} {rows₁ rows₂ : List (Interaction M G)}
+    (strengthen : ∀ a b p, ImpliesForbid m.sample rows₁ a b p → ImpliesForbid m.sample rows₂ a b p)
+    (cover : m.RowsCoverFootprints rows₁) : m.RowsCoverFootprints rows₂ :=
+  fun ha hb la lb ne p unsup => strengthen ha hb p (cover ha hb la lb ne p unsup)
+
+theorem rows_cover_sparse_iff [DecidableEq M] [DecidableEq H]
+    (m : FootprintModel H M G E K V T) (rows : List (Interaction M G)) :
+    m.RowsCoverFootprints (OrderExport.sparse rows) ↔ m.RowsCoverFootprints rows := by
+  simp only [RowsCoverFootprints, impliesForbid_sparse_iff]
 
 /-- Owner-level atomic realization of a placement `(owner, q)`. -/
 structure Realization (m : FootprintModel H M G E K V T) (owner : H → P) (q : List P) where
