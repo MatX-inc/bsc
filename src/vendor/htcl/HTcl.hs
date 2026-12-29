@@ -885,7 +885,7 @@ data HTclObj  = TLst [HTclObj]
               | TInt Int
               | TDbl Double
               | TCL TclObj
- deriving (Show, Eq, Ord)
+ deriving (Show, Eq)
 
 -- instance for HTclObj
 instance  TclObjCvt HTclObj where

@@ -1286,9 +1286,9 @@ tclModule ["porttypes",modname] = do
                pps  = abemi_pps abmi
                tifc = getModuleIfc abmi
            (arginfo, ifcinfo) <- getModPortInfo apkg pps tifc
-           let h_arg_types = concatMap dispPortsModArg arginfo
-               h_ifc_types = concatMap dispPortsIfc ifcinfo
-           return $ TLst $ stableOrdNub (h_arg_types ++ h_ifc_types)
+           let h_arg_types = concatMap portTypesModArg arginfo
+               h_ifc_types = concatMap portTypesIfc ifcinfo
+           return $ dispPortTypes $ stableOrdNub (h_arg_types ++ h_ifc_types)
 ------
 tclModule ["wiretypemap",modname] = do
   if (isPrimitiveModule modname)
@@ -1601,8 +1601,9 @@ tclSubmodule ["full",modname] =
                       mtifc = M.lookup instId ifc_map
                   (arginfo, ifcinfo) <- getSubmodPortInfo mtifc avi
                   let vmethod_sis = get_method_to_signal_map (avi_vmi avi)
-                  let h_ports = concatMap dispPortsModArg arginfo ++
-                                concatMap dispPortsIfc ifcinfo
+                  let h_ports = map dispPortType $
+                                concatMap portTypesModArg arginfo ++
+                                concatMap portTypesIfc ifcinfo
                       h_uses =
                           let mkMU (methId, (rs1, rs2, is)) =
                                   tag (getIdString methId)
@@ -1681,11 +1682,12 @@ tclSubmodule ["porttypes",modname] =
                       -- some internal probes won't be found, so use Maybe
                       mtifc = M.lookup instId ifc_map
                   (arginfo, ifcinfo) <- getSubmodPortInfo mtifc avi
-                  let hargs = concatMap dispPortsModArg arginfo
-                      hifcs = concatMap dispPortsIfc ifcinfo
+                  let hargs = concatMap portTypesModArg arginfo
+                      hifcs = concatMap portTypesIfc ifcinfo
                   return $
                       TLst $ [TStr instname, TStr submodname,
-                              TLst [TStr "ports", TLst $ stableOrdNub (hargs ++ hifcs)]]
+                              TLst [TStr "ports",
+                                    dispPortTypes $ stableOrdNub (hargs ++ hifcs)]]
           infs <- mapM mkInfo avis
           return $ TLst infs
 ----------
@@ -4289,42 +4291,45 @@ dispIfc (PISubIfc fId fs) =
 
 -- Display just the ports and their types
 
-dispPortType :: (String, IType) -> HTclObj
-dispPortType (p,t) = TLst [TStr p, TStr (pfpString t)]
+-- A port and its type as displayed.  A list of ports is deduplicated on
+-- these pairs of strings and not on the HTclObj values: HTclObj has no
+-- order of its own (a TCL holds a pointer, and a TDbl can be a NaN).
+type PortType = (String, String)
 
-dispPortTypes :: (String, AType, IType) -> HTclObj
-dispPortTypes (p,at,t) = dispPortType (p,t)
+portType :: (String, IType) -> PortType
+portType (p,t) = (p, pfpString t)
 
-dispMPortType :: Maybe (String, IType) -> [HTclObj]
-dispMPortType Nothing = []
-dispMPortType (Just pt) = [dispPortType pt]
+mPortType :: Maybe (String, IType) -> [PortType]
+mPortType = map portType . maybeToList
 
-dispMPortTypes :: Maybe (String, AType, IType) -> [HTclObj]
-dispMPortTypes Nothing = []
-dispMPortTypes (Just (p, at, it)) = [dispPortType (p, it)]
+dispPortType :: PortType -> HTclObj
+dispPortType (p,t) = TLst [TStr p, TStr t]
 
-
-dispPortsModArg :: PortArgInfo -> [HTclObj]
-dispPortsModArg (PAParam _ _ _) = []
-dispPortsModArg (PAPort _ _ pt _ _) = [dispPortType pt]
-dispPortsModArg (PAClock _ Nothing) = []
-dispPortsModArg (PAClock _ (Just (osc, mgate))) =
-    [dispPortType osc] ++ dispMPortType mgate
-dispPortsModArg (PAReset _ mpt _) = dispMPortType mpt
-dispPortsModArg (PAInout _ _ pt _ _) = [dispPortType pt]
+dispPortTypes :: [PortType] -> HTclObj
+dispPortTypes = TLst . map dispPortType
 
 
-dispPortsIfc :: PortIfcInfo -> [HTclObj]
-dispPortsIfc (PIMethod _ _ _ _ ins outs mEn mRdy) =
-    (map (dispPortType . thd) ins) ++
-    (map dispPortTypes outs) ++
-    dispMPortType mEn ++ dispMPortType mRdy
-dispPortsIfc (PIClock _ _ Nothing) = []
-dispPortsIfc (PIClock _ _ (Just (osc, mgate))) =
-    [dispPortType osc] ++ dispMPortType mgate
-dispPortsIfc (PIReset _ _ mpt _) = dispMPortType mpt
-dispPortsIfc (PIInout _ _ _ pt _ _) = [dispPortType pt]
-dispPortsIfc (PISubIfc _ fs) = concatMap dispPortsIfc fs
+portTypesModArg :: PortArgInfo -> [PortType]
+portTypesModArg (PAParam _ _ _) = []
+portTypesModArg (PAPort _ _ pt _ _) = [portType pt]
+portTypesModArg (PAClock _ Nothing) = []
+portTypesModArg (PAClock _ (Just (osc, mgate))) =
+    [portType osc] ++ mPortType mgate
+portTypesModArg (PAReset _ mpt _) = mPortType mpt
+portTypesModArg (PAInout _ _ pt _ _) = [portType pt]
+
+
+portTypesIfc :: PortIfcInfo -> [PortType]
+portTypesIfc (PIMethod _ _ _ _ ins outs mEn mRdy) =
+    (map (portType . thd) ins) ++
+    [ portType (p, t) | (p, _, t) <- outs ] ++
+    mPortType mEn ++ mPortType mRdy
+portTypesIfc (PIClock _ _ Nothing) = []
+portTypesIfc (PIClock _ _ (Just (osc, mgate))) =
+    [portType osc] ++ mPortType mgate
+portTypesIfc (PIReset _ _ mpt _) = mPortType mpt
+portTypesIfc (PIInout _ _ _ pt _ _) = [portType pt]
+portTypesIfc (PISubIfc _ fs) = concatMap portTypesIfc fs
 
 
 ----------------------------------------------------
