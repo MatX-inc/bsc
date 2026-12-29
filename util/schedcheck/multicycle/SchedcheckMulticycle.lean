@@ -1,5 +1,6 @@
 import CheckedPrefix
 import PublicSchedule
+import RowFootprintBridge
 import Drained
 import RegisterMachine
 import Synthesis

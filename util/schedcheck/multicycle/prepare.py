@@ -49,7 +49,7 @@ def collect(args):
     if args.proof:
         if not args.claim or not all(NAME.fullmatch(n) for n in args.claim.split(".")):
             raise ValueError("Pass --claim with the qualified name of the theorem to audit")
-        for example in ("GeneratedPair", "TimedCallsTest", "Overlap"):
+        for example in ("GeneratedPair", "TimedCallsTest", "Overlap", "RowFootprintExamples"):
             paths.pop(example, None)
         for path in [*args.generated, args.proof]:
             if path.suffix != ".lean" or not NAME.fullmatch(path.stem):
@@ -64,13 +64,25 @@ def collect(args):
         if args.claim or args.generated:
             raise ValueError("Pass --proof with --generated or --claim")
         claims = ["Schedcheck.Multicycle." + n for n in
-                  ("checked_schedule", "checked_target", "checkOrder_exact", "PhaseSchedule.drained_exact")]
+                  ("checked_schedule", "checked_target", "checkOrder_exact", "PhaseSchedule.drained_exact",
+                   "rows_publish_atomically", "rows_publish_atomically_enclosing",
+                   "rows_publish_atomically_physical", "checked_rows_publish_atomically",
+                   "checkOrder_publishes_atomically", "rows_source_atomicity",
+                   "opaque_rows_publish_atomically")]
         if examples:
             data["MkPair"] = (ROOT / GENERATED).read_bytes()
-            roots.extend(["GeneratedPair", "TimedCallsTest", "Overlap", "SurfaceChecks"])
+            roots.extend(["GeneratedPair", "TimedCallsTest", "Overlap", "SurfaceChecks", "RowFootprintExamples"])
             claims.extend("Schedcheck.Multicycle." + n for n in
                           ("GeneratedPair.compiled", "Overlap.overlap", "Overlap.backpressure",
-                           "SurfaceChecks.emitted_pairs", "SurfaceChecks.tight"))
+                           "SurfaceChecks.emitted_pairs", "SurfaceChecks.tight",
+                           "RowFootprintExamples.reg_rows_cover_footprints",
+                           "RowFootprintExamples.reg_any_placement_publishes_atomically",
+                           "RowFootprintExamples.reg_missing_separate_breaks_atomicity",
+                           "RowFootprintExamples.acc_rows_cover_footprints",
+                           "RowFootprintExamples.acc_any_placement_publishes_atomically",
+                           "RowFootprintExamples.opaque_supplier_publishes_atomically",
+                           "RowFootprintExamples.enclosing_delayed_publishes_atomically",
+                           "RowFootprintExamples.enclosing_visibility_violation_breaks_atomicity"))
 
     review = [f"import {name}" for name in roots]
     review.extend(["#audit_multicycle", "#audit_schedcheck_extension"])
