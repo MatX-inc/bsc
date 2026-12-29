@@ -19,6 +19,8 @@ physical run is assumed from the caller.
 |---|---|---|
 | Source owners, live calls, clocks, applicable rows and required precedences | A legal owner permutation, or failure for that inventory | Priority between owners that can legally go either way |
 | Two private fixed-latency children, optional exact offsets and bounds on the gap | The earliest feasible layout, or failure in this family | Later layouts that pass the same checker |
+| A batch, exact repeat interval, fixed resource binding and target timing | All feasible launch pairs, accounting for overlaps across iterations | Placement among the solutions, or a different binding to check |
+| Fixed uses on unit-capacity resources and an ordered list of offers | The first feasible grants and all outstanding reservations | Priority, retry policy and any stronger service requirement |
 | One offer per clock, chronological owners, fixed guard values, exact acceptance of legal streams | A gate and the least sufficient window of previous grants, if one exists | State encoding and sharing of comparisons |
 | A public contract and an implementation | Agreement requires evidence for traffic, data, timing and publication | Private storage, forwarding, and representation that preserve the evidence |
 
@@ -138,6 +140,70 @@ by other means. The register machine has abstract state and an unbounded
 natural sum. A bit-level implementation would need a representation and
 arithmetic proof.
 
+## Share a scaler
+
+In [Shared](examples/Shared.sched) each accepted step needs the scaler
+three clocks later. A direct call to either `applyA` or `applyB` needs
+it now. Two steps accepted on consecutive ticks are fine. A direct
+call can start beside a new step, even though a direct call three
+ticks later must lose to the earlier reservation.
+
+For each method, supply a list of resource and offset pairs. One
+resource can start one use per tick. A resource occupied for several
+ticks needs an entry for each occupied tick. A request containing the
+same pair twice is impossible on its own. Check that locally because
+pair rows compare distinct occurrences.
+
+For two uses of the same resource at offsets `u` and `v`, the public
+conflict has signed lag `u - v`. `Reservation.rows_exact` proves this
+projection for a complete method inventory, including two calls inside
+one owner. The generated rows can hide all resource names. For the
+handwritten contract, `Shared.public_prefix` proves the same acceptance
+test for chronological placements with one owner per call. This order
+also meets the step precedence and separation obligations.
+
+### Choose an interval and launch dates together
+
+Repeat a batch of one step and one direct call at clocks 0, P, 2P, …
+with P positive. If the step uses the scaler at +y, the two uses must
+occupy distinct phases modulo P. With the +5 deadline, y is forced to 3.
+Interval 2 works because direct calls take even slots and steps take odd
+slots. Interval 3 fails at tick 3. Increasing a working interval can
+introduce a new collision. `Shared.service` proves that every public
+prefix passes exactly when `3 % P ≠ 0`.
+
+| Result and publication | Interval | Feasible (accumulator, scaler) launch dates |
+|---|---|---|
+| +5 | 2 | (0, 3) |
+| +5 | 3 | None |
+| +5 | 4 | (0, 3) |
+| +6 | 3 | (0, 4), (1, 4) |
+| +6 with no interstage register | 3 | (1, 4) |
+
+`Reservation.layouts` searches both dates up to the target result.
+`layouts_iff` proves the list complete for this recipe and binding.
+`can_schedule_iff` lets a caller test an extra requirement against all
+surviving layouts. The +6 alternatives change the contract. Moving the
+use to +4 moves the public conflict too.
+
+### Arbitrate changing traffic
+
+`Reservation.arbiter` scans offers in priority order each tick. Grant
+an offer only if every required slot is free. Reserve all of them at
+once. On refusal leave the calendar unchanged. After the tick discard
+uses due now and decrement the other offsets. The state is exactly
+the residual uses of prior grants (`outstanding`). With a maximum
+offset D, only offsets below D survive between ticks (`bounded`).
+
+The output keeps one decision per input position, even for identical
+offers. `refused_iff` identifies a duplicate use, an earlier grant, or
+a winning offer in this scan. `maximal` says that no rejected offer
+can be added. Priority still matters. Taking one request for both
+ports first can block two independent requests for one port each.
+`checked` proves every granted prefix passes and all offers pass
+unchanged exactly when every offered prefix was legal. None of these
+capacity checks alone guarantees eventual service or correct values.
+
 ## Try the search
 
 Run this in the default prepared project after `make build`.
@@ -145,6 +211,7 @@ Run this in the default prepared project after `make build`.
 ```sh
 LEAN_PATH="$PWD/build" lean --stdin <<'LEAN'
 import RowSystem
+import SharedSchedule
 import Contract_Reg
 open Multicycle.Annotations Multicycle.ValueFlow.Composition
 open Schedcheck.Multicycle
@@ -154,13 +221,17 @@ open Schedcheck.Multicycle
 #eval RowPipeline.withClear {result := some 6} 5
 #eval RowPipeline.withClear {right := some 4, maxGap := some 0} 6
 #eval RowSystem.examplePins
+#eval [2,3,4].map fun p => Shared.dates (Shared.options 5 p)
+#eval Shared.dates (Shared.options 6 3)
+#eval Shared.dates (Shared.options 6 3 {maxGap := some 0})
 LEAN
 ```
 
 The first five results are the permutation `[1, 0]`, depth 4, the tight
 +5 layout, failure for a clear before publication, and the +6 layout
-starting at +1. The last command runs the constructed circuit and prints
-the step pins and clear acknowledgment at clocks 4, 5 and 11.
+starting at +1. `RowSystem.examplePins` runs the constructed circuit and
+prints the step pins and clear acknowledgment at clocks 4, 5 and 11.
+The last three commands reproduce the five rows of the shared scaler table.
 
 ## Extending a compiler scheduler
 

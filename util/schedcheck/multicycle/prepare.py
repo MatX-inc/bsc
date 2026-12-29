@@ -51,7 +51,7 @@ def collect(args):
         if not args.claim or not all(NAME.fullmatch(n) for n in args.claim.split(".")):
             raise ValueError("Pass --claim with the qualified name of the theorem to audit")
         for example in ("GeneratedPair", "TimedCallsTest", "Overlap", "RowFootprintExamples",
-                        "RowAccumulator", "RowPipeline", "RowAdmission", "RowSystem"):
+                        "RowAccumulator", "RowPipeline", "RowAdmission", "RowSystem", "SharedSchedule"):
             paths.pop(example, None)
         for path in [*args.generated, args.proof]:
             if path.suffix != ".lean" or not NAME.fullmatch(path.stem):
@@ -81,12 +81,18 @@ def collect(args):
         claims.extend("Multicycle.ValueFlow.Composition.SerialRecipe." + n for n in
                       ("check_iff", "infer_sound", "infer_iff"))
         claims.extend("Multicycle.Annotations.RowGate." + n for n in ("infer_sound", "infer_iff"))
+        claims.extend("Multicycle.ValueFlow.Composition.Reservation." + n for n in
+                      ("decision", "refused_iff", "sublist", "maximal",
+                       "outstanding", "bounded", "safe", "faithful_iff",
+                       "selected_iff_collision", "rows_exact", "passes_iff", "checked",
+                       "modulo_iff", "checkPeriod_iff", "layouts_iff", "can_schedule_iff"))
         dependencies.extend([("rows_publish_atomically", "Multicycle.ProtectedCut.constraints_establish_atomicity"),
                              ("checked_row_result", "rows_publish_atomically"),
                              ("common_order_atomicity", "rows_publish_atomically")])
         if examples:
             data["MkPair"] = (ROOT / GENERATED).read_bytes()
-            roots.extend(["GeneratedPair", "TimedCallsTest", "Overlap", "SurfaceChecks", "RowSystem"])
+            roots.extend(["GeneratedPair", "TimedCallsTest", "Overlap", "SurfaceChecks",
+                          "RowSystem", "SharedSchedule"])
             claims.extend("Schedcheck.Multicycle." + n for n in
                           ("GeneratedPair.compiled", "Overlap.overlap", "Overlap.backpressure",
                            "SurfaceChecks.emitted_pairs", "SurfaceChecks.tight",
@@ -109,7 +115,9 @@ def collect(args):
                            "RowPipeline.with_clear_iff", "RowPipeline.clear_at_five", "RowPipeline.delayed_clear",
                            "RowAdmission.inferred", "RowAdmission.legal_iff", "RowAdmission.depth_minimal",
                            "RowAdmission.grants", "RowSystem.route_correct", "RowSystem.traffic",
-                           "RowSystem.retirement", "RowSystem.mixed", "RowSystem.pipe", "RowSystem.retry"))
+                           "RowSystem.retirement", "RowSystem.mixed", "RowSystem.pipe", "RowSystem.retry",
+                           "Shared.intervals", "Shared.options_iff", "Shared.alternatives", "Shared.public_prefix",
+                           "Shared.public_iff", "Shared.service", "Shared.indivisible"))
             dependencies.extend([
                 ("RowAccumulator.atomic", "RowFootprintExamples.acc_rows_cover_footprints"),
                 ("RowAccumulator.atomic", "checked_row_result"),
@@ -130,6 +138,10 @@ def collect(args):
                 ("RowSystem.pipe", "RowPipeline.scale_rows"),
                 ("RowSystem.pipe", "rows_publish_atomically"),
                 ("RowSystem.retry", "RowSystem.pipe"),
+                ("Shared.options_iff", "Multicycle.ValueFlow.Composition.Reservation.layouts_iff"),
+                ("Shared.service", "Shared.public_prefix"),
+                ("Shared.service", "Multicycle.ValueFlow.Composition.Reservation.rows_exact"),
+                ("Shared.service", "Multicycle.ValueFlow.Composition.Reservation.checkPeriod_iff"),
             ])
 
     review = [f"import {name}" for name in roots]

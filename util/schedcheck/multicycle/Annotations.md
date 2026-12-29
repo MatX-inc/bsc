@@ -370,6 +370,8 @@ This example uses distinct owner slots. If callers can merge endpoints across th
 
 **Schedule search.** The [scheduler guide](Scheduling.md) describes the executable Lean procedures for owner order, partial two-stage recipes and admission with a bounded history. Each procedure has a completeness theorem for its stated inputs. The selected implementation still needs to meet the public obligations.
 
+**Fixed resource uses.** [Shared](Scheduling.md#share-a-scaler) covers resource and offset lists with one use per resource per tick. The checked procedures project conflicts, arbitrate requests and enumerate layouts for a repeating batch. Choosing a binding and specifying stronger service requirements remain separate decisions.
+
 **Still proposed.** The complete textual grammar, a compiler importer, uniform generation of public guards from arbitrary hidden implementations, and a single checker for every protocol library are unfinished. The new syntax has not been run through the entire compiler corpus. The existing compiler evidence does not transfer by renaming its fields. General resource scheduling, hardware generation and multiple clock domains are separate projects.
 
 There are four questions to ask in a review. Are the primitive calls legal? Does the richer implementation meet its advertised schedule? Does every externally observed behavior have an explanation in the original atomic rules? Which proved implication connects those claims? A correct two-cycle service can lack an atomic interpretation. An atomic implementation can miss its two-cycle deadline.

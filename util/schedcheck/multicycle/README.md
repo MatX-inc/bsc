@@ -42,6 +42,7 @@ To try the client path using the bundled example, use `multicycle-demo/MkPair.le
 | Can these owners be ordered? | [RowOrder](lib/RowOrder.lean) and [inferOrder](NamedCalls.lean) | Find a passing permutation, test which comparisons are forced, or find a common order across observations the scheduler cannot distinguish. |
 | Can these rows be enforced with a finite window of grants? | [RowGate](lib/RowGate.lean) | Infer the least history depth for a fixed guard valuation and one chronological owner per clock, or prove that no such window suffices. |
 | Where can two private stages launch? | [SerialRecipe](lib/SerialRecipe.lean) | Fill missing offsets subject to exact requirements and gap bounds, or check an externally selected layout. |
+| Which launches can share a resource? | [Reservation](lib/Reservation.lean), [ReservationRows](lib/ReservationRows.lean) and [Periodic](lib/Periodic.lean) | Reserve every use of a grant, project resource conflicts into public rows, or infer all layouts that sustain a periodic batch. |
 | Why do the rows imply atomic source values? | [RowFootprintBridge](RowFootprintBridge.lean) and [RowRefinement](RowRefinement.lean) | Combine footprint coverage, a checked placement, physical execution and an isolated source-step proof to explain a due result even with younger work in flight. |
 | Are a child's scheduled calls legal? | [PhaseSchedule](TimedCalls.lean), public rows and launch groups | `checkTimedCalls` is equivalent to native `Modular.Legal` on each tick of the supplied prefix. The supplier proves coverage of mandatory methods and phase keys. |
 | Is the complete finite launch set legal if traffic stops? | [checkDrained](Drained.lean) | Checks through the first idle clock after all phases. The theorem covers every future tick, including required calls on idle clocks. For continuing traffic use the prefix API. |
@@ -51,6 +52,8 @@ To try the client path using the bundled example, use `multicycle-demo/MkPair.le
 | Does one accepted operation appear once at its fixed publication time? | `transfer` or `checked_prefix` plus a [certified supplier](lib/Boundary.lean) | The accepted stream, early results and done pulses agree with the contract. At publication, the retained values agree with running the original rule on the delayed accepted stream. |
 
 ## Evidence and scope
+
+**Shared.** [SharedSchedule](SharedSchedule.lean) proves that the [public rows](examples/Shared.sched) check precisely the scaler capacity on chronological traffic with one owner per call. Repeating one step and one direct call every two clocks works. Repeating every three clocks fails at +5 latency. [One extra clock](Scheduling.md#share-a-scaler) permits two layouts at interval three.
 
 **Pipe.** [RowAccumulator](RowAccumulator.lean) derives a certified child from [footprint coverage](RowFootprintExamples.lean) and a forwarding circuit. [RowPipeline](RowPipeline.lean) installs it with a private scaler. [RowAdmission](RowAdmission.lean) infers a four-clock grant history from the public rows. [RowSystem](RowSystem.lean) composes them for one optional request per clock. Every physical run agrees with a source that executes steps at +5 and clears immediately, including a step result and clear acknowledgment on the same clock.
 
