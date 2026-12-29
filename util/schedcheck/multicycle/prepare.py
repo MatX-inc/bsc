@@ -55,7 +55,7 @@ def collect(args):
                         "TimedCallsTest", "Overlap", "RowFootprintExamples",
                         "AccRows", "PipeRows", "PipeFootprints", "PipePrefix",
                         "RowAccumulator", "RowPipeline", "RowAdmission", "RowSystem", "SharedSchedule",
-                        "SharedArbiter", "SharedScale", "ExchangeRows"):
+                        "SharedArbiter", "SharedScale", "ExchangeRows", "MethodExamples"):
             paths.pop(example, None)
         for path in [*args.generated, args.proof]:
             if path.suffix != ".lean" or not NAME.fullmatch(path.stem):
@@ -141,25 +141,56 @@ def collect(args):
             ("TimingProgram.fastestStream_none", "TimingProgram.fastest_none"),
         ])
         if examples:
+            import emitted
             data["MkPair"] = (ROOT / GENERATED).read_bytes()
+            data["MkPairMethods"] = emitted.adapter("MkPair", data["MkPair"].decode()).encode()
+            for source in (HERE / "emitted.py", emitted.TEMPLATE):
+                documents[source.name] = source.read_bytes()
             roots.extend(["GeneratedPair", "PairInferred", "TimingChecks", "TimedCallsTest", "Overlap",
                           "SurfaceChecks", "RowSystem", "SharedScale", "InitiationChecks",
-                          "ExchangeRows"])
-            claims.extend("Schedcheck.Multicycle.Exchange." + n for n in
-                          ("remaining_eq", "supports_iff", "legal_iff", "domain_iff",
-                           "solutions_iff", "impossible_iff", "coherent", "rows_iff", "selected_rows",
-                           "published", "prime", "transfer", "serves", "serial", "compose",
-                           "specialize", "first_offer", "grants_iff", "rows_do_not_determine_grants",
-                           "replacement", "build"))
-            dependencies.extend(("Exchange.build", name) for name in
-                                ("Exchange.solutions_iff", "Exchange.supports_iff",
-                                 "Exchange.rows_iff", "checkOrder_exact", "Exchange.prime",
-                                 "Exchange.transfer", "Exchange.published", "Exchange.serial",
-                                 "Exchange.serves"))
-            dependencies.append(("Exchange.replacement", "Exchange.specialize"))
-            dependencies.extend(("Exchange.grants_iff", name) for name in
-                                ("Exchange.first_offer", "Exchange.specialize", "Exchange.serves"))
-            dependencies.append(("Exchange.rows_do_not_determine_grants", "Exchange.first_offer"))
+                          "ExchangeRows", "MethodExamples"])
+            for namespace, names in (
+                ("Exchange", ("legal_iff", "domain_iff", "solutions_iff", "impossible_iff",
+                              "coherent", "build", "erase", "grants_iff", "start", "selected")),
+                ("MethodBody", ("workload_iff", "twoOffers_workload")),
+                ("MethodBody.Contract", ("one_method", "describes", "coverage", "selected",
+                                         "publishes", "grants_iff", "service_iff", "stable", "responses",
+                                         "refute_pair", "canServe_iff",
+                                         "failure_iff", "refused", "accepts_iff", "promises_iff",
+                                         "verify", "entry", "ready_iff", "implement",
+                                         "horizon_exact", "infer", "verified_iff", "no_implementation", "short_iff",
+                                         "servesPin_iff", "rigid_iff", "rigid")),
+                ("MethodBody.Register", ("Valid.locality", "run_iff")),
+                ("MkPairMethods", ("keys_eq", "covers", "program", "valid", "emitted",
+                                   "clean", "idle", "certified")),
+                ("MethodExamples", ("checked", "mixed", "refuse_early", "fixed_cases",
+                                    "fixed_result", "missed_pin")),
+            ):
+                claims.extend(f"Schedcheck.Multicycle.{namespace}.{name}" for name in names)
+            dependencies.extend(("MethodBody.Contract.canServe_iff", name) for name in
+                                ("Multicycle.Annotations.Horizon.Pattern.check_minII_iff",
+                                 "Multicycle.Annotations.RowGate.infer_sound"))
+            dependencies.extend(("MethodExamples.fixed_result", name) for name in
+                                ("MethodBody.Contract.rigid", "MethodBody.Contract.rigid_iff",
+                                 "Multicycle.ValueFlow.Composition.Refinement.check_iff",
+                                 "rows_publish_atomically"))
+            dependencies.extend(("Exchange.selected", name) for name in
+                                ("Exchange.solutions_iff", "Exchange.build", "Exchange.erase",
+                                 "Exchange.grants_iff", "MethodBody.Contract.verify",
+                                 "Multicycle.Annotations.RowGate.infer_sound",
+                                 "rows_publish_atomically", "rows_final_state"))
+            dependencies.extend(("MethodExamples.checked", name) for name in
+                                ("MkPair.built", "MkPair.fpOk", "MkPairMethods.program",
+                                 "MkPairMethods.emitted", "MkPairMethods.valid",
+                                 "MethodBody.Register.Valid.locality", "MethodBody.Register.run_iff",
+                                 "MethodBody.Contract.ready_iff", "MethodBody.Contract.stable",
+                                 "MethodBody.Contract.infer", "MethodBody.Contract.horizon_exact",
+                                 "Multicycle.Annotations.RowGate.infer_iff",
+                                 "MethodBody.Contract.service_iff", "MethodBody.Contract.one_method",
+                                 "Multicycle.Annotations.Horizon.Pattern.generate_cover",
+                                 "Multicycle.Annotations.Horizon.Pattern.check_minII_iff",
+                                 "Multicycle.Annotations.RowGate.infer_sound",
+                                 "rows_publish_atomically", "rows_final_state"))
             claims.extend("Schedcheck.Multicycle.TimingChecks." + n for n in
                           ("cross_method", "strict", "phases", "table_forces", "inverted", "chain",
                            "diagnostic_limit", "unsupported_rows"))

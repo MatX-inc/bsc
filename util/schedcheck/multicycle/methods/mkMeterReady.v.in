@@ -1,0 +1,26 @@
+// One request port and a separate result channel for each method.
+module mkMeterReady(input CLK, RST_N, valid, peek, input [7:0] amount,
+                    output ready, peek_valid, output [7:0] peek_value,
+                    output add_valid, output reg [7:0] add_value);
+   wire issue;
+   reg [1:0] pending;
+   reg [7:0] operand;
+   wire can_add, can_peek;
+   MethodGuard gate(.CLK(CLK), .RST_N(RST_N), .valid(valid),
+                    .method_id(peek ? 1'd@PEEK@ : 1'd@ADD@), .ready(ready), .grant(issue));
+   // Capture the old count as the method result at issue. No read or
+   // update can intervene before the buffered operand commits at +2.
+   mkMeter body(.CLK(CLK), .RST_N(RST_N), .EN_add(pending[1]), .add_x(operand),
+                .RDY_add(can_add), .EN_peek(issue), .RDY_peek(can_peek), .peek(peek_value));
+   assign peek_valid = issue && peek;
+   assign add_valid = pending[0];
+   always @(posedge CLK)
+     if (!RST_N) pending <= 0;
+     else begin
+        pending <= {pending[0], issue && !peek};
+        if (issue && !peek) begin
+           operand <= amount;
+           add_value <= peek_value;
+        end
+     end
+endmodule

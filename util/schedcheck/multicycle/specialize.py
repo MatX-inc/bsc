@@ -11,11 +11,10 @@ import shutil
 import subprocess
 import sys
 
-from surface import parse_schedule
+import emitted
 
 HERE = Path(__file__).resolve().parent
 FAMILY = HERE / "family"
-FIFO = HERE / "examples/FIFO.sched"
 CHILDREN = ("a", "b")
 ORDERS = (("ab", "ba"), ("ba", "ab"))
 PREFIX = "RL_result_"
@@ -74,9 +73,76 @@ class Binding:
     first: str
     latency: int
 
-    def period(self):
-        # After each accepted pair only the seeded slot holds a token.
-        return max(self.a, self.b)
+
+@dataclass(frozen=True)
+class Provider:
+    deq_first: bool
+    writeback: int
+    minimum_ii: int
+
+
+def supplier_source(args, storage):
+    source = ["package Client;", "import Exchange::*;", "import Slots::*;",
+              f"typedef {args.payload}#({args.width}) Payload;"]
+    for age in range(4):
+        source += ["(* synthesize *)", f"module mkProvider{age}(Slot#(Payload));",
+                   f"    let slot <- mkSlot({age}, {storage == 'split'});",
+                   "    return slot;", "endmodule"]
+    source += ["(* synthesize *)", "module mkExchangeBody(ExchangeMethod#(Payload));",
+               f"    let body <- mkExchangeMethod({args.seed == 'a'}, {args.value});",
+               "    return body;", "endmodule", "interface Client;",
+               "    method Action callBody(Payload amount);", "endinterface",
+               "(* synthesize *)", "module mkClient(Client);",
+               "    ExchangeMethod#(Payload) body <- mkExchangeBody;",
+               "    method Action callBody(Payload amount);",
+               "        let pair <- body.exchange(amount);", "    endmethod", "endmodule",
+               "endpackage", ""]
+    return "\n".join(source)
+
+
+# Use one definition for the executable proposal and its kernel check.
+PROVIDER_CLOCKS = """import ExchangeFamily
+import MkExchangeBodyMethods
+open Schedcheck.Multicycle.Exchange Schedcheck.Multicycle.MkExchangeBodyMethods
+
+def supplier := contract (fun _ => {})
+def providerClocks (age : Nat) : Nat × Nat :=
+  let p : Binding := ⟨age,0,true,0⟩
+  let c := p.bindTo supplier true {}
+  ((c.timing 0).writeback, c.pattern.minII 0)
+"""
+
+
+def suppliers(path, args, storage):
+    """Get composition constraints from the children and timing from the emitted body."""
+    path.mkdir()
+    for source in ("Exchange.bsv", "Slots.bsv"):
+        shutil.copyfile(FAMILY / source, path / source)
+    (path / "Client.bsv").write_text(supplier_source(args, storage))
+    names, library = emitted.extract(path, "MkExchangeBody")
+    require(names == ["exchange"], f"Unexpected Exchange body: {names}")
+    run(path, ["bluetcl", str(FAMILY / "providers.tcl")], "providers.tsv")
+    relations = [line.split("\t") for line in (path / "providers.tsv").read_text().splitlines()]
+    (path / "Providers.lean").write_text(PROVIDER_CLOCKS + """
+def main : IO Unit := do
+  for age in List.range 4 do
+    let (w, ii) := providerClocks age
+    IO.println [w, ii]
+""")
+    clocks = emitted.run(path, ["lean", "-j1", "--run", "Providers.lean"], "Providers.log", library)
+    profiles = []
+    for age, line in enumerate(clocks.splitlines()):
+        actual = {tuple(row) for i, *row in relations if i == str(age)}
+        earlier = [(a, b) for a, b, rel in actual if rel == "<R"]
+        require(len(earlier) == 1, f"No unique slot precedence at age {age}: {actual}")
+        first, second = earlier[0]
+        require({first, second} == {"enq", "deq"} and
+                actual == {(first, first, "C"), (second, second, "C"),
+                           (first, second, "<R"), (second, first, ">R")},
+                f"Unexpected provider relations at age {age}: {actual}")
+        profiles.append(Provider(first == "deq", *json.loads(line)))
+    require(len(profiles) == 4, "Incomplete provider set")
+    return profiles, library
 
 
 def domain():
@@ -84,21 +150,10 @@ def domain():
         yield Binding(a, b, order[0], latency)
 
 
-def orders(graph):
-    """Project each public row onto the two actual owners of a slot."""
-    title, param, methods, rows, _, clock_param = parse_schedule(FIFO.read_text(), str(FIFO))
-    require((title, param) == ("FIFO", "D") and set(methods) == {"enq", "deq"}
-            and not clock_param and not any(r.guard for r in rows), "Unsupported FIFO contract")
-    allowed = {}
-    for q, sites in graph["calls"].items():
-        for age in range(4):
-            mode = "positive" if age else "0"
-            allowed[q, age] = set()
-            for order in ORDERS:
-                calls = [(method, 0, order.index(owner)) for method, owner in sites.items()]
-                if not any(row.violation(calls, mode, {}) for row in rows):
-                    allowed[q, age].add(order[0])
-    return allowed
+def orders(graph, profiles):
+    """Project each compiled child precedence onto the two actual transfer owners."""
+    return {(q, age): {sites["deq" if p.deq_first else "enq"]}
+            for q, sites in graph["calls"].items() for age, p in enumerate(profiles)}
 
 
 def admits_pair(graph, binding):
@@ -115,13 +170,22 @@ def admits_pair(graph, binding):
     return full == initial
 
 
-def matches(binding, requirements):
+def matches(binding, requirements, graph, profiles):
     fields = {**asdict(binding), "cut_response": binding.latency == 1}
-    return all(binding.period() <= value if key == "ii" else fields[key] == value
-               for key, value in requirements.items())
+    body = profiles[fields[graph["seed"]]]
+    for key, value in requirements.items():
+        if key == "ii":
+            if body.minimum_ii > value:
+                return False
+        elif key == "publish":
+            if body.writeback > value:
+                return False
+        elif fields[key] != value:
+            return False
+    return True
 
 
-def explain(graph, allowed, legal, core, requested):
+def explain(graph, allowed, legal, core, requested, profiles):
     # A cycle can involve both pins even if the initializer already rules
     # out one of them. Show the direct conflict as well as the minimal set.
     if all(q in requested and (q, requested[q]) in allowed for q in CHILDREN):
@@ -129,10 +193,16 @@ def explain(graph, allowed, legal, core, requested):
         if len(a) == len(b) == 1 and a != b:
             x, y = next(iter(a)), next(iter(b))
             return f"Cycle: a requires {x} before {y}, b requires {y} before {x}"
-    if "ii" in core:
-        others = {k: v for k, v in core.items() if k != "ii"}
-        period = min(b.period() for b in legal if matches(b, others))
-        return f"The seeded slot needs {period} clocks before another accepted pair"
+    for clock in ("ii", "publish"):
+        if clock in core:
+            others = {k: v for k, v in core.items() if k != clock}
+            viable = [profiles[getattr(b, graph["seed"])] for b in legal
+                      if matches(b, others, graph, profiles)]
+            if clock == "ii":
+                minimum = min(p.minimum_ii for p in viable)
+                return emitted.explanation("exchange", 4, core[clock], minimum)
+            earliest = min(p.writeback for p in viable)
+            return emitted.explanation("exchange", 1, core[clock], earliest)
     if any(core.get(q, 0) > 3 for q in CHILDREN):
         return "The one-slot family offers minimum ages 0 through 3"
     if core.get("latency", 0) > 1:
@@ -145,21 +215,21 @@ def explain(graph, allowed, legal, core, requested):
             "dequeue first and the empty slot needs enqueue first.")
 
 
-def solve(graph, requirements):
-    allowed = orders(graph)
+def solve(graph, requirements, profiles):
+    allowed = orders(graph, profiles)
     legal = [b for b in domain()
              if all(b.first in allowed[q, getattr(b, q)] for q in CHILDREN)
              and admits_pair(graph, b)]
-    choices = [b for b in legal if matches(b, requirements)]
+    choices = [b for b in legal if matches(b, requirements, graph, profiles)]
     if choices:
         return choices, {}
     # Deletion gives a subset-minimal conflict, not necessarily the smallest.
     core = requirements.copy()
     for key in requirements:
         smaller = {k: v for k, v in core.items() if k != key}
-        if not any(matches(b, smaller) for b in legal):
+        if not any(matches(b, smaller, graph, profiles) for b in legal):
             core = smaller
-    reason = explain(graph, allowed, legal, core, requirements)
+    reason = explain(graph, allowed, legal, core, requirements, profiles)
     return [], {"conflict": core, "reasons": [reason]}
 
 
@@ -240,7 +310,7 @@ def check_realization(facts, graph, binding, args):
                 "Registered responses have an input path")
 
 
-def selection_proof(seed, request, choices, conflict):
+def selection_proof(seed, request, choices, conflict, profiles):
     def flag(value):
         return str(value).lower()
 
@@ -251,48 +321,76 @@ def selection_proof(seed, request, choices, conflict):
             value = pins[key] == "ab" if key == "first" else pins[key]
             return "some " + flag(value)
 
-        values = [optional(key) for key in ("a", "b", "first", "latency", "ii")]
+        values = [optional(key) for key in ("a", "b", "first", "latency", "ii", "publish")]
         values.append(flag(pins.get("cut_response", False)))
         return "⟨" + ", ".join(values) + "⟩"
 
     members = ", ".join(f"⟨{b.a}, {b.b}, {flag(b.first == 'ab')}, {b.latency}⟩" for b in choices)
-    proof = f"""import ExchangeFamily
-open Schedcheck.Multicycle.Exchange
+    directions = ", ".join(flag(p.deq_first) for p in profiles)
+    clocks = ", ".join(f"({p.writeback}, {p.minimum_ii})" for p in profiles)
+    proof = PROVIDER_CLOCKS + f"""
+set_option maxHeartbeats 4000000
+theorem provider_facts : (List.range 4).map providerClocks = [{clocks}] := by decide
 
+def deqFirst (age : Nat) := ([{directions}] : List Bool).getD age false
 def seedA := {flag(seed == 'a')}
 def requested : Request := {recipe(request)}
 def reported : List Binding := [{members}]
 
-theorem complete : solutions seedA requested = reported := by decide
+theorem complete : solutions supplier deqFirst seedA requested = reported := by decide
 
-theorem checked (p : Binding) : p ∈ reported ↔ Meets seedA requested p := by
+theorem selection_exact (p : Binding) : p ∈ reported ↔ Meets supplier deqFirst seedA requested p := by
   rw [← complete, solutions_iff]
 """
-
 
     if not choices:
         core = conflict["conflict"]
         proof += f"""
 def conflict : Request := {recipe(core)}
-theorem impossible : ¬ ∃ p, Meets seedA requested p :=
-  (impossible_iff _ _).mp complete
-theorem conflict_empty : solutions seedA conflict = [] := by decide
+theorem impossible : ¬ ∃ p, Meets supplier deqFirst seedA requested p :=
+  (impossible_iff ..).mp complete
+theorem conflict_empty : solutions supplier deqFirst seedA conflict = [] := by decide
 """
         for key in core:
             smaller = {k: v for k, v in core.items() if k != key}
-            proof += f"theorem drop_{key} : solutions seedA {recipe(smaller)} ≠ [] := by decide\n"
+            proof += f"theorem drop_{key} : solutions supplier deqFirst seedA {recipe(smaller)} ≠ [] := by decide\n"
     return proof
 
 
-def check_selection(path, seed, request, choices, conflict):
-    path.mkdir()
-    for filename in ("ExchangeFamily.lean", "lean-toolchain"):
-        shutil.copyfile(HERE / filename, path / filename)
-    (path / "Selection.lean").write_text(selection_proof(seed, request, choices, conflict))
-    for name in ("ExchangeFamily", "Selection"):
-        run(path, ["lean", "-j1", "-DwarningAsError=true", "-o", name + ".olean",
-                   name + ".lean"], name + ".log")
-    run(path, ["leanchecker", "--verbose", "ExchangeFamily", "Selection"], "replay.log")
+def check_selection(path, seed, request, choices, conflict, profiles, library):
+    proof = selection_proof(seed, request, choices, conflict, profiles)
+    (path / "Selection.lean").write_text(proof)
+    emitted.check(path, "Selection", library)
+    emitted.run(path, ["leanchecker", "--verbose", "MkExchangeBody", "MkExchangeBodyMethods",
+                       "Selection"], "selection-replay.log", library)
+
+
+def use_proof(binding):
+    return f"""import ExchangeRows
+import Selection
+open Schedcheck.Multicycle.MethodBody Schedcheck.Multicycle.MkExchangeBodyMethods
+open Schedcheck.Multicycle.Exchange (Binding solutions)
+
+def chosen : Binding := ⟨{binding.a}, {binding.b}, {str(binding.first == "ab").lower()}, {binding.latency}⟩
+theorem selected : chosen ∈ solutions supplier deqFirst seedA requested := by
+  rw [complete]; decide
+
+def useContract := chosen.bindTo supplier seedA requested
+def timing := useContract.timing
+def pins := useContract.ask
+theorem same_body : useContract = contract timing pins := rfl
+"""
+
+
+STARTED = """
+theorem startup {V : Type} (ops : MkExchangeBody.Ops V) (E : Modular.EqC V)
+    (u : MkExchangeBody.St → Nat → V) (arg : Nat → V) :
+    ∃ g, useContract.gate = some g ∧ Schedcheck.Multicycle.Exchange.Started useContract
+      (bodies ops E u timing pins) arg g := by
+  obtain ⟨g,found,_⟩ := Option.map_eq_some_iff.mp exact_table
+  exact ⟨g,found,Schedcheck.Multicycle.Exchange.selected supplier arg deqFirst seedA
+    requested chosen selected (bodies ops E u timing pins) found⟩
+"""
 
 
 def arguments():
@@ -306,6 +404,7 @@ def arguments():
     p.add_argument("--age-b", dest="b", type=int, help="pin the minimum age in B")
     p.add_argument("--first", choices=ORDERS[0], help="pin the first owner in each pair")
     p.add_argument("--ii", type=int, help="must serve offers this many clocks apart or farther")
+    p.add_argument("--publish", type=int, help="exact publication cut relative to grant")
     p.add_argument("--latency", type=int, help="exact clocks from grant to both results")
     p.add_argument("--cut-response", action="store_true", help="isolate responses from inputs")
     p.add_argument("--storage", choices=("packed", "split"), help="pin private storage")
@@ -319,16 +418,16 @@ def arguments():
     args = p.parse_args()
     if args.width < 1 or args.value < 0 or args.value.bit_length() > args.width:
         p.error("positive width and a representable unsigned initial value required")
-    for key in ("a", "b", "latency"):
+    for key in ("a", "b", "latency", "publish"):
         if getattr(args, key) is not None and getattr(args, key) < 0:
-            p.error("ages and latency must be natural numbers")
-    if args.ii is not None and args.ii < 1:
-        p.error("II must be positive")
+            p.error("ages and clocks must be natural numbers")
+    if args.ii is not None and args.ii < 0:
+        p.error("II must be a natural number")
     return args
 
 
 def specialize(args, out, report):
-    requirements = {key: getattr(args, key) for key in ("a", "b", "first", "ii", "latency")
+    requirements = {key: getattr(args, key) for key in ("a", "b", "first", "ii", "latency", "publish")
                     if getattr(args, key) is not None}
     if args.cut_response:
         requirements["cut_response"] = True
@@ -339,9 +438,12 @@ def specialize(args, out, report):
     opened, graph = elaborate(out / "open", args)
     report["graph"] = graph
     report["guards"] = dict(opened["rule"])
-    choices, conflict = solve(graph, requirements)
+    storage = args.storage or ("split" if args.no_data_ready else "packed")
+    profiles, library = suppliers(out / "proof", args, storage)
+    report["providers"] = list(map(asdict, profiles))
+    choices, conflict = solve(graph, requirements, profiles)
     report.update(choices=list(map(asdict, choices)), **conflict)
-    check_selection(out / "proof", graph["seed"], requirements, choices, conflict)
+    check_selection(out / "proof", graph["seed"], requirements, choices, conflict, profiles, library)
     report["selection_replayed"] = True
     if not choices:
         report["status"] = "infeasible-in-family"
@@ -351,13 +453,22 @@ def specialize(args, out, report):
         return 0
     # Keep tie-breaking out of the contract. Only the chosen binding builds hardware.
     binding = choices[0]
-    storage = args.storage or ("split" if args.no_data_ready else "packed")
+    shutil.copyfile(HERE / "ExchangeRows.lean", out / "proof/ExchangeRows.lean")
+    emitted.check(out / "proof", "ExchangeRows", library)
+    use = emitted.verify(out / "proof", "MkExchangeBody", ["exchange"], library, None, None,
+                         binding=use_proof(binding), extra=STARTED)
+    require("reasons" not in use, "Selected clocks disagree with the emitted Exchange method")
+    report["contract"] = use
     report.update(selected=asdict(binding), storage=storage)
     closed, actual = elaborate(out / "closed", args, binding, storage)
     require(actual == graph, "The selected elaboration changed the original calls")
     check_realization(closed, actual, binding, args)
     report["paths"] = closed["path"]
     report["execution"] = [x for x, in closed["execution"]]
+    (out / "closed/MethodGuard.v").write_text(emitted.guard(use))
+    wrapper = (FAMILY / "mkExchangeReady.v").read_text().replace("`W", str(args.width))
+    (out / "closed/mkExchangeReady.v").write_text(wrapper)
+    shutil.copyfile(out / "proof/mkExchangeBody.v", out / "closed/mkExchangeBody.v")
     if args.emit_only:
         report["status"] = "emitted"
     else:
@@ -365,7 +476,10 @@ def specialize(args, out, report):
         report["rtl_checks"] = prove(out / "closed", binding, storage, args, run)
         if args.native:
             shutil.copyfile(HERE / "lean-toolchain", out / "closed/lean-toolchain")
-            run(out / "closed", ["schedcheck", "--check", "mkFlat.ba"], "native.log")
+            # Use the same kernel and modular sources as the emitted method proof.
+            prefix = subprocess.check_output(["lean", "--print-prefix"], cwd=HERE, text=True).strip()
+            run(out / "closed", ["schedcheck", "--check", "--lean-lib=" + str(library),
+                                 "--lean=" + str(Path(prefix) / "bin/lean"), "mkFlat.ba"], "native.log")
             report["native"] = "mkFlat"
             report["native_execution"] = [x for x, in closed["inline"]]
         report["status"] = "verified"
@@ -386,10 +500,10 @@ def main():
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         report.update(status="unverified", error=str(error))
         status = 2
-    inputs = [HERE / "specialize.py", HERE / "surface.py", FIFO, HERE / "ExchangeFamily.lean",
-              HERE / "lean-toolchain", *sorted(FAMILY.glob("*.bsv")), FAMILY / "inspect.tcl"]
+    inputs = [HERE / "specialize.py", HERE / "emitted.py", emitted.TEMPLATE, HERE / "ExchangeFamily.lean", HERE / "ExchangeRows.lean",
+              HERE / "lean-toolchain", *sorted(FAMILY.glob("*.bsv")), FAMILY / "inspect.tcl", FAMILY / "providers.tcl", FAMILY / "mkExchangeReady.v"]
     if "rtl_checks" in report:
-        inputs += [HERE / "check_exchange.py", FAMILY / "Check.v", FAMILY / "SlotLaw.v"]
+        inputs += [HERE / "check_exchange.py", FAMILY / "Check.v", FAMILY / "SlotLaw.v", FAMILY / "CheckReady.v"]
     report["sources"] = {str(p.relative_to(HERE)): sha256(p.read_bytes()).hexdigest() for p in inputs}
     report["artifacts"] = {str(p.relative_to(out)): sha256(p.read_bytes()).hexdigest()
                            for p in sorted(out.rglob("*")) if p.suffix in (".v", ".bsv", ".ba",

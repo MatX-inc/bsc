@@ -140,7 +140,7 @@ variable {H G E K V : Type} [DecidableEq H] [DecidableEq M]
 
 /-- With one owner per call, checking both orientations reduces to
 the forward order on live pairs. Unused owner slots may be present. -/
-private theorem check_forward {s : Sample H M G} {ids : List H} (nd : ids.Nodup)
+theorem check_forward {s : Sample H M G} {ids : List H} (nd : ids.Nodup)
     (covered : ∀ h, s.live h = true → h ∈ ids) (rs : List (Interaction M G)) :
     Annotations.check s rs ids id ids = true ↔
       ∀ a b, s.live a = true → s.live b = true → Before a b ids → ¬ Forbids s rs a b .forward := by

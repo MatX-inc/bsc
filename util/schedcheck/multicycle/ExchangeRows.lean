@@ -1,85 +1,103 @@
-import Contract_FIFO
-import ExchangeService
+import ExchangeFamily
+import MethodTable
 
-/-! Tie the family to the generated public rows and the opaque caller. -/
+/-! The first active clock reserves a slot for the initializer. Its
+    contents are already the initial state of the emitted atomic method.
+    Erase this reservation before interpreting any client results. -/
+
+open Multicycle.ProtectedCut Multicycle.ValueFlow Multicycle.ValueFlow.Composition
+open Schedcheck.Multicycle.MethodBody
 namespace Schedcheck.Multicycle.Exchange
-open Multicycle.Annotations
-open Contract_FIFO
 
-def groups (deqFirst : Bool) : List (List (Method × Nat)) :=
-  if deqFirst then [[(.m_deq, 0)], [(.m_enq, 0)]] else [[(.m_enq, 0)], [(.m_deq, 0)]]
+variable {M K V : Type}
 
-def Permitted (d : Nat) (deqFirst : Bool) : Prop :=
-  let g := groups deqFirst
-  Satisfies (NamedCalls.sample g (fun _ => false)) (contract d).rows
-    (NamedCalls.owner g) (List.range g.length)
+def prime (m : M) (offers : Delay.Stream M) : Delay.Stream M
+  | 0 => some m
+  | t+1 => offers (t+1)
 
-theorem rows_iff (d : Nat) (deqFirst : Bool) :
-    Permitted d deqFirst ↔ orderOK d deqFirst = true := by
-  unfold Permitted
-  dsimp only
-  rw [← checkOrder_exact]
-  cases d with
-  | zero => cases deqFirst <;> decide
-  | succ n =>
-    rw [show (contract (n + 1)).rows = (contract 1).rows by simp [contract],
-        show orderOK (n + 1) deqFirst = orderOK 1 deqFirst by simp [orderOK]]
-    cases deqFirst <;> decide
+def client (xs : Delay.Stream M) : Delay.Stream M
+  | 0 => none
+  | t+1 => xs (t+1)
 
-/-- The same positive order rows permit arbitrarily different service.
-    After n idle clocks the faster slot grants while the slower one refuses. -/
-theorem rows_do_not_determine_grants {α β ι : Type} (forward : ι → α → β)
-    (back : ι → β → α) (x : α) (i : ι) {n m : Nat} (slower : n < m) :
-    let offers := List.replicate n none ++ [some i]
-    let replies := fun d => (trace (reference forward back d) (x, d) offers).1.map granted
-    (contract (n + 1)).rows = (contract (m + 1)).rows ∧
-      replies n = offers.map Option.isSome ∧ replies m ≠ offers.map Option.isSome := by
-  refine ⟨by simp [contract], (first_offer forward back n x i n).2.mpr (Nat.le_refl n), ?_⟩
-  exact fun h => (Nat.not_le.mpr slower) ((first_offer forward back m x i n).2.mp h)
+def externalGrants (g : Gate M) (m : M) (xs : Delay.Stream M) :=
+  client (grant g (prime m xs))
 
-theorem selected_rows {seedA : Bool} {r : Request} {p : Binding}
-    (h : p ∈ solutions seedA r) :
-    Permitted p.a p.abFirst ∧ Permitted p.b (!p.abFirst) := by
-  simp only [solutions, List.mem_filter, Bool.and_eq_true, Binding.legal] at h
-  rw [rows_iff, rows_iff]
-  exact h.2.1.1.1
+theorem erase (g : Gate M) (m : M) (xs : Delay.Stream M) :
+    grant g (externalGrants g m xs) = externalGrants g m xs := by
+  have ok := grant_legal g (prime m xs)
+  have kept (t : Nat) (x : M) (h : externalGrants g m xs t = some x) :
+      grant g (prime m xs) t = some x := by
+    cases t
+    · contradiction
+    · exact h
+  apply (grant_fixed_iff _ _).mpr
+  exact ⟨fun t x hx => ok.1 t x (kept t x hx),
+    fun i j x y lt hx hy => ok.2 i j x y lt (kept i x hx) (kept j y hy)⟩
 
-/-- The caller is oriented by the priming value. The transformation and
-    return functions exchange roles when B carries the initial token. -/
-theorem build {α β ι σ τ : Type} {seedA : Bool} {r : Request} {b : Binding}
-    (h : b ∈ solutions seedA r)
-    (forward : ι → α → β) (back : ι → β → α)
-    {p : Provider α σ} {q : Provider β τ}
-    {decode : σ → Contents α} {read : τ → Contents β}
-    (hp : Conforms (b.age seedA) p decode) (hq : Conforms (b.age (!seedA)) q read)
-    (x : α) :
-    (Permitted b.a b.abFirst ∧ Permitted b.b (!b.abFirst)) ∧
-    (∀ gap, r.ii = some gap → Supports (b.age seedA) gap) ∧
-    ∀ offers : List (Option ι),
-      let start := ((p.tick p.reset (some x) false).2, q.reset)
-      let l := trace (linked p q forward back) start offers
-      let a := trace (reference forward back (b.age seedA - 1)) (x, b.age seedA - 1) offers
-      l.1 = a.1 ∧ Related decode read l.2 a.2 ∧
-      Serial forward back (b.age seedA - 1) (x, b.age seedA - 1) offers l.1 a.2 ∧
-      ∀ gap, r.ii = some gap → Spaced gap 0 offers →
-        l.1.map granted = offers.map Option.isSome := by
-  have meet := (solutions_iff seedA r b).mp h
-  have pos := meet.2.1.1.2.1
-  have zero := meet.2.1.1.2.2
-  have hp' : Conforms (b.age seedA - 1 + 1) p decode := by
-    rw [Nat.sub_add_cancel pos]
-    exact hp
-  rw [zero] at hq
-  refine ⟨selected_rows h, meet.2.2, ?_⟩
-  intro offers
-  obtain ⟨eq, rel⟩ := specialize forward back hp' hq x offers
-  refine ⟨eq, rel, ?_⟩
-  rw [eq]
-  refine ⟨serial forward back _ _ _, ?_⟩
-  intro gap requested spaced
-  have enough : Supports (b.age seedA - 1 + 1) gap := by
-    rw [Nat.sub_add_cancel pos]
-    exact meet.2.2 _ requested
-  exact serves forward back enough x 0 offers spaced
+variable [DecidableEq M] [DecidableEq K] (c : Contract M K)
+  (b : c.Bodies V) (arg : Nat → V) {g : Gate M}
+
+include b arg in
+theorem grants_iff (due : c.Due) (found : c.gate = some g)
+    (m : M) (xs : Delay.Stream M) (only : Only xs m) :
+    externalGrants g m xs = client xs ↔ Spaced (prime m xs) (c.pattern.minII m) := by
+  have single : Only (prime m xs) m := by
+    intro t ht
+    cases t with
+    | zero => rfl
+    | succ t => exact only (t+1) ht
+  rw [← c.grants_iff b arg due found m _ single]
+  have first : grant g (prime m xs) 0 = some m := by
+    obtain ⟨_,_,rfl⟩ := Option.map_eq_some_iff.mp found
+    simp [grant,history,allows,prime]
+  constructor
+  · intro ok
+    funext t
+    cases t with
+    | zero => exact first
+    | succ t => exact congrFun ok (t+1)
+  · intro ok
+    unfold externalGrants
+    rw [ok]
+    funext t
+    cases t <;> rfl
+
+/-- One certificate covers all traffic after reset. The priming tick
+    only changes admission, never the state or responses of the client's
+    reference run. In particular there is no phantom first result. -/
+structure Started (g : Gate M) : Prop where
+  exactGap : ∀ m xs, Only xs m →
+    (externalGrants g m xs = client xs ↔ Spaced (prime m xs) (c.pattern.minII m))
+  service : ∀ m xs, Only xs m → Spaced (prime m xs) (c.interval m) →
+    externalGrants g m xs = client xs
+  publications : ∀ m xs n, c.Published b arg (externalGrants g m xs) n
+  replies : ∀ m xs n s, ∃ ref,
+    run (c.atomic b arg (externalGrants g m xs) n) (List.range n) s = some ref ∧
+    ∀ y t, c.response b arg (externalGrants g m xs) n s y t =
+      if c.latency y ≤ t then
+        Contract.pulses (externalGrants g m xs) n y (fun h => some (ref (.inr (h,none))))
+          (t - c.latency y)
+      else none
+
+theorem start (found : c.gate = some g) (checked : c.Verified b arg g) :
+    Started c b arg g := by
+  have exactGap := grants_iff c b arg (fun m => (checked.meets m).1) found
+  refine ⟨exactGap,?_,?_,?_⟩
+  · intro m xs only spaced
+    apply (exactGap m xs only).mpr
+    exact fun i j lt x y => Nat.le_trans (Nat.add_le_add_left (checked.meets m).2.2.2 i)
+      (spaced i j lt x y)
+  · intro m xs n
+    have h := checked.published (externalGrants g m xs) n
+    rwa [erase] at h
+  · intro m xs n s
+    have h := checked.replies (externalGrants g m xs) n s
+    rwa [erase] at h
+
+theorem selected (order : Nat → Bool) (seed : Bool) (r : Request) (p : Binding)
+    (chosen : p ∈ solutions c order seed r)
+    (body : (p.bindTo c seed r).Bodies V) (found : (p.bindTo c seed r).gate = some g) :
+    Started (p.bindTo c seed r) body arg g :=
+  start _ body arg found (build c order seed r chosen body arg found)
 
 end Schedcheck.Multicycle.Exchange

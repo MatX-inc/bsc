@@ -4,6 +4,8 @@ import RowRefinement
 import RowGate
 import HorizonInventory
 import CallInventory
+import MethodRigid
+import RegisterBody
 import SerialRecipe
 import ReservationRows
 import Periodic

@@ -1,0 +1,41 @@
+// The reference captures a complete write at issue. The physical body
+// holds only the argument and computes its update at writeback.
+module CheckMeter(input CLK, RST_N, valid, peek, input [7:0] amount, output ok);
+   wire ready, peek_valid, add_valid, canAdd, canPeek;
+   wire [7:0] peek_value, add_value, actual, operand;
+   wire [1:0] pending;
+   wire [@BITS@-1:0] past;
+   mkMeterReady dut(.CLK(CLK), .RST_N(RST_N), .valid(valid), .peek(peek), .amount(amount),
+                    .ready(ready), .peek_valid(peek_valid), .peek_value(peek_value),
+                    .add_valid(add_valid), .add_value(add_value), .tapState(actual),
+                    .tapPast(past), .pending(pending), .operand(operand),
+                    .can_add(canAdd), .can_peek(canPeek));
+
+   reg [@BITS@-1:0] log;
+   wire allowed = RST_N && (peek ? (@ALLOW_PEEK@) : (@ALLOW_ADD@));
+   wire take = valid && allowed;
+   wire update = take && !peek;
+   wire [1:0] eventMask = take ? (peek ? 2'd@PEEK_MASK@ : 2'd@ADD_MASK@) : 0;
+   wire first = log[@ADD@];
+   wire second = log[@ADD@+2];
+
+   reg [7:0] committed, buffered, result;
+   always @(posedge CLK)
+     if (!RST_N) begin
+        committed <= 0;
+        log <= 0;
+     end else begin
+        log <= (log << 2) | eventMask;
+        if (second) committed <= buffered;
+        if (update) begin
+           buffered <= committed + amount;
+           result <= committed;
+        end
+     end
+   assign ok = past == log && ready == allowed && canAdd && canPeek &&
+               !(first && second) && (!allowed || !(first || second)) &&
+               actual == committed && pending == {second,first} &&
+               (!(first || second) || buffered == actual + operand) &&
+               peek_valid == (take && peek) && (!peek_valid || peek_value == committed) &&
+               add_valid == first && (!add_valid || add_value == result);
+endmodule

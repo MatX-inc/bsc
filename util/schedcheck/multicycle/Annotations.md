@@ -111,7 +111,7 @@ D = 3             -   -   -  10  20  30    40, 50, 60
 
 **When is one transfer per clock possible?** For positive n, fill for n clocks, then offer one dequeue and one replacement every clock. Every request in every finite prefix of this workload succeeds exactly when C is at least n. Bypass needs only one slot. A one-slot queue can honor a three-clock minimum age, but it must turn down enqueues while full. Promising more sustained traffic changes the capacity requirement.
 
-**What the example checks.** The executable FIFO annotation checks the two orders for different values of D. The separate two-pass specialization example in the source tree supplies a one-slot service law, proves the exchange of a single token from that law and builds checked RTL for ages 0 through 3. The general capacity and delay case remains open here.
+**What the example checks.** The executable FIFO annotation checks the two orders for different values of D. The [two-pass specialization example](Family.md) obtains slot precedence from the compiler, generates the public rows from an emitted Exchange method and checks the selected RTL for ages 0 through 3. The general capacity and delay case remains open here.
 
 ## A result at three, writeback at four, publication at five
 

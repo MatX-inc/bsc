@@ -10,7 +10,8 @@ import sys
 import tempfile
 import unittest
 
-from specialize import Binding, FAMILY, HERE, read_facts, solve
+import emitted
+from specialize import Binding, FAMILY, HERE, Provider, read_facts, solve as solve_with_profiles
 
 NATIVE = "--native" in sys.argv
 RTL = NATIVE or "--rtl" in sys.argv
@@ -24,6 +25,13 @@ def graph(seed):
                                    "b": {"deq": "ba", "enq": "ab"}}}
 
 
+def solve(clients, pins):
+    # Synthetic per-provider facts for the tool-free search tests. The live
+    # tests obtain these from Bluetcl and the verified footprint pass.
+    profiles = [Provider(d > 0, max(d-1, 0), max(d, 1)) for d in range(4)]
+    return solve_with_profiles(clients, pins, profiles)
+
+
 class Solver(unittest.TestCase):
     def test_choices(self):
         for seed in ("a", "b"):
@@ -35,6 +43,13 @@ class Solver(unittest.TestCase):
                 self.assertEqual(choices, expected)
             choices, _ = solve(graph(seed), {"ii": 1, "cut_response": True})
             self.assertEqual(choices, [expected[1]])
+
+    def test_publication(self):
+        chosen, _ = solve(graph("b"), {"b": 3, "publish": 4, "latency": 0, "ii": 3})
+        self.assertEqual(chosen, [Binding(0, 3, "ba", 0)])
+        _, bad = solve(graph("b"), {"b": 3, "publish": 1})
+        self.assertEqual(bad["conflict"], {"b": 3, "publish": 1})
+        self.assertIn("writeback at +2", bad["reasons"][0])
 
     def test_conflicts(self):
         for pins in [{"a": 1, "b": 1}, {"a": 0, "b": 0}, {"b": 2}, {"first": "ba"},
@@ -126,7 +141,10 @@ class Hardware(unittest.TestCase):
                 if NATIVE:
                     self.assertEqual(report["native"], "mkFlat")
                     checked.append("inline")
-                self.assertEqual(report["rtl_checks"], checked)
+                self.assertEqual(report["rtl_checks"], [*checked, "ready"])
+                method = report["contract"]["methods"]["exchange"]
+                self.assertEqual((method["minimum_ii"], method["publish"]), (age, age - 1))
+                self.assertTrue(report["contract"]["replayed"])
                 self.assertEqual(len(report["choices"]), 1)
                 self.assertEqual(report["graph"], graph(seed))
                 simulate(path / "closed", report)
@@ -155,12 +173,14 @@ class Hardware(unittest.TestCase):
         self.assertNotEqual((inferred / "closed/mkB.v").read_bytes(), (alt / "mkB.v").read_bytes())
         shutil.copyfile(inferred / "closed/mkTop.v", alt / "mkTop.v")
         subprocess.run(["yosys", "-q", "-s", "check-linked.ys"], cwd=alt, check=True)
+        subprocess.run(["yosys", "-q", "-s", "check-ready.ys"], cwd=alt, check=True)
         simulate(alt, other)
 
     def test_same_order_different_service(self):
         fast, offer_each_clock = self.build("fast", "--ii", "1", "--latency", "0")
         slow, offer_every_third = self.build("slow", "--age-a", "3", "--ii", "3",
-                                             "--latency", "0")
+                                             "--latency", "0", "--publish", "4")
+        self.assertEqual(offer_every_third["contract"]["methods"]["exchange"]["publish"], 4)
         old, new = fast / "closed", slow / "closed"
         for file in ("facts.tsv", "mkTop.v", "mkB.v"):
             self.assertEqual((old / file).read_bytes(), (new / file).read_bytes())
@@ -181,14 +201,25 @@ class Hardware(unittest.TestCase):
         self.assertEqual(report["conflict"], {"a": 3, "ii": 1})
         self.assertEqual(report["status"], "infeasible-in-family")
         self.assertFalse((failed / "closed").exists())
-        # A missing member invalidates a claimed complete enumeration.
+        _, late = self.build("early", "--age-b", "3", "--seed", "b", "--publish", "1", code=1)
+        self.assertEqual(late["conflict"], {"b": 3, "publish": 1})
+        self.assertIn("writeback at +2", late["reasons"][0])
+        # Reject an incomplete enumeration and an incorrect clock report independently.
         proof = residual / "proof/Selection.lean"
-        source = re.sub(r"def reported .*", "def reported : List Binding := []", proof.read_text())
-        proof.write_text(source)
-        job = subprocess.run(["lean", "-j1", proof.name], cwd=proof.parent,
-                             env={**os.environ, "LEAN_PATH": "."}, capture_output=True, text=True)
-        self.assertNotEqual(job.returncode, 0)
-        self.assertIn("decide", job.stdout)
+        library = emitted.proof_library(proof.parent)
+        for target, replacement in [
+                (r"def reported .*", "def reported : List Binding := []"),
+                (r"theorem provider_facts .*",
+                 "theorem provider_facts : (List.range 4).map providerClocks = [] := by decide")]:
+            with self.subTest(target=target):
+                source, count = re.subn(target, replacement, proof.read_text())
+                self.assertEqual(count, 1)
+                (proof.parent / "Mutated.lean").write_text(source)
+                job = subprocess.run(["lean", "-j1", "Mutated.lean"], cwd=proof.parent,
+                                     env={**os.environ, "LEAN_PATH": os.pathsep.join([".", str(library)])},
+                                     capture_output=True, text=True)
+                self.assertNotEqual(job.returncode, 0)
+                self.assertIn("decide", job.stdout)
 
     def test_faults(self):
         path, _ = self.build("faults", "--ii", "1")
@@ -202,6 +233,16 @@ class Hardware(unittest.TestCase):
         self.assertNotEqual(job.returncode, 0)
         self.assertIn(b"proof did fail", job.stderr)
         top.write_text(source)
+        gate = rtl / "MethodGuard.v"
+        original = gate.read_text()
+        disabled, changed = re.subn(r"assign allowed\[0\] = [^;]*;", "assign allowed[0] = 1'b0;",
+                                    original)
+        self.assertEqual(changed, 1)
+        gate.write_text(disabled)
+        job = subprocess.run(["yosys", "-s", "check-ready.ys"], cwd=rtl, capture_output=True)
+        self.assertNotEqual(job.returncode, 0)
+        self.assertIn(b"proof did fail", job.stderr)
+        gate.write_text(original)
         law = rtl / "SlotLaw.v"
         law.write_text(law.read_text().replace("(AGE == 0 && !full)", "!full"))
         job = subprocess.run(["yosys", "-s", "check-parent.ys"], cwd=rtl, capture_output=True)

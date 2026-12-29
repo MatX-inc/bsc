@@ -1,6 +1,8 @@
 # Multicycle extension for schedcheck
 
-**[Start with the annotation language](Language.md).** Run `python3 surface.py examples/Pipe.sched` to see which orders pass and which clause rejects an order. The [full language proposal](Annotations.md) and [resolved types](ModuleSchedule.hs) travel with the standalone project.
+**[Start with an emitted method contract](MethodContracts.md).** Generate rows from register methods, infer a ready signal, check optional publication, latency and II promises, and compare the result with a fixed implementation. [Exchange](Family.md) uses this path to select and verify a scheduling family.
+
+**[Explore the annotation language](Language.md).** Run `python3 surface.py examples/Pipe.sched` to see which orders pass and which clause rejects an order. The [full language proposal](Annotations.md) and [resolved types](ModuleSchedule.hs) travel with the standalone project.
 
 A compiler-generated schedcheck proof explains one physical tick at a time. This extension checks method calls across ticks and relates the resulting behavior to a scheduled circuit. A separate proof can then explain the circuit's publications as original atomic operations. The original schedcheck driver and its single-cycle theorem are unchanged.
 
@@ -39,6 +41,7 @@ To try the client path using the bundled example, use `multicycle-demo/MkPair.le
 
 | Question | Interface | Result |
 |---|---|---|
+| Can a supplier support a ready-only client or pinned clocks? | [Method contracts](MethodContracts.md) | Extract each emitted body, infer a gate, prove publication and responses or explain a failed pin. |
 | Can two instances of one FIFO family meet a caller's service and path requirements? | [Two-pass specialization](Family.md) | Discover calls with Bluetcl, infer coherent per-instance choices, build the selected Bluespec and check its RTL or explain a finite conflict. |
 | Which issue and publication clocks are forced? | [TimingProgram](TimingInference.lean) and the [publication solver](lib/PublicationSolver.lean) | Check candidate placements against native traffic and order requirements, derive a least publication vector for each, and test which clocks can vary. [Run the MkPair inference pass](Scheduling.md#run-the-inference-pass). |
 | How often can one method start? | [Initiation](lib/Initiation.lean), [PeriodicInitiation](lib/PeriodicInitiation.lean) and [NativeInitiation](NativeInitiation.lean) | Infer the least positive state spacing, explain shorter failures and choose the fastest placement that also meets native and resource constraints. [Run the II search](Scheduling.md#infer-the-minimum-initiation-interval). |
@@ -77,8 +80,12 @@ emitted circuit and atomicity bridge. The [scheduler guide](Scheduling.md#infer-
 shows why the same rows can force an issue time while leaving the
 completion time open.
 
-[PairInitiation](PairInitiation.lean) proves that MkPair's delayed
-operation can start every `k + 1` clocks when its write is at `+k`.
+[MethodExamples](MethodExamples.lean) treats each exported MkPair
+method as one request. Each has isolated II 1, although a `put` can
+stall a following `total`. [PairInitiation](PairInitiation.lean)
+instead studies an outer operation that calls `total` at issue and
+`put` at `+k`. Repeating that operation needs `k + 1` clocks because
+the next `total` must observe the preceding `put`.
 [InitiationChecks.circuit](InitiationChecks.lean) connects the fastest
 choice with a shared issue port to the generated circuit, the live
 reservation arbiter and atomic publication for every finite prefix.

@@ -73,8 +73,19 @@ module Check(input CLK, RST_N, offer, input [`W-1:0] amount, output ok);
    localparam [`W-1:0] INITIAL = `INITIAL;
    reg live, lastGrant;
    reg [`W-1:0] token, lastAB, lastBA;
-   reg [1:0] left;
-   wire grant = live && offer && left == 0;
+   // Use the same inferred history as the public interface. This raw
+   // engine also has combinational outputs during synchronous reset.
+   wire [`H-1:0] history;
+   wire permit;
+   MethodGuard gate(.CLK(CLK), .RST_N(RST_N), .method_id(1'b0),
+                    .valid(!live || offer), .ready(permit), .history(history));
+   wire [1:0] left;
+   generate
+      if (AGE == 3) assign left = history[0] ? 2 : history[1] ? 1 : 0;
+      else if (AGE == 2) assign left = history[0];
+      else assign left = 0;
+   endgenerate
+   wire grant = live && offer && (RST_N ? permit : left == 0);
    wire [`W-1:0] ab = SEED_A ? token : ~token;
    wire [`W-1:0] ba = SEED_A ? token + amount : token;
    wire [`W-1:0] nextA = ~ba;
@@ -83,7 +94,6 @@ module Check(input CLK, RST_N, offer, input [`W-1:0] amount, output ok);
      if (!RST_N) begin
         live <= 0;
         lastGrant <= 0;
-        left <= 0;
      end else begin
         live <= 1;
         lastGrant <= grant;
@@ -91,14 +101,12 @@ module Check(input CLK, RST_N, offer, input [`W-1:0] amount, output ok);
         lastBA <= ba;
         if (!live) token <= INITIAL;
         else if (grant) token <= SEED_A ? nextA : nextB;
-        if (!live || grant) left <= AGE - 1;
-        else if (left != 0) left <= left - 1;
      end
 
    wire returned = LATENCY == 1 ? lastGrant : grant;
    wire [`W-1:0] replyAB = LATENCY == 1 ? lastAB : ab;
    wire [`W-1:0] replyBA = LATENCY == 1 ? lastBA : ba;
-   wire related = primed == live &&
+   wire related = primed == live && (live || !history) &&
                   stateA[`W] == (live && SEED_A) && stateB[`W] == (live && !SEED_A) &&
                   (!live || (SEED_A ? stateA[`W-1:0] : stateB[`W-1:0]) == token) &&
                   waitA == (SEED_A ? left : 0) && waitB == (SEED_A ? 0 : left);

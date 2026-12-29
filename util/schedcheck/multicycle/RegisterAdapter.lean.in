@@ -1,0 +1,186 @@
+import @MODULE@
+import RegisterBody
+import MethodRigid
+
+/-! Generated from the supplier's emitted interface. No access lists,
+    gate bits, or method-pair cases are supplied by the caller. -/
+
+open Modular Emit Multicycle.Annotations Multicycle.ValueFlow.Composition
+open Schedcheck.Multicycle.MethodBody Schedcheck.Multicycle.MethodBody.Register
+
+namespace Schedcheck.Multicycle.@MODULE@Methods
+
+abbrev Name := Fin @MODULE@.nM
+abbrev Cell := Fin (@MODULE@.nk .reg)
+abbrev Port := Σ j : @MODULE@.I, (@MODULE@.CI j).M
+
+def decode : Port → Touch Cell
+  | ⟨⟨.reg,i⟩,.rd _⟩ => .read i
+  | ⟨⟨.reg,i⟩,.wr _⟩ => .write i
+
+def keys (s : @MODULE@.St) : List Port :=
+  let k := @MODULE@.tix s
+  (List.range (@MODULE@.kR k)).map fun i => (@MODULE@.keyT.get k).get i
+
+def sites (m : Name) := (keys (.inl m)).map decode
+
+def contract (timing : Name → Timing) (ask : Name → Request := fun _ => {}) :
+    Contract Name Cell where
+  names := List.finRange @MODULE@.nM
+  full m := List.mem_finRange m
+  idle := 0
+  access m := access (sites m)
+  timing := timing
+  ask := ask
+
+variable {V : Type} (ops : @MODULE@.Ops V) (E : EqC V) (u : @MODULE@.St → Nat → V)
+
+theorem keys_eq (m : Name) : @MODULE@.fp ops E (.inl m) = keys (.inl m) := by
+  @CASES@ <;> rfl
+
+theorem covers (m : Name) (oc : @MODULE@.OC V) (w : Wires Name V) :
+    ∀ d ∈ trS (@MODULE@.P ops E u) oc w (.inl m), decode ⟨d.1,d.2.1⟩ ∈ sites m := by
+  intro d hd
+  unfold sites
+  rw [← keys_eq ops E]
+  exact List.mem_map.mpr ⟨_,@MODULE@.fpOk ops E u oc w (.inl m) d hd,rfl⟩
+
+theorem program (m : Name) (x : V) (reply : Nat → V) :
+    walk decode reply 0 ((@MODULE@.P ops E u).body m x) = sites m := by
+  @CASES@ <;> rfl
+
+theorem valid (m : Name) (x : V) :
+    Valid decode (· ∈ (access (sites m)).writes) (· ∈ (access (sites m)).reads)
+      ((@MODULE@.P ops E u).body m x) := by
+  @CASES@
+  all_goals
+    repeat' first
+      | exact .ret (by decide)
+      | refine .read rfl (by decide) ?_; intro v
+      | refine .write rfl (by decide) (fun _ => rfl) ?_
+
+def bodies (t : Name → Timing) (q : Name → Request) : (contract t q).Bodies V :=
+  fun m => method decode (access (sites m)) ((@MODULE@.P ops E u).body m)
+    (valid ops E u m) (by
+      intro x s
+      @CASES2@ <;> exact ⟨_,rfl⟩)
+
+variable (lv : @MODULE@.Leaves V ops.toB) (sub : @MODULE@.Subs V)
+
+abbrev Regs := (j : @MODULE@.I) → (@MODULE@.implK ops lv sub j).S
+
+def pack (s : File Cell V) : Regs ops lv sub
+  | ⟨.reg,i⟩ => s (some i)
+
+private theorem pack_finish (s : File Cell V) (v : V) :
+    pack ops lv sub (finish s v) = pack ops lv sub s := by
+  funext j
+  rcases j with ⟨κ,i⟩
+  cases κ
+  rfl
+
+private theorem pack_write (s : File Cell V) (i : Cell) (x : V) :
+    upd (pack ops lv sub s) ⟨.reg,i⟩ x = pack ops lv sub (put s i x) := by
+  funext j
+  rcases j with ⟨κ,j⟩
+  cases κ
+  by_cases eq : j = i
+  · subst j
+    erw [upd_same]
+    change x = if i = i then x else s (some i)
+    simp
+  · have diff : (⟨.reg,j⟩ : @MODULE@.I) ≠ ⟨.reg,i⟩ :=
+      fun e => eq (eq_of_heq (Sigma.mk.inj e).2)
+    erw [upd_ne _ _ diff]
+    change s (some j) = if j = i then x else s (some j)
+    simp [eq]
+
+private theorem pack_read (s : File Cell V) (i : Cell) :
+    upd (pack ops lv sub s) ⟨.reg,i⟩ (s (some i)) = pack ops lv sub s := by
+  rw [pack_write]
+  congr 1
+  funext j
+  cases j with
+  | none => rfl
+  | some a => by_cases eq : a = i <;> simp [put,eq]
+
+variable (sk : (j : @MODULE@.I) → (@MODULE@.implK ops lv sub j).U)
+
+def bank : Bank (@MODULE@.P ops E u) (fun j => (@MODULE@.implK ops lv sub j).at (sk j)) decode where
+  pack := pack ops lv sub
+  done := pack_finish ops lv sub
+  read := by
+    rintro ⟨κ,i⟩ m a site x s v t
+    cases κ
+    cases m with
+    | wr => contradiction
+    | rd =>
+      cases site
+      change (∃ y, (v = s (some a) ∧ y = s (some a)) ∧ upd (pack ops lv sub s) ⟨.reg,a⟩ y = t) ↔ _
+      simp [pack_read, and_assoc]
+  write := by
+    rintro ⟨κ,i⟩ m a site x s v t
+    cases κ
+    cases m with
+    | rd => contradiction
+    | wr =>
+      cases site
+      change (∃ y, y = x ∧ upd (pack ops lv sub s) ⟨.reg,a⟩ y = t) ↔ _
+      simp [pack_write]
+
+theorem clean (st : Regs ops lv sub) : (@MODULE@.modU ops E lv sub).clean st = st := by
+  funext j
+  rcases j with ⟨κ,i⟩
+  cases κ
+  rfl
+
+private theorem ret_inv {P : Parent V} {impl : (j : P.I) → Modular.Module V (P.CI j)}
+    {s t : (j : P.I) → (impl j).S} {r x : V} (h : RunP P impl (.ret x) s r t) :
+    t = s := by cases h; rfl
+
+/-- Only the emitter's empty rule and rule-free registers are accepted. -/
+theorem idle (r : (@MODULE@.modU ops E lv sub).R) (st out : Regs ops lv sub)
+    (ran : (@MODULE@.modU ops E lv sub).rule (u,sk) r st out) : out = st := by
+  rcases r with r | ⟨⟨κ,i⟩,r⟩
+  · have zero := (show ∀ j : Fin @MODULE@.nR, j = 0 by decide) r
+    subst r
+    obtain ⟨v,exec⟩ := ran
+    change RunP (@MODULE@.P ops E u) (fun j => (@MODULE@.implK ops lv sub j).at (sk j))
+      (.ret ops.z) st v out at exec
+    exact ret_inv exec
+  · cases κ
+    exact nomatch r
+
+theorem emitted (t : Name → Timing) (q : Name → Request) (m : Name) (x : V)
+    (s : File Cell V) (v : V) (final : Regs ops lv sub) :
+    (@MODULE@.modU ops E lv sub).meth (u,sk) m x (pack ops lv sub s) v final ↔
+    ∃ out, (bodies ops E u t q m).exec x s = some out ∧
+      out none = v ∧ pack ops lv sub out = final :=
+  run_iff (bank ops E u lv sub sk) (valid ops E u m x) s v final
+
+/-- The same proof applies to the default gate, explicit clock promises,
+    and a supplier that fixes its publication point. -/
+structure Bound (t : Name → Timing) (q : Name → Request) (arg : Nat → V)
+    (rom : Image Name) : Prop where
+  built : Built @MODULE@.X (@MODULE@.modU ops E lv sub)
+  cleanup : ∀ st, (@MODULE@.modU ops E lv sub).clean st = st
+  rules : ∀ r st out, (@MODULE@.modU ops E lv sub).rule (u,sk) r st out → out = st
+  traces : ∀ m oc w, ∀ d ∈ trS (@MODULE@.P ops E u) oc w (.inl m), decode ⟨d.1,d.2.1⟩ ∈ sites m
+  exactSites : ∀ m x reply, walk decode reply 0 ((@MODULE@.P ops E u).body m x) = sites m
+  methods : ∀ m x s v final,
+    (@MODULE@.modU ops E lv sub).meth (u,sk) m x (pack ops lv sub s) v final ↔
+    ∃ out, (bodies ops E u t q m).exec x s = some out ∧
+      out none = v ∧ pack ops lv sub out = final
+  result : ∃ gate, (contract t q).gate = some gate ∧
+    (contract t q).Verified (bodies ops E u t q) arg gate ∧
+      ∀ xs i m, Contract.ready gate xs i m = true ↔ rom.Ready (grant gate xs) i m
+
+theorem certified [Inhabited V] (hy : @MODULE@.Hyps ops E)
+    (t : Name → Timing) (q : Name → Request) (arg : Nat → V) {rom : Image Name}
+    (ok : (contract t q).accepts = true) (found : (contract t q).hardware = some rom) :
+    Bound ops E u lv sub sk t q arg rom :=
+  ⟨@MODULE@.built ops E hy lv sub, clean ops E lv sub, idle ops E u lv sub sk,
+   covers ops E u, program ops E u, emitted ops E u lv sub sk t q,
+   (contract t q).implement (bodies ops E u t q) arg ok found⟩
+
+end Schedcheck.Multicycle.@MODULE@Methods
