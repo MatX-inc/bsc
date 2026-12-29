@@ -664,8 +664,12 @@ isAlwaysRdy pps = \i -> check i rdyLists
     check i (Nothing : _) = isRdyId i
     check i (Just rdys : rest) = i `elem` rdys || check i rest
 
--- Build an O(log n) ready-method predicate for callers that query every
--- port of a synthesized module (such as Bluetcl port inspection).
+-- As (\i -> isRdyId i && isAlwaysRdy pps i), with a set in place of the
+-- lists, for Bluetcl, which queries every port of a synthesized module.
+-- The set is built by the first query that needs it, and that interns
+-- the RDY name of every listed method at once.  isAlwaysRdy makes each
+-- name when a query first reaches it; a compiler pass, whose output can
+-- depend on the order in which names are interned, must keep using it.
 mkIsAlwaysRdy :: [PProp] -> (Id -> Bool)
 mkIsAlwaysRdy pps
   | any isAllRdy pps = isRdyId
@@ -674,8 +678,8 @@ mkIsAlwaysRdy pps
     isAllRdy (PPalwaysReady [])   = True
     isAllRdy (PPalwaysEnabled []) = True
     isAllRdy _                    = False
-    !ar_ids = S.fromList [ mkRdyId (flattenUSId i)
-                         | pp <- pps, i <- rdyIds pp ]
+    ar_ids = S.fromList [ mkRdyId (flattenUSId i)
+                        | pp <- pps, i <- rdyIds pp ]
     rdyIds (PPalwaysReady is)   = is
     rdyIds (PPalwaysEnabled is) = is
     rdyIds _                    = []
