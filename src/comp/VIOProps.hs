@@ -570,8 +570,9 @@ getIOPropsA _flags pps mschedinfo apkg =
 
         -- method value/actionvalue result ports
         -- (mirrors AState.outputDefToADef and its always_ready filtering)
+        isAR = isAlwaysRdy pps
         isAlwaysReadyMethod m =
-            isRdyId (aif_name m) && isAlwaysRdy pps (aif_name m)
+            isRdyId (aif_name m) && isAR (aif_name m)
         other_ifc = filter (not . isAlwaysReadyMethod) ifc
 
         meth_outs :: [(AId, AType, [VeriPortProp], AExpr)]
