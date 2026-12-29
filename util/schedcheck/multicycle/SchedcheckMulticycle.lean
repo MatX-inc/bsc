@@ -2,7 +2,8 @@ import CheckedPrefix
 import PublicSchedule
 import RowRefinement
 import RowGate
-import MethodRows
+import HorizonInventory
+import CallInventory
 import SerialRecipe
 import ReservationRows
 import Periodic

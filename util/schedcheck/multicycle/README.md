@@ -39,6 +39,7 @@ To try the client path using the bundled example, use `multicycle-demo/MkPair.le
 
 | Question | Interface | Result |
 |---|---|---|
+| Can timed accesses determine the whole row table? | [Horizon](lib/Horizon.lean), [HorizonInventory](lib/HorizonInventory.lean) and [HorizonRows](lib/HorizonRows.lean) | Bound fixed event and publication offsets, sample all signed lags in the window and derive the two tails. [Print the generated Acc and MkPair rows](Scheduling.md#print-the-generated-rows). |
 | Can these owners be ordered? | [RowOrder](lib/RowOrder.lean) and [inferOrder](NamedCalls.lean) | Find a passing permutation, test which comparisons are forced, or find a common order across observations the scheduler cannot distinguish. |
 | Can these rows be enforced with a finite window of grants? | [RowGate](lib/RowGate.lean) | Infer the least history depth for a fixed guard valuation and one chronological owner per clock, or prove that no such window suffices. |
 | Where can two private stages launch? | [SerialRecipe](lib/SerialRecipe.lean) | Fill missing offsets subject to exact requirements and gap bounds, or check an externally selected layout. |
@@ -63,17 +64,21 @@ Every actual call in the step's trace uses a port on that list.
 
 [`GeneratedPair.calls_in_footprint`](GeneratedPair.lean) uses the
 [generated MkPair proof](../../../testsuite/bsc.schedcheck/MkPair.lean.expected)
-to identify the register ports. The [scheduler guide](Scheduling.md#where-footprints-come-from-for-bsc-output)
-shows how a supplier assigns state, times and ownership to those accesses.
-That second step still needs implementation evidence. The public rows
-describe legal orders and can hide the private state entirely.
+to identify the register ports. [InferPair](InferPair.lean) checks the emitted method bodies
+against those sites and proves locality for register operations.
+[PairFootprints](PairFootprints.lean) combines them with a chosen
+placement, within-tick order, private result records and publication
+times. The [scheduler guide](Scheduling.md#run-the-emitted-mkpair-methods-through-the-bridge)
+explains which inputs come from the supplier.
 
 ## Evidence and scope
 
 **Method rows.** [MethodRows](lib/MethodRows.lean) projects the canonical
 occurrence table to methods and signed lags. [AccRows](AccRows.lean)
-proves exactly when the projection agrees with [Acc](examples/Acc.sched),
-including the extra condition on mixed owners.
+recovers the entire table from 12 probes. The generated eight rows
+equal [Acc](examples/Acc.sched) with the supplier's reset grouping
+rule. The generator checks both that policy and chronological order
+alone.
 
 **Shared.** [SharedSchedule](SharedSchedule.lean) proves that the [public rows](examples/Shared.sched) check precisely the scaler capacity on chronological traffic with one owner per call. Repeating one step and one direct call every two clocks works. Repeating every three clocks fails at +5 latency. [One extra clock](Scheduling.md#share-a-scaler) permits two layouts at interval three.
 
@@ -87,7 +92,18 @@ and publication order with `enclose_two_children_rows_cover`. For every
 [accepted prefix](PipePrefix.lean), `RowSystem.result_at` equates the
 stored result at publication with the machine's output pulse.
 
-**Generated module.** The tests use MkPair's own total, copy and put annotations. They accept an intervening call, reject coincident puts and distinguish opposite orders. The theorem `GeneratedPair.compiled` consumes the emitted `MkPair.built`. Its solver hypotheses, physical run and local refinement remain explicit premises. The tests alone establish call legality, without a claim that every placement is an atomic implementation of a particular source rule.
+**Generated module.** [PairFootprints.publishes](PairAtomic.lean)
+uses the inferred rows and the physical-block bridge. For checked
+placements with native publication, all published results agree at
+each cut and the complete stores agree at drain. [PairExample](PairExample.lean)
+exhibits a clock-legal overlap at +1 that disagrees with both serial
+orders. The generated forward order passes exactly at spacings of
+three or more clocks. [PairNative](PairNative.lean) builds the
+hardware run from `MkPair.comb` and the register model.
+`PairFootprints.Example.verified_circuit` applies the emitted
+`MkPair.built` and the row bridge to the six-clock +3 example.
+Relating these operations to an independently specified source machine
+still requires the local refinement in `GeneratedPair.compiled`.
 
 **Constructive implementation.** [RegisterMachine](RegisterMachine.lean) feeds the upstream register read through the circuit transition and drives the write bus with the next state. It proves progress and exact behavior using [schedcheck's real register semantics](RegisterTick.lean). `checked_schedule` accepts a qualified supplied schedule. `checked_target` handles successful construction in the [restricted design language](lib/Target.lean). Both give a physical witness for every offer stream and agreement for every run. The admission and source guard premises remain visible. The register holds abstract circuit state. Its representation is a reference implementation in Lean, with no claim about bit-level synthesis, physical layout or the internals of an opaque RAM.
 

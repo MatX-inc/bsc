@@ -1,6 +1,7 @@
 import RowFootprintBridge
 import Contract_Reg
 import Contract_Acc
+import HorizonRows
 
 /-!
 End-to-end instantiations and sharpness counterexamples for the row-to-footprint
@@ -557,253 +558,119 @@ def accModel (s : Sample H Method String) (delta : H → Nat)
       dsimp only [accStamp]; rw [hm]; simp only [cut_le_iff]; omega
     · simp [accEvents, hm]
 
-private def accRowMacConf : Interaction Method String :=
-  { lhs := [.m_mac], rhs := [.m_mac], restrictions := [.before, .after, .separate],
-    lag := ⟨some 0, some 0⟩, guard := .always }
-private def accRowMacMac : Interaction Method String :=
-  { lhs := [.m_mac], rhs := [.m_mac], restrictions := [.before],
-    lag := ⟨some 1, none⟩, guard := .always }
-private def accRowMacClearConf : Interaction Method String :=
-  { lhs := [.m_mac], rhs := [.m_clear], restrictions := [.before, .after, .separate],
-    lag := ⟨some 0, some 4⟩, guard := .always }
-private def accRowMacClearSep : Interaction Method String :=
-  { lhs := [.m_mac], rhs := [.m_clear], restrictions := [.separate],
-    lag := ⟨none, none⟩, guard := .always }
-private def accRowMacClearAfter : Interaction Method String :=
-  { lhs := [.m_mac], rhs := [.m_clear], restrictions := [.before],
-    lag := ⟨some 5, none⟩, guard := .always }
-private def accRowClearMac : Interaction Method String :=
-  { lhs := [.m_clear], rhs := [.m_mac], restrictions := [.before],
-    lag := ⟨some 1, none⟩, guard := .always }
-private def accRowClearConf : Interaction Method String :=
-  { lhs := [.m_clear], rhs := [.m_clear], restrictions := [.before, .after, .separate],
-    lag := ⟨some 0, some 0⟩, guard := .always }
-private def accRowClearClear : Interaction Method String :=
-  { lhs := [.m_clear], rhs := [.m_clear], restrictions := [.before],
-    lag := ⟨some 1, none⟩, guard := .always }
+namespace AccHorizon
 
-/-- **Universal Supplier Soundness for Multi-Event `Acc`.**
-    For every sample of live calls, `Contract_Acc.contract.rows` directly forbids
-    every placement position that the two-cell pipelined accumulator's footprints
-    cannot support (including the `@0..4` straddling/writeback conflict window). -/
+def methods : List Method := [.m_mac, .m_clear]
+
+theorem full (x : Method) : x ∈ methods := by cases x <;> decide
+
+/-- Evaluate the implementation for one occurrence accepted at zero.
+Read and write sets exclude the call-private result record. -/
+private def probe (x : Method) : Sample Unit Method String :=
+  ⟨fun _ => true, fun _ => x, fun _ => ⟨0,0⟩, fun _ _ _ => false⟩
+
+def access (x : Method) (i : Bool) : Horizon.Access Bool where
+  reads := [false,true].filter fun k =>
+    letI : Decidable (accR (probe x) ((),i) (.inl k)) := by unfold accR; split <;> infer_instance
+    decide (accR (probe x) ((),i) (.inl k))
+  writes := [false,true].filter fun k =>
+    letI : Decidable (accW (probe x) ((),i) (.inl k)) := by unfold accW; split <;> infer_instance
+    decide (accW (probe x) ((),i) (.inl k))
+
+omit [DecidableEq H] in
+theorem access_exact (s : Sample H Method String) (h : H) (i : Bool) :
+    (access (s.method h) i).Describes (accR s (h,i)) (accW s (h,i)) id h := by
+  constructor
+  · intro k
+    cases m : s.method h <;> cases i <;> cases k <;> simp [accR, m] <;> decide
+  · intro k
+    cases m : s.method h <;> cases i <;> cases k <;> simp [accW, m] <;> decide
+  · intro t
+    cases m : s.method h <;> cases i <;> simp [accR, accW, m]
+
+/-- The only policy input is whether a reset may share an owner
+with an update. The clock contributes publication offsets alone. -/
+def pattern (separateReset : Bool) : Horizon.Pattern Method Bool where
+  sites x := (accEvents (probe x) ()).map Prod.snd
+  time x i := let t := accStamp (probe x) ((),i); ⟨t.cycle.toNat,t.phase⟩
+  publish x := ⟨(Contract_Acc.clock x).publish,1⟩
+  interferes x i y j := (access x i).conflicts (access y j)
+  allows x _ y _ := !separateReset || decide (x = y)
+
+def depth := (pattern false).depth methods
+
+theorem depth_eq : depth = 4 := by decide
+
+theorem bounded (flag : Bool) : (pattern flag).Bounded depth :=
+  Horizon.Pattern.bounded_depth (f := pattern flag) full
+
+def withPolicy (m : FootprintModel H Method String (AccEv H) (AccKey H) Nat CutTime)
+    (separateReset : Bool) :=
+  { m with jointOrder := if separateReset then
+      fun e f => m.sample.method e.1 = m.sample.method f.1 ∧ m.jointOrder e f
+    else m.jointOrder }
+
+theorem describes (s : Sample H Method String) (delta : H → Nat)
+    (phys : List (AccEv H)) (dp : phys.Nodup)
+    (chrono : phys.Pairwise (fun a b => accStamp s a ≤ accStamp s b))
+    (inv : ∀ e, e ∈ phys ↔ ∃ h, s.live h = true ∧ e ∈ accEvents s h) (flag : Bool) :
+    (pattern flag).Describes (withPolicy (accModel s delta phys dp chrono inv) flag) Prod.mk := by
+  constructor
+  · intro h _
+    change accEvents s h = ((pattern flag).sites (s.method h)).map (Prod.mk h)
+    cases m : s.method h <;> simp [accEvents, pattern, probe, m]
+  · intro h _ a _
+    change accStamp s (h,a) = ((pattern flag).time (s.method h) a).atTime (s.accept h).cycle
+    cases m : s.method h <;> cases a <;> simp [accStamp, pattern, probe, m, Horizon.Offset.atTime]
+  · intro h _
+    simp [withPolicy, accModel, callPublishTime, Contract_Acc.contract, pattern, Horizon.Offset.atTime]
+  · intro h k _ _ ne a _ b _
+    exact Horizon.Access.conflicts_iff (R := accR s) (W := accW s)
+      (access_exact s h a) (access_exact s k b) ne
+  · intro h k _ _ _ a _ b _ _
+    cases flag <;> simp [withPolicy, accModel, pattern]
+
+/-- One table works for every inventory, including lags outside
+the finite window. Neither input contains a reference to any row. -/
+def generated (flag : Bool) : List (Interaction Method String) :=
+  (pattern flag).generate methods depth
+
+set_option maxRecDepth 4096 in
+theorem checked (flag : Bool) :
+    (pattern flag).check methods depth ((pattern flag).compact methods depth) = true := by
+  cases flag <;> decide
+
+theorem compact_eq (flag : Bool) :
+    generated flag = ((pattern flag).compact methods depth).map Horizon.Line.row := by
+  simp only [generated, Horizon.Pattern.generate, checked, ite_true]
+
+/-- Structural equality with the independently parsed eight public rows. -/
+theorem exported : generated true = Contract_Acc.contract.rows := by
+  rw [compact_eq]
+  rfl
+
+end AccHorizon
+
+/-- Every placement unsupported by the physical accumulator is also
+unsupported when the supplier imposes the reset grouping rule. -/
 theorem acc_rows_cover_footprints (s : Sample H Method String) (delta : H → Nat)
     (phys : List (AccEv H)) (dp : phys.Nodup)
     (chrono : phys.Pairwise (fun a b => accStamp s a ≤ accStamp s b))
     (inv : ∀ e, e ∈ phys ↔ ∃ h, s.live h = true ∧ e ∈ accEvents s h) :
     (accModel s delta phys dp chrono inv).DirectRowsCoverFootprints Contract_Acc.contract.rows := by
-  intro ha hb la lb ne p unsup
-  change s.live ha = true at la
-  change s.live hb = true at lb
-  have rMacConf : accRowMacConf ∈ Contract_Acc.contract.rows := by simp [accRowMacConf, Contract_Acc.contract]
-  have rMacMac : accRowMacMac ∈ Contract_Acc.contract.rows := by simp [accRowMacMac, Contract_Acc.contract]
-  have rMacClearConf : accRowMacClearConf ∈ Contract_Acc.contract.rows := by simp [accRowMacClearConf, Contract_Acc.contract]
-  have rMacClearSep : accRowMacClearSep ∈ Contract_Acc.contract.rows := by simp [accRowMacClearSep, Contract_Acc.contract]
-  have rMacClearAfter : accRowMacClearAfter ∈ Contract_Acc.contract.rows := by simp [accRowMacClearAfter, Contract_Acc.contract]
-  have rClearMac : accRowClearMac ∈ Contract_Acc.contract.rows := by simp [accRowClearMac, Contract_Acc.contract]
-  have rClearConf : accRowClearConf ∈ Contract_Acc.contract.rows := by simp [accRowClearConf, Contract_Acc.contract]
-  have rClearClear : accRowClearClear ∈ Contract_Acc.contract.rows := by simp [accRowClearClear, Contract_Acc.contract]
-  have macMacDep (b₁ b₂ : Bool) (ma : s.method ha = .m_mac) (mb : s.method hb = .m_mac)
-      (dep : Interferes (accR s) (accW s) (ha, b₁) (hb, b₂)) : b₁ = b₂ := by
-    cases b₁ <;> cases b₂
-    · rfl
-    · exfalso
-      rcases dep with ⟨k, wa, h⟩ | ⟨k, wb, h⟩
-      · simp only [accR, accW, ma, mb] at wa h
-        rcases wa with rfl | rfl <;> rcases h with h | h <;> simp_all
-      · simp only [accR, accW, ma, mb] at wb h
-        subst wb; rcases h with h | h <;> simp_all
-    · exfalso
-      rcases dep with ⟨k, wa, h⟩ | ⟨k, wb, h⟩
-      · simp only [accR, accW, ma, mb] at wa h
-        subst wa; rcases h with h | h <;> simp_all
-      · simp only [accR, accW, ma, mb] at wb h
-        rcases wb with rfl | rfl <;> rcases h with h | h <;> simp_all
-    · rfl
-  cases ma : s.method ha <;> cases mb : s.method hb
-  · -- mac vs mac
-    have lagCases : (s.accept ha).cycle = (s.accept hb).cycle ∨
-        (s.accept ha).cycle < (s.accept hb).cycle ∨ (s.accept hb).cycle < (s.accept ha).cycle := by
-      omega
-    rcases lagCases with eq | lt | gt
-    · have hit : accRowMacConf.matches s ha hb = true :=
-        matches_always ne la lb (by simp [ma]) (by simp [mb])
-          (by rintro _ ⟨⟩; omega) (by rintro _ ⟨⟩; omega)
-      cases p with
-      | forward => exact (forbids_of_row rMacConf hit).2.1 (by simp [accRowMacConf])
-      | reverse => exact (forbids_of_row rMacConf hit).1 (by simp [accRowMacConf])
-      | joint => exact (forbids_of_row rMacConf hit).2.2 (by simp [accRowMacConf])
-    · have hit : accRowMacMac.matches s ha hb = true :=
-        matches_always ne la lb (by simp [ma]) (by simp [mb])
-          (by rintro _ ⟨⟩; omega) (by rintro _ ⟨⟩)
-      cases p with
-      | reverse => exact (forbids_of_row rMacMac hit).1 (by simp [accRowMacMac])
-      | forward =>
-        exfalso; apply unsup; intro a ha' b hb' dep
-        simp [accModel, accEvents, ma, mb] at ha' hb'
-        rcases ha' with rfl | rfl <;> rcases hb' with rfl | rfl
-        · simp only [accModel, accStamp, callPublishTime, Contract_Acc.contract, Contract_Acc.clock,
-            ma, mb, cut_le_iff]; omega
-        · exact Bool.noConfusion (macMacDep false true ma mb dep)
-        · exact Bool.noConfusion (macMacDep true false ma mb dep)
-        · simp only [accModel, accStamp, callPublishTime, Contract_Acc.contract, Contract_Acc.clock,
-            ma, mb, cut_le_iff]; omega
-      | joint =>
-        exfalso; apply unsup; intro a ha' b hb' dep
-        simp [accModel, accEvents, ma, mb] at ha' hb'
-        rcases ha' with rfl | rfl <;> rcases hb' with rfl | rfl
-        · have hlt : ¬ accStamp s (hb, false) ≤ accStamp s (ha, false) := by
-            simp only [accStamp, ma, mb, cut_le_iff]; omega
-          exact ⟨.inl hlt, id, id⟩
-        · exact Bool.noConfusion (macMacDep false true ma mb dep)
-        · exact Bool.noConfusion (macMacDep true false ma mb dep)
-        · have hlt : ¬ accStamp s (hb, true) ≤ accStamp s (ha, true) := by
-            simp only [accStamp, ma, mb, cut_le_iff]; omega
-          exact ⟨.inl hlt, id, id⟩
-    · have hit : accRowMacMac.matches s hb ha = true :=
-        matches_always (Ne.symm ne) lb la (by simp [mb]) (by simp [ma])
-          (by rintro _ ⟨⟩; omega) (by rintro _ ⟨⟩)
-      cases p with
-      | forward => exact (forbids_of_row_rev rMacMac hit).1 (by simp [accRowMacMac])
-      | reverse =>
-        exfalso; apply unsup; intro a ha' b hb' dep
-        simp [accModel, accEvents, ma, mb] at ha' hb'
-        rcases ha' with rfl | rfl <;> rcases hb' with rfl | rfl
-        · simp only [accModel, accStamp, callPublishTime, Contract_Acc.contract, Contract_Acc.clock,
-            ma, mb, cut_le_iff]; omega
-        · exact Bool.noConfusion (macMacDep false true ma mb dep)
-        · exact Bool.noConfusion (macMacDep true false ma mb dep)
-        · simp only [accModel, accStamp, callPublishTime, Contract_Acc.contract, Contract_Acc.clock,
-            ma, mb, cut_le_iff]; omega
-      | joint =>
-        exfalso; apply unsup; intro a ha' b hb' dep
-        simp [accModel, accEvents, ma, mb] at ha' hb'
-        rcases ha' with rfl | rfl <;> rcases hb' with rfl | rfl
-        · have hgt : ¬ accStamp s (ha, false) ≤ accStamp s (hb, false) := by
-            simp only [accStamp, ma, mb, cut_le_iff]; omega
-          exact ⟨.inr hgt, id, id⟩
-        · exact Bool.noConfusion (macMacDep false true ma mb dep)
-        · exact Bool.noConfusion (macMacDep true false ma mb dep)
-        · have hgt : ¬ accStamp s (ha, true) ≤ accStamp s (hb, true) := by
-            simp only [accStamp, ma, mb, cut_le_iff]; omega
-          exact ⟨.inr hgt, id, id⟩
-  · -- mac vs clear
-    have hitSep : accRowMacClearSep.matches s ha hb = true :=
-      matches_always ne la lb (by simp [ma]) (by simp [mb]) (by rintro _ ⟨⟩) (by rintro _ ⟨⟩)
-    cases p with
-    | joint => exact (forbids_of_row rMacClearSep hitSep).2.2 (by simp [accRowMacClearSep])
-    | forward =>
-      by_cases hgt : (s.accept ha).cycle + 5 ≤ (s.accept hb).cycle
-      · exfalso; apply unsup; intro a ha' b hb' _
-        simp [accModel, accEvents, ma, mb] at ha' hb'; subst b
-        rcases ha' with rfl | rfl <;>
-          simp only [accModel, accStamp, callPublishTime, Contract_Acc.contract, Contract_Acc.clock,
-            ma, mb, cut_le_iff] <;> omega
-      · by_cases hge : (s.accept ha).cycle ≤ (s.accept hb).cycle
-        · have hitConf : accRowMacClearConf.matches s ha hb = true :=
-            matches_always ne la lb (by simp [ma]) (by simp [mb])
-              (by rintro _ ⟨⟩; omega) (by rintro _ ⟨⟩; omega)
-          exact (forbids_of_row rMacClearConf hitConf).2.1 (by simp [accRowMacClearConf])
-        · have hitCM : accRowClearMac.matches s hb ha = true :=
-            matches_always (Ne.symm ne) lb la (by simp [mb]) (by simp [ma])
-              (by rintro _ ⟨⟩; omega) (by rintro _ ⟨⟩)
-          exact (forbids_of_row_rev rClearMac hitCM).1 (by simp [accRowClearMac])
-    | reverse =>
-      by_cases hlt : (s.accept hb).cycle < (s.accept ha).cycle
-      · exfalso; apply unsup; intro a ha' b hb' _
-        simp [accModel, accEvents, ma, mb] at ha' hb'; subst b
-        rcases ha' with rfl | rfl <;>
-          simp only [accModel, accStamp, callPublishTime, Contract_Acc.contract, Contract_Acc.clock,
-            ma, mb, cut_le_iff] <;> omega
-      · by_cases hle : (s.accept hb).cycle ≤ (s.accept ha).cycle + 4
-        · have hitConf : accRowMacClearConf.matches s ha hb = true :=
-            matches_always ne la lb (by simp [ma]) (by simp [mb])
-              (by rintro _ ⟨⟩; omega) (by rintro _ ⟨⟩; omega)
-          exact (forbids_of_row rMacClearConf hitConf).1 (by simp [accRowMacClearConf])
-        · have hitAfter : accRowMacClearAfter.matches s ha hb = true :=
-            matches_always ne la lb (by simp [ma]) (by simp [mb])
-              (by rintro _ ⟨⟩; omega) (by rintro _ ⟨⟩)
-          exact (forbids_of_row rMacClearAfter hitAfter).1 (by simp [accRowMacClearAfter])
-  · -- clear vs mac
-    have hitSep : accRowMacClearSep.matches s hb ha = true :=
-      matches_always (Ne.symm ne) lb la (by simp [mb]) (by simp [ma]) (by rintro _ ⟨⟩) (by rintro _ ⟨⟩)
-    cases p with
-    | joint => exact (forbids_of_row_rev rMacClearSep hitSep).2.2 (by simp [accRowMacClearSep])
-    | forward =>
-      by_cases hlt : (s.accept ha).cycle < (s.accept hb).cycle
-      · exfalso; apply unsup; intro a ha' b hb' _
-        simp [accModel, accEvents, ma, mb] at ha' hb'; subst a
-        rcases hb' with rfl | rfl <;>
-          simp only [accModel, accStamp, callPublishTime, Contract_Acc.contract, Contract_Acc.clock,
-            ma, mb, cut_le_iff] <;> omega
-      · by_cases hle : (s.accept ha).cycle ≤ (s.accept hb).cycle + 4
-        · have hitConf : accRowMacClearConf.matches s hb ha = true :=
-            matches_always (Ne.symm ne) lb la (by simp [mb]) (by simp [ma])
-              (by rintro _ ⟨⟩; omega) (by rintro _ ⟨⟩; omega)
-          exact (forbids_of_row_rev rMacClearConf hitConf).1 (by simp [accRowMacClearConf])
-        · have hitAfter : accRowMacClearAfter.matches s hb ha = true :=
-            matches_always (Ne.symm ne) lb la (by simp [mb]) (by simp [ma])
-              (by rintro _ ⟨⟩; omega) (by rintro _ ⟨⟩)
-          exact (forbids_of_row_rev rMacClearAfter hitAfter).1 (by simp [accRowMacClearAfter])
-    | reverse =>
-      by_cases hgt : (s.accept hb).cycle + 5 ≤ (s.accept ha).cycle
-      · exfalso; apply unsup; intro a ha' b hb' _
-        simp [accModel, accEvents, ma, mb] at ha' hb'; subst a
-        rcases hb' with rfl | rfl <;>
-          simp only [accModel, accStamp, callPublishTime, Contract_Acc.contract, Contract_Acc.clock,
-            ma, mb, cut_le_iff] <;> omega
-      · by_cases hge : (s.accept hb).cycle ≤ (s.accept ha).cycle
-        · have hitConf : accRowMacClearConf.matches s hb ha = true :=
-            matches_always (Ne.symm ne) lb la (by simp [mb]) (by simp [ma])
-              (by rintro _ ⟨⟩; omega) (by rintro _ ⟨⟩; omega)
-          exact (forbids_of_row_rev rMacClearConf hitConf).2.1 (by simp [accRowMacClearConf])
-        · have hitCM : accRowClearMac.matches s ha hb = true :=
-            matches_always ne la lb (by simp [ma]) (by simp [mb])
-              (by rintro _ ⟨⟩; omega) (by rintro _ ⟨⟩)
-          exact (forbids_of_row rClearMac hitCM).1 (by simp [accRowClearMac])
-  · -- clear vs clear
-    have lagCases : (s.accept ha).cycle = (s.accept hb).cycle ∨
-        (s.accept ha).cycle < (s.accept hb).cycle ∨ (s.accept hb).cycle < (s.accept ha).cycle := by
-      omega
-    rcases lagCases with eq | lt | gt
-    · have hit : accRowClearConf.matches s ha hb = true :=
-        matches_always ne la lb (by simp [ma]) (by simp [mb])
-          (by rintro _ ⟨⟩; omega) (by rintro _ ⟨⟩; omega)
-      cases p with
-      | forward => exact (forbids_of_row rClearConf hit).2.1 (by simp [accRowClearConf])
-      | reverse => exact (forbids_of_row rClearConf hit).1 (by simp [accRowClearConf])
-      | joint => exact (forbids_of_row rClearConf hit).2.2 (by simp [accRowClearConf])
-    · have hit : accRowClearClear.matches s ha hb = true :=
-        matches_always ne la lb (by simp [ma]) (by simp [mb])
-          (by rintro _ ⟨⟩; omega) (by rintro _ ⟨⟩)
-      cases p with
-      | reverse => exact (forbids_of_row rClearClear hit).1 (by simp [accRowClearClear])
-      | forward =>
-        exfalso; apply unsup; intro a ha' b hb' _
-        simp [accModel, accEvents, ma, mb] at ha' hb'; subst a b
-        simp only [accModel, accStamp, callPublishTime, Contract_Acc.contract, Contract_Acc.clock,
-          ma, mb, cut_le_iff]; omega
-      | joint =>
-        exfalso; apply unsup; intro a ha' b hb' _
-        simp [accModel, accEvents, ma, mb] at ha' hb'; subst a b
-        have hlt : ¬ accStamp s (hb, false) ≤ accStamp s (ha, false) := by
-          simp only [accStamp, ma, mb, cut_le_iff]; omega
-        exact ⟨.inl hlt, id, id⟩
-    · have hit : accRowClearClear.matches s hb ha = true :=
-        matches_always (Ne.symm ne) lb la (by simp [mb]) (by simp [ma])
-          (by rintro _ ⟨⟩; omega) (by rintro _ ⟨⟩)
-      cases p with
-      | forward => exact (forbids_of_row_rev rClearClear hit).1 (by simp [accRowClearClear])
-      | reverse =>
-        exfalso; apply unsup; intro a ha' b hb' _
-        simp [accModel, accEvents, ma, mb] at ha' hb'; subst a b
-        simp only [accModel, accStamp, callPublishTime, Contract_Acc.contract, Contract_Acc.clock,
-          ma, mb, cut_le_iff]; omega
-      | joint =>
-        exfalso; apply unsup; intro a ha' b hb' _
-        simp [accModel, accEvents, ma, mb] at ha' hb'; subst a b
-        have hgt : ¬ accStamp s (ha, false) ≤ accStamp s (hb, false) := by
-          simp only [accStamp, ma, mb, cut_le_iff]; omega
-        exact ⟨.inr hgt, id, id⟩
+  rw [← AccHorizon.exported]
+  have cover := Horizon.Pattern.generate_cover AccHorizon.full (AccHorizon.bounded true)
+    (AccHorizon.describes s delta phys dp chrono inv true)
+  intro a b la lb ne p bad
+  apply cover a b la lb ne p
+  intro ok
+  apply bad
+  cases p with
+  | forward | reverse => exact ok
+  | joint =>
+    intro e he f hf dep
+    obtain ⟨ord,_,_⟩ := ok e he f hf dep
+    exact ⟨ord.imp And.right And.right, id, id⟩
 
 /-- **End-to-end Atomicity for Multi-Event `Acc`.**
     Every placement satisfying `Contract_Acc.contract.rows` (including overlapping

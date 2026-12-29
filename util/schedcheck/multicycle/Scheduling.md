@@ -122,8 +122,10 @@ A guard can suppress a listed call. The projection drops the condition,
 argument and return value.
 
 The regression uses the emitted `MkPair` module unchanged.
-`GeneratedPair.footprints` proves the table below by reduction of its
-`fp`. `GeneratedPair.calls_in_footprint` applies its `fpOk` to every trace.
+[GeneratedPair.emitted](GeneratedPair.lean) reads the first `kR`
+entries of each `keyT` row. `emitted_eq` proves equality with `fp`,
+including the empty internal rule. `calls_in_footprint` applies
+`fpOk` to every trace.
 
 | Public method | Register read ports | Register write ports |
 |---|---|---|
@@ -157,6 +159,92 @@ and a launch slot. These are explicit supplier models. The current
 `.ba` path supplies the port certificate. It does not automatically
 recover the original multicycle grouping or the timed store model.
 
+### Run the emitted MkPair methods through the bridge
+
+[InferPair](InferPair.lean) pairs each register's read and write ports
+with the same state key. `program_accesses` walks the monadic method
+body in `MkPair.P`. For every argument, skipped value and sequence of
+child replies, it finds exactly the accesses decoded from the table.
+The internal rule has no sites. A conditional program in another
+module might have different accesses on different paths.
+
+`Valid` checks the read and write obligations at each program step.
+A register read must have a known value. A write must be in the
+declared write set and its unspecified return must be ignored. At
+return, all advertised writes must have known final values.
+`inferred_local` derives locality. `method_iff` connects this execution
+to the actual `MkPair.modU.meth` relation on the two registers.
+
+[PairFootprints](PairFootprints.lean) uses the chosen
+`GeneratedPair.plan`. The delayed operation calls `total` at +0 and
+`put` at +2. The immediate operation calls `copy` then `put` at +0.
+The site index gives phases 0 and 1. Publication is phase 2 of the last
+site's clock. Each site has a private result record. `scheduled` proves
+that the timed event list gives the scheduled calls at each tick.
+`issued` uses the generated `fpOk` to cover every actual child access
+at that tick. The same emitted program permits a different placement,
+as `InferPair.two_placements` demonstrates.
+
+For any finite history passing the generated rows, owners must also
+agree on the native publication times of their calls.
+[PairFootprints.publishes](PairAtomic.lean) proves that each physical
+prefix has an execution, and every execution agrees with a serial run
+on all published results. After drain the complete stores agree,
+including both registers. Both runs use the emitted method relation.
+[PairNative](PairNative.lean) connects that theorem to hardware.
+`Circuit.witness` drives the scheduled calls, feeds register pre-state
+to the emitted `MkPair.comb` and advances both registers using their
+native write semantics. It proves the wiring, readiness and assertion
+premises of `PhaseSchedule.Run`. The fixture's disjointness table is
+empty, so `built` discharges the premises of `MkPair.built` directly.
+
+For each clock, `aligned` checks that the method names and arguments
+in the supplied groups match the sorted event trace in order.
+`PhaseSchedule.built_serial` uses the per-clock legality check to
+obtain a native execution with the actual wire returns. The only
+internal rule leaves both registers unchanged, and clock cleanup
+preserves their values. `prefix_executes` joins the ticks. Given the
+separate placement check and native publication, `hardware` identifies
+each published result with the wire value at the site that produced it.
+When all live calls are due, `hardware_drained` gives one serial run
+that accounts for every wire result and both final register values.
+The theorem concerns the two chosen operations. A different source
+specification needs its own refinement proof.
+
+[PairExample](PairExample.lean) launches the delayed operation at zero
+and the immediate operation at clock `d`, with distinct owners.
+
+| d | Per-clock check | Generated rows |
+|---|---|---|
+| 1 | Pass | Neither serial order works |
+| 2 | Fail, two puts coincide | Conflict |
+| 3 | Pass | Delayed owner first |
+
+`Example.forward_iff` proves the forward placement passes **exactly
+when d ≥ 3**, including both the boundary and the entire unbounded
+tail. `Example.verified_circuit` supplies a six-clock hardware run at
++3 and proves the serial explanation at all seven clock boundaries.
+`Example.verified_drain` also proves the register and wire result for
+that run. The per-cut theorem on method executions includes intra-clock cuts.
+
+At +1, the delayed owner's `total` precedes the immediate owner's
+`put`, but its own `put` follows that write. The table permits a
+joint owner on chronological grounds. The two publication cuts differ,
+so a joint owner cannot publish both calls at their native cuts.
+
+The counterexample uses Boolean registers initially `(true,false)`,
+xor for `total`, and put arguments `false` then `true` in launch order.
+`Example.wire_values` checks `total` and the two final registers on
+the actual generated circuit at both spacings. `Example.no_serial_drain`
+proves that neither order matches those three observations at +1,
+even with no pending calls.
+
+| Execution at d = 1 | total | Register 0 | Register 1 |
+|---|---|---|---|
+| Physical | true | false | true |
+| Delayed owner first | true | true | false |
+| Immediate owner first | false | false | true |
+
 ## From an inventory to method rows
 
 `MethodRows.lift` replaces occurrence names with a key consisting of
@@ -180,7 +268,64 @@ precisely when support is constant within each key. If a guard, rank
 or hidden address changes support, merging can rule out an otherwise
 legal order. Expose the distinguishing information or accept that loss.
 
+### When a finite inventory is complete
+
+Let `d` be the second acceptance cycle minus the first. Suppose each
+method has a fixed list of sites. Event times are the acceptance cycle
+plus a nonnegative offset, with a fixed phase. The publication time
+has the same form. The two sites determine interference between
+distinct calls and which chronological directions a joint owner may
+use. [Horizon.Pattern.Describes](lib/Horizon.lean) checks these facts
+against a footprint model. `Access.conflicts_iff` justifies dropping
+private records after checking ownership.
+
+Take `L` to be the maximum event **or publication** offset.
+For `d > L` even the latest event or publication of the first call
+precedes the earliest of the second. The opposite holds for `d < -L`.
+At either endpoint cycles can tie, so phases still matter. Each
+dependent pair therefore needs just the signed window `[-L,L]` and two
+fixed order comparisons. An independent pair retains every order.
+`Pattern.horizon` proves the equivalence to `Supports` for joint,
+forward and reverse placement.
+
+The publication bound matters. If both events occur at acceptance
+but only the first method delays publication by three clocks,
+the forward order can fail at lag one and pass at lag three.
+`SurfaceChecks.publication_horizon` checks this case. State-dependent
+aliasing, guards or changing phases require a richer key or separate
+evidence of uniformity.
+
+[Horizon.probes](lib/HorizonInventory.lean) uses one call per method
+at every clock from 0 through L and a second call per method at zero.
+The extra identity witnesses a method paired with itself at lag zero.
+Swapping occurrences supplies the negative lags. This inventory tests
+pairs and need not be a legal simultaneous launch set.
+`Pattern.fromInventory_eq` proves that reading any complete set of
+such witnesses from `MethodRows.canonical` and deriving the two tails
+gives exactly the full table. No observations beyond the window are
+needed.
+
+[Pattern.generate](lib/HorizonRows.lean) also computes the table
+directly from the pattern. It merges adjacent intervals and uses the
+opposite orientation for negative lags. `check_exact` validates all
+three decisions in both orientations and disallows endpoints that
+split the interior of a tail. If this check fails, the generator uses
+the original signed table. `generate_exact` proves that a row ban is
+equivalent to an unsupported position for every live, distinct pair.
+
 ### What the Acc contract adds
+
+[AccHorizon](RowFootprintExamples.lean) evaluates the existing
+`accEvents`, `accStamp`, `accR` and `accW` definitions at acceptance
+zero and uses the method publication clocks. It computes L = 4.
+The independent [Acc schedule](examples/Acc.sched) supplies the
+comparison target. Its rows are never inputs to the generator.
+`AccRows.table_eq` recovers the 44 cells from 12 probes, with four
+ordered method pairs, nine signed lags and two tails per pair.
+`AccRows.table_exact` transfers the result to other inventories.
+`AccHorizon.exported` proves that the compact output with reset
+separation is literally the parsed eight-row list. The accumulator
+and Pipe atomicity proofs use this equality and the horizon theorem.
 
 For `mac` at clock zero, let `d` be the signed lag to `clear`.
 The launch and writeback touch the two cells reset by `clear` at
@@ -217,6 +362,33 @@ generated from `mac@0 clear@5` rejects the reversed order at clocks
 8 and 13. It misses the conflict at clocks 8 and 12 because that
 inventory has no lag-four pair. `AccRows.projected_examples` checks
 both cases.
+
+### Print the generated rows
+
+Run this in the default prepared project after `make build`.
+Use `AccRows.render false` for the chronological policy alone.
+
+```sh
+LEAN_PATH="$PWD/build" lean --stdin <<'LEAN'
+import AccRows
+import PairExample
+open Schedcheck.Multicycle
+#eval (AccRows.basis.ids.length, (AccRows.table true).length)
+#eval IO.println ((AccRows.render true).getD "No compact spelling")
+#eval IO.println (PairFootprints.render.getD "No compact spelling")
+#reduce PairFootprints.Example.pins 1
+#reduce PairFootprints.Example.pins 3
+#eval [1,2,3].map fun d =>
+  (d, checkTimedCalls (GeneratedPair.plan Bool).rows (GeneratedPair.two d) (d+3),
+   PairFootprints.Example.accepts d [true,false])
+LEAN
+```
+
+The counts are `(12, 44)`. The two circuit results are `(true, false, true)`
+and `(true, true, false)`. The last expression prints the spacing,
+per-clock verdict and forward owner verdict. The three results are
+`(1, true, false)`, `(2, false, false)` and `(3, true, true)`.
+Rendering is for inspection. The proofs use typed rows.
 
 ### Derive Pipe from both children
 

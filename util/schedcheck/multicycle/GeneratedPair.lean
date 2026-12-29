@@ -18,20 +18,35 @@ abbrev put : MkPair.X.M := 2
 an instance, so equal method numbers on two registers remain distinct. -/
 abbrev Port := Σ j : MkPair.I, (MkPair.CI j).M
 
+/-- Keep exactly the emitted sites. A padded entry of an empty
+step must never turn into a register read. -/
+def emitted (s : MkPair.St) : List Port :=
+  let k := MkPair.tix s
+  (List.range (MkPair.kR k)).map fun i => (MkPair.keyT.get k).get i
+
+def ports (m : MkPair.X.M) := emitted (.inl m)
+
 def reads (m : MkPair.X.M) : List (Fin 2) :=
-  if m = total then [0,1] else if m = copy then [0] else []
+  (ports m).filterMap fun
+    | ⟨⟨.reg,i⟩,.rd _⟩ => some i
+    | ⟨⟨.reg,_⟩,.wr _⟩ => none
 
 def writes (m : MkPair.X.M) : List (Fin 2) :=
-  if m = copy then [1] else if m = put then [0] else []
+  (ports m).filterMap fun
+    | ⟨⟨.reg,_⟩,.rd _⟩ => none
+    | ⟨⟨.reg,i⟩,.wr _⟩ => some i
 
-def ports (m : MkPair.X.M) : List Port :=
-  (reads m).map (fun i => ⟨MkPair.iReg i, Reg.read⟩) ++
-  (writes m).map (fun i => ⟨MkPair.iReg i, Reg.write⟩)
+theorem emitted_eq {V : Type} (ops : MkPair.Ops V) (E : EqC V) (s : MkPair.St) :
+    MkPair.fp ops E s = emitted s := by
+  rcases s with m | r
+  · have all : m = total ∨ m = copy ∨ m = put := by revert m; decide
+    rcases all with rfl | rfl | rfl <;> rfl
+  · have zero : r = 0 := by revert r; decide
+    subst r
+    rfl
 
 theorem footprints {V : Type} (ops : MkPair.Ops V) (E : EqC V) (m : MkPair.X.M) :
-    MkPair.fp ops E (.inl m) = ports m := by
-  have all : m = total ∨ m = copy ∨ m = put := by revert m; decide
-  rcases all with rfl | rfl | rfl <;> rfl
+    MkPair.fp ops E (.inl m) = ports m := emitted_eq ops E (.inl m)
 
 /-- Coverage of actual calls comes from the generated proof. A
 static port need not be called every time the method executes. -/

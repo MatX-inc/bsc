@@ -148,11 +148,13 @@ theorem visible {a b : H} (la : s.live a = true) (lb : s.live b = true) (ne : a 
     change Forbids _ Contract_Acc.contract.rows _ _ _ at ban
     simp only [Forbids, pairMask, acc_selected] at ban
     exact bad ban
+  have back := AccRows.back_order (x := (acc s).method a) (y := (acc s).method b)
+    (a := (s.accept a).cycle) (b := (s.accept b).cycle) (p := .forward) true ok
   have le (x y : Int) : (⟨x,1⟩ : CutTime) ≤ ⟨y,1⟩ ↔ x ≤ y := by
     change (x < y ∨ (x = y ∧ (1 : Int) ≤ 1)) ↔ _
     omega
   cases ma : s.method a <;> cases mb : s.method b <;>
-    simp [AccRows.permits, MethodRows.key, acc, accName, Multicycle.Calendar.lag, ma, mb,
-      publish, callPublishTime, Contract_Pipe.contract, Contract_Pipe.clock, le] at ok ⊢ <;> omega
+    simp [acc, accName, ma, mb, Contract_Acc.clock,
+      publish, callPublishTime, Contract_Pipe.contract, Contract_Pipe.clock, le] at back ⊢ <;> omega
 
 end Schedcheck.Multicycle.PipeRows

@@ -121,4 +121,40 @@ theorem permanent_exclusion :
 
 end Admission
 
+section HorizonChecks
+open Multicycle.Annotations
+
+private def single (delay : Nat) : Horizon.Pattern Bool Unit where
+  sites _ := [()]
+  time x _ := ⟨0,if x then 0 else 1⟩
+  publish x := ⟨if x then delay else 0,2⟩
+  interferes _ _ _ _ := true
+
+/-- Even a zero-cycle window keeps the equal-clock phases and both
+strict tails. Independent calls retain all three choices. -/
+theorem zero_horizon :
+    let f := single 0
+    let free := {f with interferes := fun _ _ _ _ => false}
+    f.depth [true,false] = 0 ∧
+    Horizon.window 0 = [.early,.lag 0,.late] ∧
+    (Horizon.probes [true,false] 0).length = 4 ∧
+    f.mask true false (.lag 0) = ⟨true,true,false⟩ ∧
+    f.mask true false .early = ⟨true,false,true⟩ ∧
+    f.mask true false .late = ⟨true,true,false⟩ ∧
+    free.check [true,false] 0 [] = true ∧
+    free.check [true,false] 0 [⟨true,false,.atCycle 100,[.before]⟩] = false := by decide
+
+/-- All events have offset zero. The later publication of the first
+method still changes support between positive lags one and three.
+The compact joint-only row uses the reader's order for together. -/
+theorem publication_horizon :
+    let f := single 3
+    f.depth [true,false] = 3 ∧
+    f.test true false (.lag 1) .forward = false ∧
+    f.test true false (.lag 3) .forward = true ∧
+    f.test true false .late .forward = true ∧
+    Horizon.lookup (f.compact [true,false] 3) true false (.lag 1) = [.before,.after] := by decide
+
+end HorizonChecks
+
 end Schedcheck.Multicycle.SurfaceChecks

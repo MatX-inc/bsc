@@ -84,6 +84,21 @@ theorem rows_publish_atomically_physical [DecidableEq P]
   m.rows_publish_atomically_physical refl trans cover defaultJoint nd sat
     publication nativePub recordOwner records cut s t ran
 
+omit [DecidableEq E] [DecidableLE T] in
+/-- Once the entire physical trace has run, the serial blocks produce
+the very same store. There are no pending owners to hide at this point. -/
+theorem rows_final_state (m : FootprintModel H M G E K V T)
+    {rows : List (Interaction M G)} (cover : m.RowsCoverFootprints rows)
+    {owner : H → P} {q : List P} (nd : q.Nodup)
+    (sat : Satisfies m.sample rows owner q) (real : m.Realization owner q)
+    (s t : Store K V) (ran : run m.step m.phys s = some t) :
+    run m.step (q.flatMap real.blocks) s = some t := by
+  refine reorder m.locality m.physNodup (real.refNodup nd)
+    (fun e => (real.refInventory sat.1 e).symm) ?_ s t ran
+  intro a b ab ba dep
+  exact (pairwise_at _ (m.timing_from_rows cover nd sat real) ba dep.symm).1
+    (pairwise_at (fun x y => m.stamp x ≤ m.stamp y) m.chronological ab)
+
 /-- **Executable Checker Bridge Theorem.**
     A passing Boolean verdict from `Multicycle.Annotations.check` supplies both
     duplicate-freedom of `q` and `Satisfies`, yielding atomic publication. -/

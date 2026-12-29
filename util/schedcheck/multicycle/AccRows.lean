@@ -1,5 +1,6 @@
 import RowFootprintExamples
-import MethodRows
+import CallInventory
+import HorizonInventory
 
 /-! From a finite set of calls to the accumulator's public methods.
 The timing of interfering events determines the two strict orders.
@@ -8,40 +9,6 @@ Keep this grouping requirement distinct from the physical timestamps. -/
 
 open Multicycle.Annotations Multicycle.PrincipalSource
 namespace Schedcheck.Multicycle
-
-structure Inventory {H M G : Type} (s : Sample H M G) where
-  ids : List H
-  unique : ids.Nodup
-  full : ∀ h, s.live h = true ↔ h ∈ ids
-
-namespace Inventory
-variable {H M G E : Type} {s : Sample H M G} (i : Inventory s)
-  (events : H → List E) (stamp : E → CutTime)
-
-/-- Tie order within a tick has no bearing on footprint support. -/
-def trace := (i.ids.flatMap events).mergeSort (fun a b => decide (stamp a ≤ stamp b))
-
-theorem chronological : (i.trace events stamp).Pairwise (fun a b => stamp a ≤ stamp b) := by
-  have sorted := List.pairwise_mergeSort (le := fun a b => decide (stamp a ≤ stamp b))
-    (fun _ _ _ h g => decide_eq_true (CutTime.le_trans (of_decide_eq_true h) (of_decide_eq_true g)))
-    (fun a b => by simp only [Bool.or_eq_true, decide_eq_true_eq]; exact CutTime.le_total _ _)
-    (i.ids.flatMap events)
-  exact sorted.imp (fun h => of_decide_eq_true h)
-
-theorem mem_trace (e : E) :
-    e ∈ i.trace events stamp ↔ ∃ h, s.live h = true ∧ e ∈ events h := by
-  simp only [trace, List.mem_mergeSort, List.mem_flatMap, i.full]
-
-theorem nodup (call : E → H) (one : ∀ h, (events h).Nodup)
-    (owned : ∀ h, ∀ e ∈ events h, call e = h) : (i.trace events stamp).Nodup := by
-  apply (List.mergeSort_perm _ _).nodup_iff.mpr
-  apply List.pairwise_flatMap.mpr
-  refine ⟨fun h _ => one h, i.unique.imp ?_⟩
-  intro a b ne e ha f hb eq
-  subst f
-  exact ne ((owned a e ha).symm.trans (owned b e hb))
-
-end Inventory
 
 namespace AccRows
 open Contract_Acc (Method)
@@ -62,49 +29,91 @@ theorem physical_cover :
     (physical i delta).DirectRowsCoverFootprints Contract_Acc.contract.rows :=
   acc_rows_cover_footprints s delta _ _ _ _
 
-/-- With only chronological joint order, mixed owners are prohibited
-at the two write collisions. At lags 1 through 3 the two directions
-are both banned, so only a joint owner survives. -/
-def physicalRows : List (Interaction Method String) := [
-  { lhs := [.m_mac], rhs := [.m_mac], restrictions := [.before,.after,.separate] },
-  { lhs := [.m_mac], rhs := [.m_mac], restrictions := [.before], lag := ⟨some 1, none⟩ },
-  { lhs := [.m_mac], rhs := [.m_clear], restrictions := [.before], lag := ⟨some 0, none⟩ },
-  { lhs := [.m_mac], rhs := [.m_clear], restrictions := [.after], lag := ⟨none, some 4⟩ },
-  { lhs := [.m_mac], rhs := [.m_clear], restrictions := [.separate] },
-  { lhs := [.m_mac], rhs := [.m_clear], restrictions := [.separate], lag := .atCycle 4 },
-  { lhs := [.m_clear], rhs := [.m_clear], restrictions := [.before,.after,.separate] },
-  { lhs := [.m_clear], rhs := [.m_clear], restrictions := [.before], lag := ⟨some 1, none⟩ }]
+/-- Generate both variants from the same timed accesses. The reset
+policy changes joint support only. -/
+def physicalRows := AccHorizon.generated false
 
 def rows (separateReset : Bool) :=
   if separateReset then Contract_Acc.contract.rows else physicalRows
 
-def permits (separateReset : Bool) (k : MethodRows.Key Method) : Position → Prop
-  | .forward => 0 < k.2.2 ∧ (k.1 = .m_mac → k.2.1 = .m_clear → 4 < k.2.2)
-  | .reverse => k.2.2 < 0 ∧ (k.1 = .m_clear → k.2.1 = .m_mac → k.2.2 < -4)
-  | .joint => k.2.2 ≠ 0 ∧
-      (k.1 = .m_mac → k.2.1 = .m_clear → separateReset = false ∧ k.2.2 ≠ 4) ∧
-      (k.1 = .m_clear → k.2.1 = .m_mac → separateReset = false ∧ k.2.2 ≠ -4)
+theorem rows_eq (flag : Bool) : rows flag = AccHorizon.generated flag := by
+  cases flag
+  · rfl
+  · exact AccHorizon.exported.symm
 
-instance (separateReset : Bool) (k : MethodRows.Key Method) (p : Position) :
-    Decidable (permits separateReset k p) := by
-  cases p <;> unfold permits <;> infer_instance
+def permits (flag : Bool) (k : MethodRows.Key Method) (p : Position) : Prop :=
+  (AccHorizon.pattern flag).test k.1 k.2.1 (Horizon.bin AccHorizon.depth k.2.2) p = true
+
+instance (flag : Bool) (k : MethodRows.Key Method) (p : Position) :
+    Decidable (permits flag k p) := by unfold permits; infer_instance
 
 /-- Evaluate the proved support test once per ordered pair of calls.
 The table is independent of payloads and of any proposed owner order. -/
 def project (separateReset : Bool) :=
   MethodRows.synthesize s i.ids fun a b p => decide (permits separateReset (MethodRows.key s a b) p)
 
-theorem bans (separateReset : Bool) {a b : H}
+theorem bans (flag : Bool) {a b : H}
     (la : s.live a = true) (lb : s.live b = true) (ne : a ≠ b) (p : Position) :
-    Forbids s (rows separateReset) a b p ↔ ¬ permits separateReset (MethodRows.key s a b) p := by
-  cases separateReset <;> cases p <;>
-    simp only [forbids_joint_iff, forbids_forward_iff, forbids_reverse_iff, lower,
-      selected_iff, rows, Bool.false_eq_true, ite_false, ite_true, Contract_Acc.contract,
-      physicalRows] <;>
-    cases ma : s.method a <;> cases mb : s.method b <;>
-    simp [Interaction.matches, ma, mb, la, lb, ne, Ne.symm ne, Span.atCycle,
-      Span.any, Span.contains, Option.all, CalendarSyntax.Guard.eval, permits,
-      MethodRows.key, Multicycle.Calendar.lag] <;> grind
+    Forbids s (rows flag) a b p ↔ ¬ permits flag (MethodRows.key s a b) p := by
+  rw [rows_eq, AccHorizon.compact_eq, Forbids, Horizon.Pattern.check_exact _ _ _
+    AccHorizon.full (AccHorizon.checked flag) s la lb ne, ← Bool.not_eq_true,
+    Horizon.Pattern.mask_permits]
+  rfl
+
+/-- The optional interface rule disallows an intra-owner order between
+a clear and a mac. No event, access, timestamp or transition changes. -/
+def model (flag : Bool) := AccHorizon.withPolicy (physical i delta) flag
+
+theorem describes (flag : Bool) :
+    (AccHorizon.pattern flag).Describes (model i delta flag) Prod.mk :=
+  AccHorizon.describes s delta _ _ _ _ flag
+
+theorem supports_iff (flag : Bool) {a b : H} (la : s.live a = true)
+    (lb : s.live b = true) (ne : a ≠ b) (p : Position) :
+    (model i delta flag).Supports a b p ↔ permits flag (MethodRows.key s a b) p := by
+  have exactMask := Horizon.Pattern.horizon (AccHorizon.bounded flag) (describes i delta flag)
+    (h := a) (k := b) la lb ne p
+  rw [Horizon.Pattern.mask_permits] at exactMask
+  exact exactMask.symm
+
+theorem physical_iff {a b : H} (la : s.live a = true) (lb : s.live b = true)
+    (ne : a ≠ b) (p : Position) :
+    (physical i delta).Supports a b p ↔ permits false (MethodRows.key s a b) p :=
+  supports_iff i delta false la lb ne p
+
+/-- Both methods write the back cell on their publication clock.
+This extracts just the ordering fact needed to enclose the child. -/
+theorem back_order (flag : Bool) {x y : Method} {a b : Int} {p : Position}
+    (ok : permits flag (x,y,b-a) p) :
+    let left := a + (Contract_Acc.clock x).publish
+    let right := b + (Contract_Acc.clock y).publish
+    match p with
+    | .forward => left < right
+    | .reverse => right < left
+    | .joint => left ≠ right := by
+  let f := AccHorizon.pattern flag
+  let last := fun z : Method => decide (z = .m_mac)
+  have mem (z : Method) : last z ∈ f.sites z := by
+    change last z ∈ (AccHorizon.pattern false).sites z
+    cases z <;> decide
+  have hit : f.interferes x (last x) y (last y) = true := by
+    cases x <;> cases y <;> rfl
+  have offset (z : Method) : f.time z (last z) = ⟨(Contract_Acc.clock z).publish,0⟩ := by
+    cases z <;> rfl
+  have edge := List.all_eq_true.mp (List.all_eq_true.mp
+    (show f.test x y (Horizon.bin AccHorizon.depth (b-a)) p = true from ok)
+    _ (mem x)) _ (mem y)
+  have bound (z : Method) : (f.time z (last z)).cycle ≤ AccHorizon.depth :=
+    (AccHorizon.bounded flag z).2 _ (mem z)
+  have le (i j : Int) : (⟨i,0⟩ : CutTime) ≤ ⟨j,0⟩ ↔ i ≤ j := by
+    change (i < j ∨ (i = j ∧ (0 : Int) ≤ 0)) ↔ _
+    omega
+  rw [ite_eq_left hit] at edge
+  cases p <;>
+    simp only [Horizon.Pattern.permits, Horizon.leAt_eq (bound x) (bound y),
+      Horizon.leAt_flip (bound x) (bound y)] at edge <;>
+    simp only [offset, Horizon.Offset.atTime, le, Bool.and_eq_true, Bool.or_eq_true,
+      Bool.not_eq_true', decide_eq_false_iff_not] at edge ⊢ <;> grind
 
 omit [DecidableEq H] in
 private theorem front (s : Sample H Method String) (a : H) :
@@ -117,119 +126,6 @@ omit [DecidableEq H] in
 private theorem fronts (s : Sample H Method String) (a b : H) :
     Interferes (accR s) (accW s) (a,false) (b,false) :=
   .inl ⟨_, (front s a).2.2, .inr (front s b).2.2⟩
-
-omit [DecidableEq H] in
-private theorem back {a b : H} (ma : s.method a = .m_mac) (mb : s.method b = .m_clear) :
-    (a,true) ∈ accEvents s a ∧
-    accStamp s (a,true) = ⟨((s.accept a).cycle + 4 : Nat), 0⟩ ∧
-    Interferes (accR s) (accW s) (a,true) (b,false) := by
-  refine ⟨by simp [accEvents, ma], by simp [accStamp, ma], ?_⟩
-  exact .inl ⟨.inl true, by simp [accW, ma], .inr (by simp [accW, mb])⟩
-
-private theorem le_zero (x y : Int) :
-    (⟨x,0⟩ : CutTime) ≤ ⟨y,0⟩ ↔ x ≤ y := by
-  change (x < y ∨ (x = y ∧ (0 : Int) ≤ 0)) ↔ _
-  omega
-
-private theorem strict {a b : H} (ok : (physical i delta).Supports a b .forward) :
-    (s.accept a).cycle < (s.accept b).cycle ∧
-      (s.method a = .m_mac → s.method b = .m_clear →
-        (s.accept a).cycle + 4 < (s.accept b).cycle) := by
-  have lt (e : AccEv H) (mem : e ∈ accEvents s a)
-      (dep : Interferes (accR s) (accW s) e (b,false)) :
-      ¬ accStamp s (b,false) ≤ accStamp s e :=
-    (ok e mem _ (front s b).1 dep).1
-  constructor
-  · have h := lt _ (front s a).1 (fronts s a b)
-    rw [(front s a).2.1, (front s b).2.1, le_zero] at h
-    omega
-  · intro ma mb
-    obtain ⟨mem, stamp, dep⟩ := back ma mb
-    have h := lt _ mem dep
-    rw [stamp, (front s b).2.1, le_zero] at h
-    omega
-
-private theorem distinct {a b : H} (ok : (physical i delta).Supports a b .joint) :
-    (s.accept a).cycle ≠ (s.accept b).cycle ∧
-      (s.method a = .m_mac → s.method b = .m_clear →
-        (s.accept a).cycle + 4 ≠ (s.accept b).cycle) := by
-  have diff (e : AccEv H) (mem : e ∈ accEvents s a)
-      (dep : Interferes (accR s) (accW s) e (b,false)) :
-      accStamp s e ≠ accStamp s (b,false) := by
-    obtain ⟨ord, ab, ba⟩ := ok e mem _ (front s b).1 dep
-    intro eq
-    exact ord.elim (fun h => ab h (by change accStamp s _ ≤ accStamp s _; rw [eq]; exact CutTime.le_refl _))
-      (fun h => ba h (by change accStamp s _ ≤ accStamp s _; rw [eq]; exact CutTime.le_refl _))
-  constructor
-  · have h := diff _ (front s a).1 (fronts s a b)
-    rw [(front s a).2.1, (front s b).2.1] at h
-    exact fun eq => h (by rw [eq])
-  · intro ma mb
-    obtain ⟨mem, stamp, dep⟩ := back ma mb
-    have h := diff _ mem dep
-    rw [stamp, (front s b).2.1] at h
-    exact fun eq => h (by rw [eq])
-
-/-- For the physical model, a mixed pair may share one owner if
-neither accumulator write coincides with the clear. -/
-private theorem mixed {a b : H} (ma : s.method a = .m_mac) (mb : s.method b = .m_clear)
-    (early : (s.accept a).cycle ≠ (s.accept b).cycle)
-    (late : (s.accept a).cycle + 4 ≠ (s.accept b).cycle) :
-    (physical i delta).Supports a b .joint := by
-  intro e he f hf _
-  change e ∈ accEvents s a at he
-  change f ∈ accEvents s b at hf
-  simp [accEvents, ma, mb] at he hf
-  subst f
-  refine ⟨?_, id, id⟩
-  change ¬ accStamp s _ ≤ accStamp s _ ∨ ¬ accStamp s _ ≤ accStamp s _
-  rcases he with rfl | rfl <;> simp only [accStamp, ma, mb, le_zero] <;> omega
-
-theorem physical_iff {a b : H} (la : s.live a = true) (lb : s.live b = true)
-    (ne : a ≠ b) (p : Position) :
-    (physical i delta).Supports a b p ↔ permits false (MethodRows.key s a b) p := by
-  constructor
-  · intro ok
-    cases p with
-    | forward =>
-      obtain ⟨lt, bound⟩ := strict i delta ok
-      simp only [permits, MethodRows.key, Multicycle.Calendar.lag]
-      exact ⟨by omega, fun ma mb => by have := bound ma mb; omega⟩
-    | reverse =>
-      obtain ⟨lt, bound⟩ := strict i delta (((physical i delta).supports_reverse_iff a b).mp ok)
-      simp only [permits, MethodRows.key, Multicycle.Calendar.lag]
-      exact ⟨by omega, fun ma mb => by have := bound mb ma; omega⟩
-    | joint =>
-      obtain ⟨diff, ab⟩ := distinct i delta ok
-      have ba := (distinct i delta (((physical i delta).supports_joint_symm a b).mp ok)).2
-      simp only [permits, MethodRows.key, Multicycle.Calendar.lag]
-      exact ⟨by omega, fun ma mb => ⟨trivial, by have := ab ma mb; omega⟩,
-        fun ma mb => ⟨trivial, by have := ba mb ma; omega⟩⟩
-  · intro ok
-    have enough (pass : permits true (MethodRows.key s a b) p) :
-        (physical i delta).Supports a b p :=
-      Classical.byContradiction fun bad => (bans true la lb ne p).mp
-        (physical_cover i delta a b la lb ne p bad) pass
-    cases p with
-    | forward | reverse => exact enough ok
-    | joint =>
-      simp only [permits, MethodRows.key, Multicycle.Calendar.lag] at ok enough
-      cases ma : s.method a <;> cases mb : s.method b
-      · exact enough (by simp [ma, mb, ok.1])
-      · have late := (ok.2.1 ma mb).2
-        exact mixed i delta ma mb (by omega) (by omega)
-      · have late := (ok.2.2 ma mb).2
-        exact ((physical i delta).supports_joint_symm a b).mpr
-          (mixed i delta mb ma (by omega) (by omega))
-      · exact enough (by simp [ma, mb, ok.1])
-
-/-- The optional interface rule disallows an intra-owner order between
-a clear and a mac. No event, access, timestamp or transition changes. -/
-def model (separateReset : Bool) :=
-  let m := physical i delta
-  { m with jointOrder := if separateReset then
-      fun e f => s.method e.1 = s.method f.1 ∧ m.jointOrder e f
-    else m.jointOrder }
 
 theorem joint_iff {a b : H} (la : s.live a = true) (lb : s.live b = true) :
     (model i delta true).Supports a b .joint ↔
@@ -257,20 +153,6 @@ theorem joint_iff {a b : H} (la : s.live a = true) (lb : s.live b = true) :
     exact ⟨ord.imp (fun lt => ⟨h,lt⟩) (fun lt => ⟨h.symm,lt⟩),
       fun lt => left lt.2, fun lt => right lt.2⟩
 
-theorem supports_iff (separateReset : Bool) {a b : H} (la : s.live a = true)
-    (lb : s.live b = true) (ne : a ≠ b) (p : Position) :
-    (model i delta separateReset).Supports a b p ↔
-      permits separateReset (MethodRows.key s a b) p := by
-  cases separateReset with
-  | false => exact physical_iff i delta la lb ne p
-  | true =>
-    cases p with
-    | forward => exact physical_iff i delta la lb ne .forward
-    | reverse => exact physical_iff i delta la lb ne .reverse
-    | joint =>
-      rw [joint_iff i delta la lb, physical_iff i delta la lb ne]
-      cases ma : s.method a <;> cases mb : s.method b <;> simp [permits, MethodRows.key, ma, mb]
-
 theorem uniform (separateReset : Bool) : MethodRows.Uniform (model i delta separateReset) := by
   intro a b x y ha hb hx hy ne diff same p
   change MethodRows.key s a b = MethodRows.key s x y at same
@@ -283,6 +165,41 @@ theorem project_eq (separateReset : Bool) :
   intro a ha b hb ne p
   simp only [decide_eq_true_eq]
   exact (supports_iff i delta separateReset ((i.full a).mpr ha) ((i.full b).mpr hb) ne p).symm
+
+/-- One zero-time anchor and clocks 0 through L for each method.
+The two zero-time calls have different identities. -/
+def basis : Inventory (Horizon.probeSample (G := String) AccHorizon.methods AccHorizon.depth) where
+  ids := Horizon.probes AccHorizon.methods AccHorizon.depth
+  unique := by decide
+  full _ := by simp [Horizon.probeSample]
+
+/-- Executable recovery from the twelve probe calls. The interior
+is read back from their projected occurrence rows. -/
+def table (flag : Bool) :=
+  (AccHorizon.pattern flag).fromInventory AccHorizon.methods AccHorizon.depth (project basis flag)
+
+theorem table_eq (flag : Bool) :
+    table flag = (AccHorizon.pattern flag).inventory AccHorizon.methods AccHorizon.depth := by
+  let zero := fun _ : Method × Option Nat => 0
+  rw [table,project_eq basis zero]
+  exact Horizon.Pattern.fromInventory_eq (AccHorizon.bounded flag) (describes basis zero flag)
+    (fun a => (basis.full a).mpr) (Horizon.probes_complete AccHorizon.full _) _
+
+include i in
+/-- The table recovered from the probes gives exactly the public
+decisions on every live pair of any other inventory. -/
+theorem table_exact (flag : Bool) {a b : H}
+    (la : s.live a = true) (lb : s.live b = true) (ne : a ≠ b) (p : Position) :
+    Forbids s ((table flag).map Horizon.Line.row) a b p ↔ Forbids s (rows flag) a b p := by
+  have real := describes i (fun _ => 0) flag
+  rw [table_eq,rows_eq]
+  exact (Horizon.Pattern.inventory_exact AccHorizon.full (AccHorizon.bounded flag) real la lb ne p).trans
+    (Horizon.Pattern.generate_exact AccHorizon.full (AccHorizon.bounded flag) real la lb ne p).symm
+
+def render (flag : Bool := true) : Option String :=
+  (AccHorizon.pattern flag).render? AccHorizon.methods AccHorizon.depth fun
+    | .m_mac => "mac"
+    | .m_clear => "clear"
 
 /-- Reuse the projected table on another sample. An unseen key
 contributes no bans, even when the interval table would forbid it. -/
@@ -408,9 +325,11 @@ theorem native_iff (owner : H → P) {q : List P} (nd : q.Nodup)
   have joint := (physical_iff i delta ha hb same .joint).mp (sat.2 a b ha hb same .joint eq)
   change callPublishTime Contract_Acc.contract s (fun _ => 1) a =
     callPublishTime Contract_Acc.contract s (fun _ => 1) b at stamp
-  cases ma : s.method a <;> cases mb : s.method b <;>
-    simp [ma, mb, callPublishTime, Contract_Acc.contract, Contract_Acc.clock, permits,
-      MethodRows.key, Multicycle.Calendar.lag] at stamp joint ⊢ <;> omega
+  have order := back_order (x := s.method a) (y := s.method b)
+    (a := (s.accept a).cycle) (b := (s.accept b).cycle) (p := .joint) false joint
+  apply False.elim
+  apply order
+  simpa [callPublishTime, Contract_Acc.contract] using congrArg CutTime.cycle stamp
 
 /-- The choice of chronological trace (including tie order) is
 irrelevant. This form applies directly to the original accModel. -/
