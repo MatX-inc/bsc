@@ -13,6 +13,11 @@
 -- Applications over type variables stay dormant until substitution
 -- grounds them; satisfiability of the matched instance's context is
 -- already checked at the original use site.
+--
+-- The equations decide by matching alone.  An application that they
+-- leave open (an instance context that needs arithmetic inversion, or
+-- matching instances whose heads the ATF's parameters do not order) is
+-- answered by the typechecker.
 
 module ATFRules(
     ATFRules,
@@ -24,8 +29,10 @@ module ATFRules(
 
 import qualified Data.Map as M
 import qualified Data.IntMap.Strict as IM
+import qualified Data.IntSet as IS
 import Data.IORef(IORef, newIORef, readIORef, atomicModifyIORef')
-import Data.Maybe(isJust)
+import Data.List(foldl')
+import Data.Maybe(fromMaybe, isJust)
 import Control.Monad(foldM, guard)
 import System.IO.Unsafe(unsafePerformIO, unsafeDupablePerformIO)
 
@@ -33,22 +40,43 @@ import Id(Id)
 import ErrorUtil(internalError)
 import Position(noPosition)
 import PPrint(ppReadable)
+import Flags(Flags)
 import CType(Type(..), TyVar(..), TyCon(..), Kind(..), TISort(..),
              CTypeclass(..))
 import Pred(Pred(..), Qual(..), Class(..), Inst(..), expandSyn,
             removePredPositions)
+import Subst(Types(..))
 import StdPrel(isPreClass)
 import SymTab(SymTab, findSClass)
+import TCMisc(expandSynN)
 import ISyntax(IType(..), IKind(..))
 import IType(iTypeNodeId, iTypeAtfFree)
 import ISyntaxSubst(tSubstBatch)
 
 -- The rules are views of the instance declarations already in the
--- symbol table; nothing here is captured from solver runs.
-newtype ATFRules = ATFRules SymTab
+-- symbol table; nothing here is captured from solver runs.  A reduction
+-- depends on the instances of this table, so what a rule set remembers
+-- belongs to the rule set: every table gets its own memo.
+data ATFRules = ATFRules Flags SymTab (IORef ATFMemo)
 
-buildATFRules :: SymTab -> ATFRules
-buildATFRules = ATFRules
+data ATFMemo = ATFMemo
+    { -- ground applications, by the intern unique of the node
+      memoApps  :: !(IM.IntMap (Maybe IType))
+      -- the declared instances of a class as patterns, by class and
+      -- positions
+    , memoCands :: !(M.Map (CTypeclass, [Int], [Int]) [Cand])
+      -- the outputs of the class resolutions that succeeded
+    , memoOuts  :: !(M.Map (CTypeclass, [Int], [Int], [IType]) [IType])
+    }
+
+-- The memo is created inside one action together with the value that
+-- holds the arguments, so it cannot float out of the function and
+-- become one memo for the whole process.
+{-# NOINLINE buildATFRules #-}
+buildATFRules :: Flags -> SymTab -> ATFRules
+buildATFRules flags symt = unsafePerformIO $ do
+    memo <- newIORef (ATFMemo IM.empty M.empty M.empty)
+    return (ATFRules flags symt memo)
 
 -- Bounds recursion through nested reductions and context solving.
 maxFuel :: Int
@@ -57,24 +85,39 @@ maxFuel = 4096
 -- Ground reductions memoize per applied-node intern unique at constant
 -- maxFuel (never cache variable-fuel verdicts, where Nothing conflates
 -- no-equation with fuel-out).
-{-# NOINLINE atfRedMemo #-}
-atfRedMemo :: IORef (IM.IntMap (Maybe IType))
-atfRedMemo = unsafePerformIO $ newIORef IM.empty
-
--- Reduce through the memo, keyed on the intern unique of the full
--- application node.
+--
+-- Reduce through the memo of the rule set, keyed on the intern unique
+-- of the full application node.  An application that the equations
+-- leave open goes to the typechecker once; its answer is kept as well.
 atfReduceGroundApp :: ATFRules -> IType -> Id -> TISort -> [IType]
                    -> Maybe IType
-atfReduceGroundApp rules app atfId so args = unsafeDupablePerformIO $ do
+atfReduceGroundApp rules@(ATFRules _ _ memo) app atfId so args =
+  unsafeDupablePerformIO $ do
     let u = iTypeNodeId app
-    m0 <- readIORef atfRedMemo
-    case IM.lookup u m0 of
+    m0 <- readIORef memo
+    case IM.lookup u (memoApps m0) of
       Just r -> return r
       Nothing -> do
-        let r = atfReduceGround rules atfId so args
-        _ <- return $! r
-        atomicModifyIORef' atfRedMemo (\ m -> (IM.insert u r m, ()))
+        let r = case atfReduceGround rules atfId so args of
+                  Nothing -> solverReduce rules app
+                  res     -> res
+        -- force the type as well, so that the memo holds no thunk
+        case r of
+          Just t  -> t `seq` return ()
+          Nothing -> return ()
+        atomicModifyIORef' memo
+            (\ m -> (m { memoApps = IM.insert u r (memoApps m) }, ()))
         return r
+
+-- The typechecker's answer for a ground application.  Nothing when the
+-- typechecker leaves the application in place as well.
+solverReduce :: ATFRules -> IType -> Maybe IType
+solverReduce (ATFRules flags symt _) app =
+    let t = cvtType (expandSynN flags symt (uncvtType app))
+    in  if atfHead t then Nothing else Just t
+  where atfHead (ITAp f _) = atfHead f
+        atfHead (ITCon _ _ (TIatf {})) = True
+        atfHead _ = False
 
 -- Reduce a fully-applied ATF application with ground arguments to its
 -- normal form.  Nothing means no equation matched, the match was
@@ -92,8 +135,11 @@ atfReduceGround rules atfId so args =
 
 -- Reduce every ground ATF application in a type, leaving all other
 -- structure (including type variables) untouched.  Returns Nothing if
--- the type contains a dormant fully-applied ATF over type variables or
--- an unreduced ground ATF application.
+-- the type contains a dormant ATF application over type variables or a
+-- ground one that the equations leave open.  An ATF whose result is a
+-- type constructor can be applied to more arguments than it has
+-- parameters: the saturated prefix is reduced, and the result applied
+-- to the remaining arguments is reduced again.
 atfReduceInType :: ATFRules -> IType -> Maybe IType
 atfReduceInType rules t0 = go maxFuel t0
   where
@@ -103,20 +149,24 @@ atfReduceInType rules t0 = go maxFuel t0
     go fuel t@(ITAp _ _) =
       case unapply t [] of
         (ITCon atfId _ so@(TIatf { atf_param_idxs = pIdxs }), as)
-          | length as == length pIdxs -> do
-              as' <- mapM (go (fuel - 1)) as
-              if all isGround as'
-                then reduceATF rules (fuel - 1) atfId so as'
-                else Nothing
+          | (as1, rest) <- splitAt (length pIdxs) as
+          , length as1 == length pIdxs -> do
+              as1' <- mapM (go (fuel - 1)) as1
+              hd <- if all isGround as1'
+                      then reduceATF rules (fuel - 1) atfId so as1'
+                      else Nothing
+              if null rest
+                then Just hd
+                else go (fuel - 1) (foldl' ITAp hd rest)
         (f, as) -> do
               as' <- mapM (go (fuel - 1)) as
-              Just (foldl ITAp f as')
+              Just (foldl' ITAp f as')
     go _ t = Just t
     unapply (ITAp f a) as = unapply f (a : as)
     unapply f as = (f, as)
 
 reduceATF :: ATFRules -> Int -> Id -> TISort -> [IType] -> Maybe IType
-reduceATF rules@(ATFRules symt) fuel atfId
+reduceATF rules@(ATFRules _ symt _) fuel atfId
           (TIatf { atf_class_id = clsId
                  , atf_param_idxs = pIdxs
                  , atf_target_idx = tIdx })
@@ -144,24 +194,74 @@ pickIdxs tag xs = map (pickAt tag xs)
 -- Resolve one class constraint at ground inputs: pick the unique
 -- most-specific matching instance, bind its variables from the match and
 -- from its context's fundeps, and return the ground-normalized outputs.
+--
+-- A resolution that succeeded is kept in the rule set, so a type that
+-- occurs many times in a shared type is resolved once.  A failure is
+-- not kept: it can also mean that the fuel ran out.
 resolveClass :: ATFRules -> Int -> Class -> [Int] -> [Int] -> [IType]
              -> Maybe [IType]
-resolveClass rules fuel cls inPos outPos ins = do
-    guard (fuel > 0)
-    let insts | isPreClass cls = preClassInsts cls inPos ins
-              | otherwise      = getInsts cls
-        cands = [ (n, pickIdxs "resolveClass.in" argPats inPos,
-                   pickIdxs "resolveClass.out" argPats outPos,
-                   map removePredPositions ctx)
-                | (n, Inst _ _ (ctx :=> IsIn _ cargs) _)
-                      <- zip [0 :: Int ..] insts
-                , let argPats = map cvtType cargs ]
-        matches = [ c | c@(_, ipats, _, _) <- cands
-                      , isJust (matchMany ipats ins M.empty) ]
-    (_, ipats, opats, ctx) <- pickMostSpecific matches
+resolveClass rules@(ATFRules _ symt memo) fuel cls0 inPos outPos ins
+  | fuel <= 0 = Nothing
+    -- An input that still holds an ATF is not in normal form, and a
+    -- structural match on it could select a more general instance.
+  | not (all iTypeAtfFree ins) = Nothing
+  | otherwise = unsafeDupablePerformIO $ do
+      m0 <- readIORef memo
+      case M.lookup key (memoOuts m0) of
+        Just outs -> return (Just outs)
+        Nothing ->
+          case resolveInsts rules fuel cls inPos outPos ins of
+            Nothing -> return Nothing
+            Just outs -> do
+              -- force the types, so that the memo holds no thunk
+              mapM_ (\ t -> t `seq` return ()) outs
+              atomicModifyIORef' memo
+                  (\ m -> (m { memoOuts = M.insert key outs (memoOuts m) }, ()))
+              return (Just outs)
+  where
+    -- An instance context can hold the class record of an earlier symbol
+    -- table.  The record of this table has all the instances, and with
+    -- it the key names one set of instances.
+    cls = fromMaybe cls0 (findSClass symt (name cls0))
+    key = (name cls0, inPos, outPos, ins)
+
+resolveInsts :: ATFRules -> Int -> Class -> [Int] -> [Int] -> [IType]
+             -> Maybe [IType]
+resolveInsts rules fuel cls inPos outPos ins = do
+    let cands | isPreClass cls =
+                    mkCands inPos outPos (preClassInsts cls inPos ins)
+              | otherwise = classCands rules cls inPos outPos
+        matches = [ c | c@(_, ipats, _, _, ks) <- cands
+                      , Just b <- [matchMany ipats ins M.empty]
+                      , kindsAgree ks b ]
+    (_, ipats, opats, ctx, _) <- pickMostSpecific matches
     b0 <- matchMany ipats ins M.empty
     b  <- solveCtx rules (fuel - 1) b0 ctx
     mapM (groundNorm rules (fuel - 1) . tSubstBatch b) opats
+
+-- Instances as patterns at the input and at the output positions.
+mkCands :: [Int] -> [Int] -> [Inst] -> [Cand]
+mkCands inPos outPos insts =
+    [ (n, pickIdxs "resolveClass.in" argPats inPos,
+       pickIdxs "resolveClass.out" argPats outPos,
+       map removePredPositions ctx, tvKinds h)
+    | (n, Inst _ _ h@(ctx :=> IsIn _ cargs) _) <- zip [0 :: Int ..] insts
+    , let argPats = map cvtType cargs ]
+
+-- The declared instances of a class as patterns, built once for a rule
+-- set.  Built for every resolution, they would cost time in proportion
+-- to the number of instances times the number of resolutions.
+classCands :: ATFRules -> Class -> [Int] -> [Int] -> [Cand]
+classCands (ATFRules _ _ memo) cls inPos outPos = unsafeDupablePerformIO $ do
+    m0 <- readIORef memo
+    case M.lookup key (memoCands m0) of
+      Just cs -> return cs
+      Nothing -> do
+        let cs = mkCands inPos outPos (getInsts cls)
+        atomicModifyIORef' memo
+            (\ m -> (m { memoCands = M.insert key cs (memoCands m) }, ()))
+        return cs
+  where key = (name cls, inPos, outPos)
 
 -- The numeric pre-classes (Add, Mul, Div, Log, Max, Min, NumEq) generate
 -- equations on demand through StdPrel's genInsts clauses.
@@ -172,16 +272,49 @@ preClassInsts cls inPos ins = genInsts cls [] Nothing (IsIn cls qargs)
     qargs = [ maybe (TVar v) uncvtType (lookup i inArgs)
             | (i, v) <- zip [0 ..] (csig cls) ]
 
-pickMostSpecific :: [(Int, [IType], [IType], [Pred])]
-                 -> Maybe (Int, [IType], [IType], [Pred])
+-- An instance that matched: its number, its patterns at the input and
+-- at the output positions, its context, and the kinds of its variables.
+type Cand = (Int, [IType], [IType], [Pred], M.Map Id IKind)
+
+pickMostSpecific :: [Cand] -> Maybe Cand
 pickMostSpecific matches =
-    case [ m | m@(n, ipats, _, _) <- matches
-             , all (\ (n', ipats', _, _) ->
+    case [ m | m@(n, ipats, _, _, _) <- matches
+             , all (\ (n', ipats', _, _, _) ->
                         n == n' || generalizes ipats' ipats) matches ] of
       [m] -> Just m
       _   -> Nothing
   where
     generalizes ps qs = isJust (matchMany ps qs M.empty)
+
+-- The patterns are untyped, so a match also has to be tested for kinds:
+-- with g of the kind * -> *, the head g a does not apply to UInt 8,
+-- because UInt has the kind # -> *.  The typechecker's match makes this
+-- test at every variable it binds.
+kindsAgree :: M.Map Id IKind -> M.Map Id IType -> Bool
+kindsAgree ks b =
+    and [ k == k' | (v, t) <- M.toList b
+                  , Just k <- [M.lookup v ks]
+                  , Just k' <- [groundKind t] ]
+
+-- The kind of a ground type, read along the application.
+groundKind :: IType -> Maybe IKind
+groundKind (ITCon _ k _) = Just k
+groundKind (ITNum _) = Just IKNum
+groundKind (ITStr _) = Just IKStr
+groundKind (ITAp f _) = case groundKind f of
+                          Just (IKFun _ k) -> Just k
+                          _ -> Nothing
+groundKind _ = Nothing
+
+-- The kinds of the type variables of an instance.  A variable without a
+-- ground kind is left out, and then not tested.
+tvKinds :: Qual Pred -> M.Map Id IKind
+tvKinds h = M.fromList [ (i, k') | TyVar i _ k <- tv h, Just k' <- [ikind k] ]
+  where ikind KStar = Just IKStar
+        ikind KNum = Just IKNum
+        ikind KStr = Just IKStr
+        ikind (Kfun k1 k2) = IKFun <$> ikind k1 <*> ikind k2
+        ikind (KVar _) = Nothing
 
 solveCtx :: ATFRules -> Int -> M.Map Id IType -> [Pred]
          -> Maybe (M.Map Id IType)
@@ -252,21 +385,33 @@ groundNorm rules fuel t0 = do
         | otherwise ->
             case unapply t0 [] of
               (ITCon atfId _ so@(TIatf { atf_param_idxs = pIdxs }), as)
-                | length as == length pIdxs -> do
-                    as' <- mapM (groundNorm rules (fuel - 1)) as
-                    reduceATF rules (fuel - 1) atfId so as'
+                | (as1, rest) <- splitAt (length pIdxs) as
+                , length as1 == length pIdxs -> do
+                    as1' <- mapM (groundNorm rules (fuel - 1)) as1
+                    hd <- reduceATF rules (fuel - 1) atfId so as1'
+                    if null rest
+                      then Just hd
+                      else groundNorm rules (fuel - 1) (foldl' ITAp hd rest)
               (f, as) -> do
                     as' <- mapM (groundNorm rules (fuel - 1)) as
-                    Just (foldl ITAp f as')
+                    Just (foldl' ITAp f as')
   where
     unapply (ITAp f a) as = unapply f (a : as)
     unapply f as = (f, as)
 
+-- A ground type has no type variable and no quantifier.  Types are
+-- shared graphs, so the walk keeps the set of the nodes it has seen and
+-- visits each of them once.
 isGround :: IType -> Bool
-isGround (ITVar _) = False
-isGround (ITForAll _ _ _) = False
-isGround (ITAp f a) = isGround f && isGround a
-isGround _ = True
+isGround t0 = isJust (go IS.empty t0)
+  where
+    go _ (ITVar _) = Nothing
+    go _ (ITForAll _ _ _) = Nothing
+    go seen t@(ITAp f a)
+      | IS.member u seen = Just seen
+      | otherwise = go (IS.insert u seen) f >>= \ seen' -> go seen' a
+      where u = iTypeNodeId t
+    go seen _ = Just seen
 
 uncvtType :: IType -> Type
 uncvtType (ITNum n) = TCon (TyNum n noPosition)

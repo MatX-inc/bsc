@@ -6,7 +6,6 @@ module TypeCheck(cTypeCheck,
 import Data.List
 import Data.Maybe(catMaybes)
 import Control.Monad(when)
-import qualified Data.Map as M
 import qualified Data.Set as S
 
 import PFPrint

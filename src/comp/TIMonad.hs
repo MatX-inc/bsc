@@ -53,7 +53,6 @@ import Control.Monad(when)
 import Control.Monad.Except(ExceptT, runExceptT, throwError, catchError)
 import Control.Monad.State(State, StateT, runState, runStateT,
                            lift, gets, get, put, modify)
-import qualified Data.Map as M
 import qualified Data.Set as S
 import Data.Maybe(fromMaybe)
 import Util(headOrErr)

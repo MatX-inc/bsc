@@ -293,7 +293,7 @@ groundKind r t =
 tCheckIPackage :: Flags -> SymTab -> IPackage a -> Bool
 tCheckIPackage flags symt (IPackage pi _ _ ds) =
     let r  = emptyEnv
-        rules = buildATFRules symt
+        rules = buildATFRules flags symt
         defOK (IDef i t e _) =
             trace_icheck ("=== tCheckIPackage defOK: " ++ ppReadable i ++ " :: " ++ ppReadable t) $
             let t' = tCheck flags symt rules r (eqType flags symt) e
@@ -307,7 +307,7 @@ tCheckIModule flags symt (IModule { imod_type_args  = iks,
                                     imod_rules      = rs,
                                     imod_interface  = ifc }) =
         let eqTy _ = (==) -- Just direct equality, no other manipulations.
-            rules = buildATFRules symt
+            rules = buildATFRules flags symt
             r = foldr (\ (i, k) r -> addK i k r) emptyEnv iks
             defOK (IDef i t e _) =
                 let t' = tCheck flags symt rules r eqTy e

@@ -109,7 +109,7 @@ import Verilog(vKeywords, vIsValidIdent)
 import Changed
 
 import ATFRules(ATFRules, atfReduceGroundApp)
-import IType(iTypeTFunFree)
+import IType(iTypeAtfFree)
 import IOUtil(progArgs)
 import ISyntaxXRef(mapIExprPosition2)
 import IStateLoc(IStateLoc, IStateLocPathComponent(..), StateLocMap,
@@ -2714,7 +2714,10 @@ updHeap tag (p, hd@(HeapData ref _)) e = do
 -- Type normalization function used in evaluation.
 -- Fully traverse and reduce all type function applications where possible.
 fullTypeNormalizer :: ATFRules -> IType -> Changed IType
-fullTypeNormalizer _ t | iTypeTFunFree t = Unchanged
+-- Only an application of an ATF is rewritten below, so a type without
+-- one is already normal: a primitive type function at ground arguments
+-- is folded when its node is built.
+fullTypeNormalizer _ t | iTypeAtfFree t = Unchanged
 fullTypeNormalizer _ (ITCon _ _ _) = Unchanged
 fullTypeNormalizer _ (ITNum _)     = Unchanged
 fullTypeNormalizer _ (ITStr _)     = Unchanged

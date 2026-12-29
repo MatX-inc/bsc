@@ -193,8 +193,10 @@ iConvVS errh flags r env pvs i vs (CQType _ t) cs =
         in  --trace ("iConvCs: " ++ ppReadable vs)
             (i, t'', e')
 
--- expandSynN resolves ATFs before conversion to IType, so the resulting
--- IType contains no ATF applications and does not need the ATF cache.
+-- A ground ATF application is reduced during the conversion: from the
+-- instance equations (ATFRules), or by expandSynN when they leave it
+-- open.  Only an application over type variables stays in the result;
+-- it is dormant until elaboration makes it ground.
 -- Conversions of internable ground types are memoized process-wide by
 -- GroundCType node id, so a repeated large type argument costs one
 -- IntMap probe instead of a normalization and a re-conversion.  The
@@ -266,7 +268,7 @@ iConvTUncached :: Flags -> SymTab -> Type -> IType
 iConvTUncached flags s t =
     let it = iConvT' (expandSyn t)
     in  if iTypeAtfFree it then it
-        else case atfReduceInType (buildATFRules s) it of
+        else case atfReduceInType (buildATFRules flags s) it of
                Just it' -> it'
                Nothing  -> iConvT' (expandSynN flags s t)
 

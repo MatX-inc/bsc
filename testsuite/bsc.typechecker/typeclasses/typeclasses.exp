@@ -145,8 +145,9 @@ compile_verilog_pass ATFPolyStructMultiParam.bs
 # Test that a ground ATF application arming at elaboration time is
 # reduced from the class's instance equations (same package), leaving
 # no EncSize application in the expanded module
-compile_verilog_pass ATFElabReduce.bs {} "-trace-atf-rules -dexpanded=expanded_%m.out"
-find_regexp ATFElabReduce.bs.bsc-vcomp-out {fullTypeNormalizer - reduced: .*EncSize.*PrimPair}
+compile_backend_pass ATFElabReduce.bs {-trace-atf-rules -dexpanded=expanded_%m.out}
+find_regexp ATFElabReduce.bs.bsc-out {fullTypeNormalizer - reduced: .*EncSize.*PrimPair}
+find_regexp ATFElabReduce.bs.bsc-out {^ -> 10$}
 find_n_strings expanded_sysATFElabReduce.out "EncSize" 0
 
 # Test that elaboration reduces applications of a family whose class
@@ -154,6 +155,34 @@ find_n_strings expanded_sysATFElabReduce.out "EncSize" 0
 compile_pass ATFElabImportDef.bs
 compile_backend_pass ATFElabImportUse.bs {-trace-atf-rules} 1
 find_regexp ATFElabImportUse.bs.bsc-out {fullTypeNormalizer - reduced: .*EncSize.*PrimPair}
+find_regexp ATFElabImportUse.bs.bsc-out {^ -> 10$}
+
+# Test an application that the typechecker solves ground next to the
+# same application arising at elaboration, in one package
+test_c_veri ATFElabSolved
+
+# Test an ATF applied to more arguments than it has parameters, inside
+# the argument of an ATF that has a more general instance
+test_c_veri ATFNestedHK
+
+# Test that an instance whose variables have other kinds than the
+# arguments is not selected
+test_c_veri ATFKindMatch
+
+# Test an elaboration-time application whose instance context needs
+# the typechecker (a numeric type function in a result position)
+test_c_veri ATFCtxTFun
+
+# Test that a reduction is not carried from one package to the next
+# when one bsc process compiles both (the second package adds an
+# instance)
+erase ATFMemoDef.bo
+test_c_veri ATFMemoUse
+
+# Test that a class resolution is kept: the instance contexts ask for
+# the same smaller type through two classes, 40 levels deep.  The
+# compile cannot terminate if each request is resolved again
+test_c_veri ATFSharedContext
 
 # Test ATF error cases
 

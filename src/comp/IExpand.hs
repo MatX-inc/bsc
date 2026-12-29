@@ -257,8 +257,8 @@ iExpand :: ErrorHandle -> Flags ->
            Bool -> [PProp] -> HDef ->
            IO (IModule HeapData)
 iExpand errh flags symt alldefs is_noinlined_func pps def@(IDef mi _ _ _) = do
-  -- the type-function rewrite rules are a pure view of the symbol table
-  let atf_rules = buildATFRules symt
+  -- the type-function rewrite rules are a view of the symbol table
+  let atf_rules = buildATFRules flags symt
   -- unbuffer output if we're tracing
   when (doAnyTrace || showElabProgress flags) $
       do hSetBuffering stdout LineBuffering
@@ -424,7 +424,7 @@ iExpandStrings :: ErrorHandle -> Flags ->
                   SymTab -> M.Map Id HExpr ->
                   HDef -> IO [String]
 iExpandStrings errh flags symt alldefs (IDef i t e _) = do
-  let atf_rules = buildATFRules symt
+  let atf_rules = buildATFRules flags symt
   when (t /= itList itString) $
       bsError errh [(getPosition i,
                      EGeneric ("Cannot evaluate " ++ quote (getIdString i) ++
