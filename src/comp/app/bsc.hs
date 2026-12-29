@@ -1143,6 +1143,7 @@ showBupStats fn hash st =
 -- A hash of the flags whose values can change what -signature-only or
 -- -check-only computes: every field of print-flags-raw except the mode,
 -- the output and search locations, the installation directory, the
+-- bloogle database (it only adds suggestions to messages), the
 -- verbosity and the dumps; -stdlib-names, which print-flags-raw leaves
 -- out; and the hidden flags that are looked up in the arguments
 -- (FlagsDecode.traceflags, with BSC_OPTIONS), except the -trace-* ones.
@@ -1154,7 +1155,7 @@ flagsFingerprint flags =
     let excluded = [ "frontEndMode", "rebuildSymTab"
                    , "bdir", "vdir", "cdir", "fdir", "infoDir", "oFile"
                    , "ifcPath", "ifcPathRaw", "vPath", "vPathRaw", "cIncPath", "cLibPath"
-                   , "bluespecDir", "verbose", "extraVerbose", "showUpds"
+                   , "bluespecDir", "bloogleDb", "verbose", "extraVerbose", "showUpds"
                    , "dumpAll", "dumps", "kill"
                    , "printFlags", "printFlagsHidden", "printFlagsRaw" ]
         keep l = case words l of
