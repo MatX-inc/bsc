@@ -9,6 +9,7 @@ module SpeedyString(SString, toString, fromString, fromEnumName,
 import Prelude hiding((++), concat, filter)
 import qualified Prelude((++), filter)
 import System.IO.Unsafe(unsafePerformIO)
+import Data.IORef(atomicWriteIORef)
 import Control.DeepSeq(rnf)
 import Control.Exception(evaluate)
 import Control.Monad(forM_, when)
@@ -331,26 +332,61 @@ snapshotProblem (InternSnapshot n entries)
 --
 -- Only into an untouched table: before flags are parsed, a .bo or .ba is
 -- decoded, or any Id or FString (a CAF included) is forced.  Otherwise, or
--- if the snapshot is not valid, the result is Left and the table is
--- unchanged; so a second restore is refused unless the first was empty,
--- which changed nothing.  Single compiler thread, as for the interner.
+-- if the snapshot is not valid (snapshotProblem says why), the result is
+-- Left and the table is unchanged; so a second restore is refused unless
+-- the first was empty, which changed nothing.  The entries go into a table
+-- of their own, which becomes the table in one step when all of them are
+-- in it: an exception during the restore leaves the table untouched too,
+-- and the restore can be tried again.  Single compiler thread, as for the
+-- interner.
 restoreInternState :: InternSnapshot -> IO (Either String ())
-restoreInternState snap@(InternSnapshot n entries) = do
+restoreInternState (InternSnapshot n entries) = do
     evaluate (rnf (n, entries))
     t <- readIORef table
-    case () of
-      _ | tNext t /= 0 ->
-            return (Left ("restore must come before anything is interned, " <>
-                          "but " <> show (tNext t) <> " strings are interned"))
-        | Just problem <- snapshotProblem snap -> return (Left problem)
-        | otherwise -> do
-            forM_ entries $ \(i, s) -> do
-              h <- evaluate (hashStr s)
-              SString d <- case genKey s of
-                             Just k  -> internGen k
-                             Nothing -> internPlain h s
-              when (d /= i) err
-            return (Right ())
+    if tNext t /= 0
+      then return (Left ("restore must come before anything is interned, " <>
+                         "but " <> show (tNext t) <> " strings are interned"))
+      else do
+        r <- restoredTable n entries
+        case r of
+          Left problem -> return (Left problem)
+          Right t' -> do when (tNext t' /= 0) (atomicWriteIORef table t')
+                         return (Right ())
+
+-- The table that interning the entries in order gives, in arrays of its
+-- own, or else the answer of snapshotProblem: a repeated spelling is one
+-- that this table already holds.  The arrays have the sizes that insert
+-- would have grown them to.
+restoredTable :: Int -> [(Int, String)] -> IO (Either String Table)
+restoredTable n entries
+    | n < 0 = return (Left ("internNextId is " <> show n))
+    | otherwise = do
+        let len = length entries
+            cap = until (>= len) (* 2) 65536
+            mask = until (>= 2 * len) (\m -> 2 * m + 1) (2 * 65536 - 1)
+        ss <- newArray (0, cap - 1) []
+        ks <- newArray (0, cap - 1) 0
+        sl <- newArray (0, 2 * mask + 1) 0
+        let t = Table 0 cap ss ks sl mask
+            bad = return . Left
+            go i [] | i == n = return (Right t { tNext = n })
+                    | otherwise = bad (show i <> " entries, but internNextId is " <> show n)
+            go i ((j, s) : es)
+                | i >= n = bad ("more than internNextId (" <> show n <> ") entries")
+                | j /= i = bad ("entry " <> show i <> " has id " <> show j)
+                | otherwise = do
+                    let (h, k, kept) = case genKey s of
+                                         Just key -> (key, key, [])
+                                         Nothing  -> (hashStr s, 0, s)
+                    r <- if k /= 0 then findGen t k else findPlain t h s
+                    case r of
+                      Right _ -> bad ("entry " <> show i <> " repeats " <> show s)
+                      Left slot -> do unsafeWrite sl (2 * slot) h
+                                      unsafeWrite sl (2 * slot + 1) (i + 1)
+                                      unsafeWrite ss i kept
+                                      unsafeWrite ks i k
+                                      go (i + 1) es
+        go (0 :: Int) entries
 
 -- Shaped like aeson's derived encoding, one entry per line, ASCII so that no
 -- locale applies.  JSON reads a high then a low surrogate as one code point.

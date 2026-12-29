@@ -3025,7 +3025,7 @@ proc vcdcheck_fail { vcdfile options } {
 }
 
 # Run a script with bluehs, record pass/fail, and return true on success.
-# Mark the test untested if bluehs is unavailable.
+# Mark the test untested, under the same name, if bluehs is unavailable.
 # Arguments are a Tcl list. Set output to give repeated runs separate files;
 # it defaults to <script>.bluehs-out.
 proc bluehs_run_pass { script {arguments {}} {output ""} } {
@@ -3035,15 +3035,16 @@ proc bluehs_run_pass { script {arguments {}} {output ""} } {
 
     bsc_initialize
 
-    if { ![file isfile $bluehs] || ![file executable $bluehs] } {
-        untested "bluehs $script (bluehs unavailable)"
+    set invocation [linsert $arguments 0 $script]
+    if { ![info exists bluehs] || ![file isfile $bluehs] || ![file executable $bluehs] } {
+        untested "bluehs $invocation (bluehs unavailable)"
         return 0
     }
 
     set here [absolute $srcdir]
     cd [file join $here $subdir]
 
-    if { $output eq "" } {set output [make_bluehs_output_name $script]}
+    if { $output eq "" } {set output "$script.bluehs-out"}
     set cmd [concat [list $bluehs $script] $arguments [list >& $output]]
     set status [exec_with_log "bluehs" $cmd 2]
     if { $status != 0 && [file exists $output] } {
@@ -3054,7 +3055,6 @@ proc bluehs_run_pass { script {arguments {}} {output ""} } {
 
     cd $here
 
-    set invocation [linsert $arguments 0 $script]
     if { $status == 0 } then {
         pass "bluehs $invocation"
     } else {
@@ -3062,6 +3062,7 @@ proc bluehs_run_pass { script {arguments {}} {output ""} } {
     }
     return [expr {$status == 0}]
 }
+
 # Use the showrules utility to modify VCD files
 proc showrules { topmod vcdin vcdout {options ""}} {
     global showrules
