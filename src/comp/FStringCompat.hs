@@ -1,6 +1,6 @@
 {-# LANGUAGE DeriveDataTypeable #-}
 module FStringCompat(FString, getFString,
-                     tmpFString, enumFString, cloneFString, concatFString,
+                     enumFString, cloneFString, concatFString,
                      mkNumFString, mkStrFString, mkFString,
                      filterFString
                     ) where
@@ -41,9 +41,6 @@ cloneFString :: [FString] -> FString -> FString
 cloneFString fs f = head [f' | n <- [1..] :: [Integer],
                           let f' = f ++ fromString ('_':'_':'_':itos n),
                           f' `notElem` fs]
-
-tmpFString :: Int -> String -> FString
-tmpFString _ = fromString
 
 -- "_" ++ str ++ itos n
 enumFString :: String -> Int -> FString

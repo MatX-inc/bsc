@@ -12,8 +12,9 @@ import Control.Exception(evaluate)
 import Control.Monad(forM_)
 import Data.Array.Base(unsafeRead, unsafeWrite)
 import Data.Array.IO(IOArray, IOUArray, newArray)
-import Data.Bits((.&.), shiftL, shiftR)
-import Data.IORef(IORef, newIORef, readIORef, writeIORef)
+import Data.Bits((.&.), shiftL, shiftR, finiteBitSize)
+import Data.IORef(IORef, newIORef, readIORef, atomicModifyIORef')
+import Data.Word(Word64)
 import qualified Data.Set as Set
 import qualified Data.ByteString.Lazy as BL
 import qualified Data.ByteString.Builder as BB
@@ -91,8 +92,13 @@ err = internalError "SpeedyString: inconsistent representation"
 -- or from any String, goes through the key, so ids are exactly those of
 -- interning the String.
 
+-- The most digits of N for which every key is a positive Int: 15 when
+-- Int has 64 bits, 8 when it has 32.  A longer N is a plain spelling.
+genDigits :: Int
+genDigits = if finiteBitSize (0 :: Int) >= 64 then 15 else 8
+
 genLimit :: Int
-genLimit = 10 ^ (15 :: Int)
+genLimit = 10 ^ genDigits
 
 packGen :: Int -> Int -> Int
 packGen tag n = tag + n `shiftL` 2
@@ -121,7 +127,7 @@ genKey ('_':'t':'c':r) =
       _                      -> Nothing
   where num tag "0" = Just (packGen tag 0)
         num tag ds@(d:_)
-          | d /= '0' && length ds <= 15 && all isDigit ds =
+          | d /= '0' && length ds <= genDigits && all isDigit ds =
               Just (packGen tag (foldl (\a c -> a * 10 + (ord c - ord '0')) 0 ds))
         num _ _ = Nothing
 genKey _ = Nothing
@@ -155,9 +161,10 @@ spelling t i = do k <- unsafeRead (tKey t) i
                   if k == 0 then unsafeRead (tStr t) i
                             else return (genSpelling k)
 
+-- (the product has 64 bits whatever the width of Int)
 slotOf :: Int -> Int -> Int
 slotOf mask h =
-    fromIntegral ((fromIntegral h * 0x9E3779B97F4A7C15 :: Word) `shiftR` 29)
+    fromIntegral ((fromIntegral h * 0x9E3779B97F4A7C15 :: Word64) `shiftR` 29)
       .&. mask
 
 -- the id holding the spelling, or the empty slot where it would go
@@ -196,18 +203,33 @@ internGen !k =
          Right i -> return (SString i)
          Left j -> insert t j k k []
 
+-- The one place that changes the table; every change raises tNext.  The
+-- arrays are grown as private copies first, so an exception during the
+-- growth changes nothing.  The new entry is then written by the update of
+-- the table itself, and only if the table is still the one that was
+-- searched: the search is part of a thunk, and a thunk that was
+-- interrupted and is resumed later holds a table and a slot that are out
+-- of date.  An update that is interrupted is finished by the next read of
+-- the table, so an entry is never half written.
 insert :: Table -> Int -> Int -> Int -> String -> IO SString
-insert t0 j h k s =
-    do let i = tNext t0
-       unsafeWrite (tSlots t0) (2 * j) h
-       unsafeWrite (tSlots t0) (2 * j + 1) (i + 1)
-       t1 <- if i < tCap t0 then return t0 else growIds t0
-       unsafeWrite (tStr t1) i s
-       unsafeWrite (tKey t1) i k
-       let t2 = t1 { tNext = i + 1 }
-       t3 <- if 2 * (i + 1) > tMask t2 then growSlots t2 else return t2
-       writeIORef table t3
-       return (SString i)
+insert t j0 h k s =
+    do let i = tNext t
+       t1 <- if i < tCap t then return t else growIds t
+       (t2, j) <- if 2 * (i + 1) <= tMask t1 then return (t1, j0) else
+                    do t' <- growSlots t1
+                       e <- probe t' h (\_ -> return False)
+                       return (t', either id (const err) e)
+       let write = do unsafeWrite (tStr t2) i s
+                      unsafeWrite (tKey t2) i k
+                      unsafeWrite (tSlots t2) (2 * j) h
+                      unsafeWrite (tSlots t2) (2 * j + 1) (i + 1)
+                      return t2 { tNext = i + 1 }
+       fresh <- atomicModifyIORef' table $ \now ->
+                  if tNext now == i then (unsafePerformIO write, True)
+                                    else (now, False)
+       if fresh then return (SString i)
+       else if k == 0 then internPlain h s
+       else internGen k
 
 growIds :: Table -> IO Table
 growIds t =
