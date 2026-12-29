@@ -2,6 +2,6 @@
 
 CONFDIR = $(realpath ../..)
 
-DONTKEEPFILES = frontend_paths frontend_u
+DONTKEEPFILES = frontend_paths frontend_u FrontEndStale.bs
 
 include $(CONFDIR)/clean.mk

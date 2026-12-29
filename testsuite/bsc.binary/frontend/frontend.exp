@@ -285,6 +285,28 @@ find_lines_in_order [make_bsc_output_name FrontEndChainBodyErr.bs] \
      "(G0088)" "compiling FrontEndChainBodyErr.bs"
      "All packages checked (some with errors)."}
 
+# A check that fails leaves no .btp of an earlier check beside the .bi
+# that its signature pass wrote again
+proc file_is_absent { file } {
+    global srcdir
+    global subdir
+    if { [file exists [file join [absolute $srcdir] $subdir $file]] } {
+        fail "`$file' should not exist"
+    } else {
+        pass "`$file' does not exist"
+    }
+}
+foreach s {bi bup btp} {
+    erase FrontEndStale.$s
+}
+copy FrontEndStale.bs.passes FrontEndStale.bs
+front_end_pass FrontEndStale.bs -check-only
+files_exist {FrontEndStale.bi FrontEndStale.btp}
+copy FrontEndStale.bs.fails FrontEndStale.bs
+front_end_fail FrontEndStale.bs -check-only
+files_exist {FrontEndStale.bi FrontEndStale.bup}
+file_is_absent FrontEndStale.btp
+
 # The .btp does not depend on where the imported .bi files were found:
 # two copies of the import closure, at different paths
 nukedir frontend_paths

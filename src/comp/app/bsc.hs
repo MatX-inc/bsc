@@ -369,6 +369,9 @@ compile_with_deps errh flags name = do
             when (not $ null parse_warns) $ bsWarning errh parse_warns
             t <- getNow
             removeStaleBup errh fl_pass fn
+            -- and -check-only removes the .btp too: a pass or a check that
+            -- fails leaves no earlier status beside the .bi written again
+            when checking $ removeIfThere errh (putInDir (bdir fl) fn btpSuffix)
             -- the signature pass of a current package (the named one, see
             -- below) writes its .bi again; with the same bytes the file
             -- keeps its time, so that what imports it stays current
@@ -464,10 +467,13 @@ keepTimeIfSame fn = do
 -- that fails cannot leave an earlier one beside the files it rewrote
 removeStaleBup :: ErrorHandle -> Flags -> String -> IO ()
 removeStaleBup errh flags name =
-    when (frontEndMode flags == SignatureOnly) $ do
-        let bup_filename = putInDir (bdir flags) name bupSuffix
-        stale <- doesFileExist bup_filename
-        when stale $ removeFileCatch errh bup_filename
+    when (frontEndMode flags == SignatureOnly) $
+        removeIfThere errh (putInDir (bdir flags) name bupSuffix)
+
+removeIfThere :: ErrorHandle -> String -> IO ()
+removeIfThere errh fn = do
+    stale <- doesFileExist fn
+    when stale $ removeFileCatch errh fn
 
 -- -signature-only: the phases through CtxReduce (ctxReducePackage), with
 -- the imports read from .bi files, then the package's .bi and .bup
