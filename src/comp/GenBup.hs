@@ -103,6 +103,7 @@ data BupStats = BupStats
     , bups_strings    :: Int         -- in the two containers' string tables
     , bups_bytes      :: (Int, Int)  -- local part, signatures
     , bups_stripped   :: Int         -- files whose positions were reduced
+    , bups_passes     :: Int         -- passes of the keep rule
     }
 
 -- The local part of the file
@@ -222,7 +223,7 @@ keepAllStats :: [Bool] -> [CImportedSignature] -> BupStats
 keepAllStats libs sigs =
     let n lib = sum [ length ds | (l, CImpSign _ _ (CSignature _ _ _ ds)) <- zip libs sigs
                                 , l == lib ]
-    in  BupStats (n False, n False) (length (filter id libs), n True) 0 0 (0, 0) 0
+    in  BupStats (n False, n False) (length (filter id libs), n True) 0 0 (0, 0) 0 0
 
 -- -------------------------
 -- The keep rule
@@ -262,17 +263,24 @@ pruneSigs seeds exportAll lsigs = do
                 | (e0, (_, ds)) <- zip offsets pkgs, (e, d) <- zip [e0 ..] ds
                 , let defs = defaultBodies d, not (null defs) ]
     let -- N is the least fixpoint of passes that walk every entry kept by N
-        -- so far, adding the names it binds and mentions.  A pass takes the
-        -- packages and their entries last first, since an entry mostly
-        -- mentions what its imports and earlier entries bind, and skips an
-        -- entry kept by N as the previous pass started (walked by then).
+        -- so far, adding the names it binds and mentions.  The first pass
+        -- takes the packages and their entries last first, since an entry
+        -- mostly mentions what its imports and earlier entries bind.  The
+        -- next pass takes them first to last, and so on in turn: a chain
+        -- of references that all point the same way then takes one pass,
+        -- not one pass for each link.  A pass skips an entry kept by N as
+        -- the previous pass started (walked by then).
+        fwdPkgs = [ (e0, whole, ds) | (e0, (whole, ds)) <- zip offsets pkgs ]
         revPkgs = reverse [ (e0 + length ds - 1, whole, reverse ds)
                           | (e0, (whole, ds)) <- zip offsets pkgs ]
-        pass prev ns0 = L.foldl' (\ns (eLast, whole, rds) -> passPkg prev whole eLast ns rds) ns0 revPkgs
-        passPkg _ !_ !_ !ns [] = ns
-        passPkg prev whole e ns (d : ds) =
+        pass back prev ns0
+            | back = L.foldl' (\ns (e, whole, ds) -> passPkg (-1) prev whole e ns ds) ns0 revPkgs
+            | otherwise = L.foldl' (\ns (e, whole, ds) -> passPkg 1 prev whole e ns ds) ns0 fwdPkgs
+        passPkg :: Int -> Maybe IS.IntSet -> Bool -> Int -> IS.IntSet -> [CDefn] -> IS.IntSet
+        passPkg !_ _ !_ !_ !ns [] = ns
+        passPkg step prev whole e ns (d : ds) =
             let walked = maybe False (\p -> keptBy p whole d) prev
-            in  passPkg prev whole (e - 1)
+            in  passPkg step prev whole (e + step)
                         (if keptBy ns whole d && not walked then walk e d ns else ns) ds
         walk e d ns = L.foldl' add (foldDefnNames add ns d) (IM.findWithDefault [] e bodies)
         add ns x = let i = fstringId x
@@ -283,10 +291,13 @@ pruneSigs seeds exportAll lsigs = do
             whole || case firstBinder d of
                        Nothing -> isInstance d
                        Just _ -> foldDefnBinders (\r b -> r || isRdyId b || IS.member (nameId b) ns) False d
-        fixpoint prev ns = let ns' = pass prev ns
-                           in  if IS.size ns' == IS.size ns then ns else fixpoint (Just ns) ns'
-        nFinal = fixpoint Nothing (L.foldl' (foldTypeBinders (\s i -> add s (getIdBase i)))
-                                          (L.foldl' add IS.empty (prelude ++ seeds)) libDefs)
+        fixpoint :: Int -> Bool -> Maybe IS.IntSet -> IS.IntSet -> (IS.IntSet, Int)
+        fixpoint !n back prev ns =
+            let ns' = pass back prev ns
+            in  if IS.size ns' == IS.size ns then (ns, n) else fixpoint (n + 1) (not back) (Just ns) ns'
+        (nFinal, nPasses) =
+            fixpoint 1 True Nothing (L.foldl' (foldTypeBinders (\s i -> add s (getIdBase i)))
+                                              (L.foldl' add IS.empty (prelude ++ seeds)) libDefs)
         prelude = [fsPolyWrapField, fs_read, fs_write, fs_if, fsPrimSelectFn, fsPrimUpdateFn, fsPrimWriteFn]
         inN i = IS.member (nameId i) nFinal
         -- an entry kept by binding a name has every name it binds in N
@@ -309,7 +320,7 @@ pruneSigs seeds exportAll lsigs = do
         nKept = length [ () | (whole, ds) <- pkgs, d <- ds, keepEntry whole d ]
     return (sigs',
             BupStats (nKept, nEntries) (length (filter fst lsigs), length libDefs)
-                     (IS.size nFinal) 0 (0, 0) 0)
+                     (IS.size nFinal) 0 (0, 0) 0 nPasses)
   where isInstance (CIinstance {}) = True
         isInstance _ = False
 

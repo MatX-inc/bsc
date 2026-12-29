@@ -1192,7 +1192,8 @@ showBupStats fn hash st =
                 , "names", show (bups_names st)
                 , "strings", show (bups_strings st)
                 , "bytes", show bl ++ "+" ++ show bsig
-                , "stripped-files", show (bups_stripped st) ]
+                , "stripped-files", show (bups_stripped st)
+                , "passes", show (bups_passes st) ]
 
 -- A hash of the flags whose values can change what -signature-only or
 -- -check-only computes: every field of print-flags-raw except the mode,

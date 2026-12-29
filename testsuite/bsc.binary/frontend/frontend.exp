@@ -516,3 +516,14 @@ front_end_pass FrontEndTowerUser.bs -signature-only \
     "+RTS -tFrontEndTowerUser.bs.rts-stats --machine-readable -RTS" 1
 rts_allocated_below FrontEndTowerUser.bs.rts-stats 1000000000
 front_end_pass FrontEndTowerUser.bup -check-only "" 1
+
+# The keep rule of a .bup finds what the package reaches in passes over
+# the imported entries (-trace-bup reports their number).  A chain of
+# references that all point the same way takes a fixed number of
+# passes: the 30 classes of FrontEndFwdCls are in source order, each
+# has the next one as its superclass, and the importer names the first.
+# With every pass in one direction this chain took 31 passes.
+front_end_pass FrontEndFwdCls.bs -signature-only "" 1
+front_end_pass FrontEndFwdClsUser.bs -signature-only "-trace-bup" 1
+find_regexp [make_bsc_output_name FrontEndFwdClsUser.bs] \
+    {^bup write FrontEndFwdClsUser.bup .* entries 30/30 .* passes 3$}
