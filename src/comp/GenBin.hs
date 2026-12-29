@@ -55,11 +55,14 @@ readBinWith strict errh nm s =
     let hlen = B.length headerBS
     in if B.take hlen s == headerBS
        then do let payload = B.drop hlen s
-                   (bi_sig, bo_sig, BoPackage poisoned ipkg) =
+                   pkg@(bi_sig, bo_sig, BoPackage poisoned ipkg) =
                        if strict then decodeStrict payload else decode payload
                    -- only the hash of the pair is used
                    (_, hash) = decodeWithHash payload :: ((), String)
                _ <- evaluate hash
+               -- a strict read decodes here, so that a malformed file is
+               -- reported by the read and not at the first use of a part
+               when strict $ evaluate pkg >> return ()
                return (bi_sig, bo_sig, ipkg, poisoned, hash)
        else bsError errh [(noPosition, EBinFileVerMismatch nm)]
 
@@ -579,8 +582,8 @@ instance Bin Pragma where
 -- Bin IPackage
 
 -- The package as stored in a .bo: the eager header (name, depends,
--- pragmas, the writer-computed poison flag), the defs (each body a
--- lazy chunk) and the ATF cache.
+-- pragmas, the writer-computed poison flag) and the defs (each body a
+-- lazy chunk).
 data BoPackage a = BoPackage Bool (IPackage a)
 
 instance Bin (BoPackage a) where

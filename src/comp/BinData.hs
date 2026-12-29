@@ -11,7 +11,9 @@ module BinData ( Byte
                , Bin(..)
                , section
                , Lazy(..), toBinLazy, fromBinLazy
-               , encodeWithIO, decode, decodeStrict, decodeWithHash
+               , encodeIO
+               , decode, decodeStrict, decodeWithHash
+               , binTypeStats
                ) where
 
 {- Routines for converting structures to/from byte strings.
@@ -273,9 +275,10 @@ wbBytes b xs = do
   go len xs
   wbSetLen b (len + n)
 
--- Append n bytes from memory
+-- Append n bytes from memory.  Nothing is copied for n == 0: the
+-- source of an empty ByteString can be a null pointer.
 wbCopy :: WBuf -> Ptr Word8 -> Int -> IO ()
-wbCopy b src n = do
+wbCopy b src n = when (n > 0) $ do
   (d, len) <- wbReserve b n
   copyBytes (d `plusPtr` len) src n
   wbSetLen b (len + n)
@@ -558,11 +561,6 @@ stringIdx w s = do
       modifyIORef' (wStrs w) (s :)
       return n
 
--- The file-name transform (-remap-path-prefix) is applied before
--- sharing, so the key is the stored (remapped) value: positions that
--- remap equal share a single entry.  It runs once per (pos_is_stdlib,
--- pos_file), its only inputs; a later position reuses the FString the
--- first one interned.
 writePosition :: W -> Position -> IO ()
 writePosition w p =
   runOut (shared wPosKeys wPositions (pos_key p) (writeBytes p)) w
@@ -675,7 +673,8 @@ advance who env n = do
   let st = envState env
   off <- unsafeRead st stateOffset
   lim <- unsafeRead st stateLimit
-  if n < 0 || off + n > lim
+  -- n can come from the file: compare without adding, so that it cannot wrap
+  if n < 0 || n > lim - off
     then internalError ("BinData." ++ who ++ ": unexpected end of byte stream")
     else do unsafeWrite st stateOffset (off + n)
             return off
@@ -1827,7 +1826,8 @@ u64Bytes n
 
 readUnsigned :: Int -> BS.ByteString -> Int -> Int
 readUnsigned width s o
-  | o < 0 || o + width > BS.length s =
+  -- o can come from the file: compare without adding, so that it cannot wrap
+  | o < 0 || o > BS.length s - width =
       internalError "BinData.decode: index outside the container"
   | otherwise = foldr (\k acc -> (acc `shiftL` 8) .|.
                                  fromIntegral (BSU.unsafeIndex s (o + k)))
@@ -1880,20 +1880,24 @@ parseFooter s =
                     , fChunkCount = field (4 + 3*nk)
                     }
         bad what = internalError $ "BinData.decode: malformed container (" ++ what ++ ")"
-        -- the regions are contiguous: each starts where the previous ends
+        -- The regions are contiguous: each starts where the previous ends,
+        -- and none ends after the footer starts.  The fields come from the
+        -- file, so each is bounded before it enters a sum or a product
+        -- (which could wrap).
         checkTables start [] = start
         checkTables start ((es, xs, n) : rest)
-          | es /= start || xs < es || n < 0 = bad "table"
+          | es /= start || xs < es || xs > base
+            || n < 0 || n >= (base - xs) `div` 4 = bad "table"
           | otherwise = checkTables (xs + 4 * (n + 1)) rest
     in if len < footerSize || BS.unpack (BS.drop (len - length footerMagic) s) /= footerMagic
        then bad "footer"
-       else if fBodiesEnd ft < 0
+       else if fBodiesEnd ft < 0 || fBodiesEnd ft > base
             then bad "bodies"
             else let tend = checkTables (fBodiesEnd ft) (fTables ft)
                  in if fStrStart ft /= tend || fStrCount ft < 0
                     then bad "string table"
-                    else if fChunkStart ft < fStrStart ft || fChunkCount ft < 0
-                            || fChunkStart ft + 4 + 8 * fChunkCount ft /= base
+                    else if fChunkStart ft < fStrStart ft || fChunkStart ft > base - 4
+                            || (base - 4 - fChunkStart ft) `divMod` 8 /= (fChunkCount ft, 0)
                          then bad "chunk index"
                          else ft
 
@@ -1968,7 +1972,10 @@ finishW w = do
   return $ B.fromChunks ([bodies] ++ concat [ [es, os] | (es, os, _) <- tables ] ++
                          [strBytes, chunkBytes, BS.pack (footerBytes ft)])
 
--- Encode a value into a container.
+-- Encode a value into a container.  The buffers are freed on the normal
+-- path only (finishW): after an exception they stay allocated until the
+-- process ends, and every caller is a compile that then stops or goes on
+-- to its next module.
 encodeIO :: (Bin a) => a -> IO B.ByteString
 encodeIO x = do
   w <- newW
@@ -1992,12 +1999,14 @@ mkTables :: Bool -> BS.ByteString -> Footer -> ST s Tables
 mkTables walk s ft = do
   let bodiesEnd = fBodiesEnd ft
       bad what = internalError $ "BinData.decode: malformed container (" ++ what ++ ")"
-      -- entry offsets must be non-decreasing and end at the index
+      -- entry offsets must start at zero, be non-decreasing and end at
+      -- the index
       checkTable k (es, xs, n) =
         let go i prev
               | i > n     = when (prev /= xs - es) $ bad (show k ++ " table extent")
               | otherwise = let o = readU32 s (xs + 4 * i)
-                            in if o < prev then bad (show k ++ " table offsets")
+                            in if o < prev || (i == 0 && o /= 0)
+                               then bad (show k ++ " table offsets")
                                else go (i + 1) o
         in go (0 :: Int) 0
   mapM_ (\(k, t) -> checkTable k t) (zip allKinds (fTables ft))
@@ -2072,8 +2081,10 @@ decode :: (Bin a) => BS.ByteString -> a
 decode = decodeContainer False
 
 -- Decode a container completely: every lazy chunk is decoded in place
--- and every table entry is forced, so any malformed byte is reported
--- here rather than on first use.
+-- and every table entry is forced, so a malformed encoding (a bad tag,
+-- length or index) is reported here rather than on first use.  A field
+-- that an instance converts lazily (a toEnum of a stored number) is
+-- still checked only when it is used.
 decodeStrict :: (Bin a) => BS.ByteString -> a
 decodeStrict = decodeContainer True
 
