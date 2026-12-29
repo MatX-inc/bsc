@@ -2126,13 +2126,17 @@ newTable2 = do e <- wbNew 4096; o <- wbNew 4096; n <- newIORef 0
 addEntry2 :: Table2 -> BS.ByteString -> IO Int
 addEntry2 t bytes = addEntryWith2 t (`wbBS` bytes)
 
--- Append the entry that f writes: its index
+-- Append the entry that f writes: its index.  The start offset is
+-- recorded before f runs, so f writes the bytes of this entry only: it
+-- must not add an entry to t.
 addEntryWith2 :: Table2 -> (WBuf -> IO ()) -> IO Int
 addEntryWith2 t f = do
+  n <- readIORef (t2Next t)
   off <- wbLen (t2Entries t)
   wbU32 (t2Offsets t) off
   f (t2Entries t)
-  n <- readIORef (t2Next t)
+  n' <- readIORef (t2Next t)
+  when (n' /= n) $ internalError "BinData.addEntryWith2: nested entry"
   writeIORef (t2Next t) $! n + 1
   return n
 
