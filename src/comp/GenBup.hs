@@ -126,6 +126,11 @@ instance Bin BupSig where
         do toBin n; toBin is; toBin fs; toBin (map BupDefn ds)
     readBytes = BupSig <$> fromBin
 
+-- A definition of an imported signature.  The tags (2 for Cstruct, 3 for
+-- Cclass) and the order of the fields are those of Bin CDefn in
+-- GenBin.hs, whose reader reads the result back: a change there has to
+-- be made here too.  The chain of packages in frontend.exp puts a class
+-- and a struct through a .bup, so a difference fails that test.
 newtype BupDefn = BupDefn CDefn
 
 instance Bin BupDefn where
