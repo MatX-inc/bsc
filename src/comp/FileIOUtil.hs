@@ -9,6 +9,7 @@ module FileIOUtil
     ,readBinaryFileMaybe
     ,readBinaryFileCatch
     ,writeFileCatch
+    ,writeFileBuilderCatch
     ,writeBinaryFileCatch
     ,appendFileCatch
     ,removeFileCatch
@@ -53,6 +54,7 @@ import qualified Data.Text.Lazy.Encoding as TE
 import qualified Data.Text.Encoding.Error as TEE
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as B
+import qualified Data.ByteString.Builder as BB
 
 import Util(concatMapM, mapFst)
 import FileNameUtil(dirName, getRelativeFilePath)
@@ -248,6 +250,18 @@ writeBinaryFileCatch errh fname content = do
     checkDirectory fname (fileWriteError errh emptyContext noPosition fname)
     -- try to write the file
     catchIO (B.writeFile fname $ B.pack content)
+            (fileWriteError errh emptyContext noPosition fname)
+
+-- The Builder counterpart of writeFileCatch.  The Builder's bytes are
+-- written as they are: the caller encodes (UTF-8, for text), and no line
+-- end is translated.  The chunks are built before each write, not inside
+-- the handle's lock as hPutBuilder would build them: an exception raised
+-- while the content is evaluated (a stack overflow, for one) is deferred
+-- for as long as that lock is held, and the write then never ends.
+writeFileBuilderCatch :: ErrorHandle -> FilePath -> BB.Builder -> IO ()
+writeFileBuilderCatch errh fname content = do
+    checkDirectory fname (fileWriteError errh emptyContext noPosition fname)
+    catchIO (B.writeFile fname (BB.toLazyByteString content))
             (fileWriteError errh emptyContext noPosition fname)
 
 appendFileCatch :: ErrorHandle -> FilePath -> String -> IO ()
