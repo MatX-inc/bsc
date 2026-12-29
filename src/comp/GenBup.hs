@@ -1,6 +1,6 @@
 {-# OPTIONS_GHC -Werror -fwarn-incomplete-patterns #-}
 module GenBup(BupFile(..), BupInput(..), BupStats(..),
-              genBupFile, readBupFile, readBupLibraries) where
+              genBupFile, readBupFile, readBupLibraries, hasBupTag) where
 
 -- The .bup file: the untyped package that -signature-only hands to
 -- -check-only.  It holds the package after context reduction (mctx), its
@@ -29,6 +29,7 @@ module GenBup(BupFile(..), BupInput(..), BupStats(..),
 
 import Control.Monad(when, zipWithM)
 import Control.Exception(evaluate)
+import qualified Control.Exception as CE
 import Data.Maybe(isNothing, fromMaybe)
 import Data.Bits(shiftL)
 import Data.List(sort)
@@ -43,6 +44,7 @@ import qualified Data.Set as S
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Word(Word64)
+import System.IO(IOMode(ReadMode), withBinaryFile)
 
 import FStringCompat(FString, fstringId)
 import Position(Position(..), noPosition)
@@ -407,6 +409,15 @@ foldDefnNames f z0 d = defn (foldDefnBinders (\z i -> f z (getIdBase i)) z0 d)
 
 -- -------------------------
 -- Reading
+
+-- Whether a file starts with the tag of this format (its first bytes
+-- only); False when it cannot be read
+hasBupTag :: FilePath -> IO Bool
+hasBupTag fn = CE.handle ioErr $ withBinaryFile fn ReadMode $ \h -> do
+    s <- B.hGet h (B.length headerBS)
+    return (s == headerBS)
+  where ioErr :: CE.IOException -> IO Bool
+        ioErr _ = return False
 
 -- Also returns the hash of every byte after the tag.  Each container's
 -- string table is interned when its root is decoded, the local part's

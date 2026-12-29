@@ -334,6 +334,24 @@ front_end_pass FrontEndChainA.bs -signature-only "-bdir frontend_split" 1
 front_end_pass FrontEndChainB.bs -check-only "-bdir frontend_split"
 files_exist {frontend_split/FrontEndChainA.btp frontend_split/FrontEndChainB.btp}
 
+# and only when it has the tag of this compiler's format: a .btp, or in
+# -signature-only a .bup, that is some other file counts as missing, and
+# the package is compiled again
+nukedir frontend_tag
+mkdir frontend_tag
+front_end_pass FrontEndChainA.bs -signature-only "-bdir frontend_tag" 1
+front_end_pass FrontEndChainB.bs -check-only "-bdir frontend_tag"
+copy FrontEndChainA.bs frontend_tag/FrontEndChainA.btp
+front_end_pass FrontEndChainB.bs -check-only "-bdir frontend_tag"
+find_n_strings [make_bsc_output_name FrontEndChainB.bs] \
+    "compiling ./FrontEndChainA.bs" 1
+front_end_pass FrontEndChainB.bs -signature-only "-bdir frontend_tag"
+string_does_not_occur [make_bsc_output_name FrontEndChainB.bs] "compiling"
+copy FrontEndChainA.bs frontend_tag/FrontEndChainA.bup
+front_end_pass FrontEndChainB.bs -signature-only "-bdir frontend_tag"
+find_n_strings [make_bsc_output_name FrontEndChainB.bs] \
+    "compiling ./FrontEndChainA.bs" 1
+
 # The .btp does not depend on where the imported .bi files were found:
 # two copies of the import closure, at different paths
 nukedir frontend_paths

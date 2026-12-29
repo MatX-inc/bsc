@@ -34,6 +34,8 @@ import FileNameUtil(hasDotSuf, dropSuf, baseName, dirName,
 import FileIOUtil(readFilesPath, readBinFilePath, readFileCatch, writeFileCatch,
                   removeFileCatch)
 import ABinUtil(isStaleABinFile)
+import GenBtp(readBtpStatus)
+import GenBup(hasBupTag)
 import Id
 import PreIds(idPrelude, idPreludeBSV)
 import Parser.Classic(pPackage, errSyntax, classicWarnings)
@@ -187,10 +189,15 @@ getInfo errh flags gflags fname pkg@(CPackage i _ imps _ _ defs incs) warns = do
     -- are current, and in -signature-only when both its .bi and its .bup
     -- are (missing is older than any date).  The second file counts only
     -- beside the .bi, where a reader of the .bi looks for it
-    -- (BinUtil.readBi)
-    let getPairTime suf = do
-            let pairIn base = min <$> getModTime (base ++ "." ++ biSuffix)
-                                  <*> getModTime (base ++ "." ++ suf)
+    -- (BinUtil.readBi), and only when it has the tag of this compiler's
+    -- format: no reader would report one that an earlier format wrote
+    let getPairTime suf hasTag = do
+            let pairIn base = do
+                    t_bi <- getModTime (base ++ "." ++ biSuffix)
+                    t_2 <- getModTime (base ++ "." ++ suf)
+                    ok <- if isJust t_2 then hasTag (base ++ "." ++ suf)
+                          else return False
+                    return (if ok then min t_bi t_2 else Nothing)
                 samedir = dropSuf fname
             case (bdir flags) of
               Nothing -> pairIn samedir
@@ -199,8 +206,8 @@ getInfo errh flags gflags fname pkg@(CPackage i _ imps _ _ defs incs) warns = do
                   t_bi <- getModTime (indir ++ "." ++ biSuffix)
                   pairIn (if (isJust t_bi) then indir else samedir)
     tbo <- case frontEndMode flags of
-             CheckOnly -> getPairTime btpSuffix
-             SignatureOnly -> getPairTime bupSuffix
+             CheckOnly -> getPairTime btpSuffix (fmap isJust . readBtpStatus)
+             SignatureOnly -> getPairTime bupSuffix hasBupTag
              _ -> getIfcTime (ifcSuffix flags)
 
     -- include the prelude to avoid failures when predule was updated.

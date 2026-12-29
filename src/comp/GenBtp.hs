@@ -83,13 +83,17 @@ readBtpWith strict errh nm s =
        else bsError errh [(noPosition, EBinFileVerMismatch nm)]
 
 -- btp_ok of a .btp file, from its first bytes only; Nothing when the
--- file cannot be read or is not a .btp of this format
+-- file cannot be read, is not a .btp of this format, or has a status
+-- byte that genBtpFile does not write
 readBtpStatus :: FilePath -> IO (Maybe Bool)
 readBtpStatus fn = CE.handle ioErr $ withBinaryFile fn ReadMode $ \h -> do
     let hlen = B.length headerBS
     s <- B.hGet h (hlen + 1)
     return $ if B.length s == hlen + 1 && B.take hlen s == headerBS
-             then Just (B.last s /= 0)
+             then case B.last s of
+                    0 -> Just False
+                    1 -> Just True
+                    _ -> Nothing
              else Nothing
   where ioErr :: CE.IOException -> IO (Maybe Bool)
         ioErr _ = return Nothing
