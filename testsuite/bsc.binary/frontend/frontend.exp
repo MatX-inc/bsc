@@ -485,3 +485,34 @@ after 1000
 copy FrontEndNoSrcP.bs.two FrontEndNoSrcP.bs
 front_end_fail FrontEndNoSrcTop.bs -signature-only
 find_n_strings [make_bsc_output_name FrontEndNoSrcTop.bs] "(S0027)" 1
+
+# Whether the run-time statistics file of a compile (+RTS -t<file>
+# --machine-readable) shows fewer bytes allocated than the limit
+proc rts_allocated_below { statsfile limit } {
+    global srcdir
+    global subdir
+    set f [file join [absolute $srcdir] $subdir $statsfile]
+    set text ""
+    if { ! [catch {open $f r} in] } {
+        set text [read $in]
+        close $in
+    }
+    if { [regexp {"bytes allocated", "([0-9]+)"} $text -> n] && $n < $limit } {
+        pass "`$statsfile' shows less than $limit bytes allocated"
+    } else {
+        fail "`$statsfile' should show less than $limit bytes allocated"
+    }
+}
+
+# The default body of an imported class is stored in a .bup with its
+# positions.  A type in it is still resolved once.  The default body of
+# FrontEndTowerCls names the top of a tower of pair synonyms in which
+# each level uses the level below twice.  The -signature-only run of
+# an importer allocates under 100 MB, where a walk along every path of
+# the tower allocates 13 GB.
+front_end_pass FrontEndTower.bs -signature-only "" 1
+front_end_pass FrontEndTowerCls.bs -signature-only "" 1
+front_end_pass FrontEndTowerUser.bs -signature-only \
+    "+RTS -tFrontEndTowerUser.bs.rts-stats --machine-readable -RTS" 1
+rts_allocated_below FrontEndTowerUser.bs.rts-stats 1000000000
+front_end_pass FrontEndTowerUser.bup -check-only "" 1

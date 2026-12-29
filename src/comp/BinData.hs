@@ -2114,7 +2114,8 @@ encodeV2 x = do
 -- Also returns every string written, in first-occurrence order.  The
 -- output is a pure function of the stored (stripped) content: keys are
 -- taken after stripping, and the memos of type2, which compare
--- unstripped values, are bypassed under keepPositions.
+-- unstripped values, keep what is written under keepPositions apart
+-- from the rest (memoKey2).
 encodeV2Strip :: (Bin a) => Maybe (Position -> Bool) -> a ->
                  IO (B.ByteString, [FString])
 encodeV2Strip sel x = do
@@ -2156,9 +2157,14 @@ stripPos2 st p =
       return (if keep then p else p { pos_line = -1, pos_column = -1 })
     _ -> return p
 
--- Whether type2's memos may be used (see encodeV2Strip)
-memoOn2 :: W2 -> IO Bool
-memoOn2 st = not <$> readIORef (w2Keep st)
+-- The key of a value in type2's memos, from its content key (which is
+-- never negative).  The entry of a value written under keepPositions can
+-- differ from the entry of the same value written with its positions
+-- stripped, so each of the two has its own keys.
+memoKey2 :: W2 -> Int -> IO Int
+memoKey2 st k = do
+  keep <- readIORef (w2Keep st)
+  return (if keep then complement k else k)
 
 apKey2 :: Int -> Int -> Int
 apKey2 na nb
@@ -2310,7 +2316,8 @@ itype2 w st t = do
 
 -- A Type is resolved children first, so that a node's key holds their
 -- indices (the layout readTypeF2 reads).  The memos only skip work: each
--- finds candidates by a content key and takes one only if it is the same
+-- finds candidates by a content key, among the values resolved in the
+-- same mode (memoKey2), and takes one only if it is the same
 -- value in every field the payload writes (sameType; Eq Type ignores
 -- positions, kinds and sorts), so a hit returns the index that resolving
 -- the value again would find and adds no entries.  A ground subtree is
@@ -2320,14 +2327,13 @@ itype2 w st t = do
 -- node by its tycon's name.
 type2 :: W -> W2 -> Type -> IO Int
 type2 w st t = do
-  on <- memoOn2 st
   let wd = typeCanonId t
   case t of
-    _ | not on -> type2' w st t
     _ | wd >= 0 -> memo (w2WordMemo st) wd
     TVar (TyVar i _ _) -> memo (w2VarMemo st) (fstringId (getIdBase i))
     _ -> type2' w st t
-  where memo ref k = do
+  where memo ref k0 = do
+          k <- memoKey2 st k0
           memoM <- readIORef ref
           let cands = IM.findWithDefault [] k memoM
           case [ n | (t', n) <- cands, sameType t t' ] of
@@ -2354,10 +2360,10 @@ type2' w st t =
       -- strict: the lookup or id2 forces i next anyway, so interning order is kept
       let !na = fstringId (getIdBase i)
           !nq = fstringId (getIdQual i)
-          name = (na, nq)
-      on <- memoOn2 st
+      ka <- memoKey2 st na
+      let name = (ka, nq)
       memoM <- readIORef (w2TyConMemo st)
-      let memo = if on then M.findWithDefault [] name memoM else []
+      let memo = M.findWithDefault [] name memoM
       case [ n | (tc', n) <- memo, sameTyCon tc tc' ] of
         (n : _) -> return n
         [] -> do
@@ -2368,8 +2374,7 @@ type2' w st t =
                  wbByte b 1; wbByte b 0; wbIdx b ni
                  runOut (writeBytes mk) w'
                  wbIdx b ns
-          when on $
-            modifyIORef' (w2TyConMemo st) (M.insert name (take 4 ((tc, n) : memo)))
+          modifyIORef' (w2TyConMemo st) (M.insert name (take 4 ((tc, n) : memo)))
           return n
     TDefMonad _ -> internalError "BinData.type2: TDefMonad"
     _ -> entry2 w (w2Types st) (w2TyKeys st) (writeBytes t)
