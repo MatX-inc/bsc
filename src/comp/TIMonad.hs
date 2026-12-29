@@ -26,7 +26,7 @@ module TIMonad(
         numEqCls,
         updAssumpPos,
         recordPackageUse,
-        incrementSatStack, decrementSatStack, getSatStack, getSatStackIdx,
+        incrementSatStack, decrementSatStack, getSatStackIdx,
               mkTSSatElement, TSSatElement,
               pushSatStackContext, popSatStackContext
         , tiRecoveringFromError
@@ -136,14 +136,13 @@ mkTSSatElement :: (Maybe [TyVar]) -> Givens -> VPred -> TSSatElement
 -- refer right back to this predicate.
 mkTSSatElement _ _ (VPred i (PredWithPositions p _ _)) = EPred (CVar i) p
 
--- One context of the sat stack: its goals (newest first), their index by
--- class, and the context prior to the newest push.
-data TSSatStack = TSSatStack !(SizedStack TSSatElement) !(ClassIdx TSSatElement)
-                             !(Maybe TSSatStack)
+-- One context of the sat stack: its depth, its goals by class (newest
+-- first within a class), and the context prior to the newest push.
+data TSSatStack = TSSatStack !Int !(ClassIdx TSSatElement) !(Maybe TSSatStack)
 type TSSuperSatStack = SizedStack TSSatStack
 
 emptySatStack :: TSSatStack
-emptySatStack = TSSatStack (mkSizedStack []) (ClassIdx IM.empty) Nothing
+emptySatStack = TSSatStack 0 (ClassIdx IM.empty) Nothing
 
 satElementKey :: TSSatElement -> Int
 satElementKey (EPred _ (IsIn c _)) = classKey c
@@ -601,9 +600,7 @@ instance PPrint EPred where
 newtype ClassIdx a = ClassIdx (IM.IntMap [a])
 
 classIdxLookup :: ClassIdx a -> Int -> [a]
-classIdxLookup (ClassIdx m) k
-  | IM.null m = []
-  | otherwise = IM.findWithDefault [] k m
+classIdxLookup (ClassIdx m) k = IM.findWithDefault [] k m
 
 classIdxFromList :: [(Int, a)] -> ClassIdx a
 classIdxFromList kxs =
@@ -930,12 +927,12 @@ updAssumpPos i (i' :>: s) = setIdPosition (getIdPosition i) i' :>: s
 incrementSatStack :: TSSatElement -> TI ()
 incrementSatStack x = do
   superstack <- gets tsSatStack
-  let old@(TSSatStack oldstack idx _) = sizedStackPeek superstack
+  let old@(TSSatStack depth idx _) = sizedStackPeek superstack
   flags <- getFlags
-  case (sizedStackPush (maxTIStackDepth flags) oldstack x) of
-    Nothing -> (err(noPosition,ETypeStackOverflow))
-    Just newstack -> do
-        let ctx = TSSatStack newstack (classIdxPush (satElementKey x) x idx) (Just old)
+  if depth >= maxTIStackDepth flags
+    then err (noPosition, ETypeStackOverflow)
+    else do
+        let ctx = TSSatStack (depth + 1) (classIdxPush (satElementKey x) x idx) (Just old)
         ctx `seq` modify (\ts -> ts { tsSatStack =
                                         sizedStackModify superstack (const ctx)})
 
@@ -947,12 +944,6 @@ decrementSatStack = do
               _ -> internalError "decrementSatStack: stack underflow"
   ctx `seq` modify (\ts -> ts { tsSatStack =
                                   sizedStackModify superstack (const ctx)})
-
-getSatStack :: TI [EPred]
-getSatStack = do
-  superstack <- gets tsSatStack
-  case (sizedStackPeek superstack) of
-    TSSatStack (SizedStack _ l) _ _ -> return l
 
 getSatStackIdx :: TI (ClassIdx EPred)
 getSatStackIdx = do
