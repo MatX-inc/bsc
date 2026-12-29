@@ -264,6 +264,11 @@ foreach p $chain {
 touch FrontEndChainA.bs
 front_end_pass FrontEndChainC.bs -check-only "-v"
 find_lines_in_order [make_bsc_output_name FrontEndChainC.bs] $chain_passes
+# and the run reads each .bi of the chain once: its signature passes hand
+# on the files that they have read, as a full compile does with the .bo
+# files
+find_n_strings [make_bsc_output_name FrontEndChainC.bs] "read ./FrontEndChainA.bi" 1
+find_n_strings [make_bsc_output_name FrontEndChainC.bs] "read ./FrontEndChainB.bi" 1
 
 # and so does an import missing only its .btp, or only its .bi
 foreach s {btp bi} {

@@ -1,5 +1,6 @@
 module BinUtil (
                 BinMap, BinFile,
+                BiMap,
                 HashMap,
                 readImports,
                 readImportsBi,
@@ -264,11 +265,18 @@ type BiMap = M.Map String (String, BiFile, String)
 -- reported as readImports reports a .bo with poisoned definitions, the
 -- first time a signature pass of the run reads the package.  seen0 is
 -- Just the packages read by its earlier signature passes, returned
--- updated (Nothing outside -u -check-only).
-readImportsBi :: ErrorHandle -> Flags -> HashMap -> Maybe (S.Set String) ->
+-- updated (Nothing outside -u -check-only).  bimap0 and hashmap0 hold
+-- the files that earlier packages of the run have read, as readImports
+-- gets its two maps, and come back with what this package added: a run
+-- reads each .bi once.  The maps must not hold a file that the run
+-- replaces afterwards.  A run compiles a package before the packages
+-- that import it, but a package without source can bring in the .bi of
+-- a package that the run has yet to compile: the caller then starts
+-- again with empty maps (frontEndImports of bsc.hs).
+readImportsBi :: ErrorHandle -> Flags -> BiMap -> HashMap -> Maybe (S.Set String) ->
                  CPackage ->
-                 IO (CPackage, HashMap, Maybe (S.Set String), [(Id, String)])
-readImportsBi errh flags hashmap0 seen0
+                 IO (CPackage, BiMap, HashMap, Maybe (S.Set String), [(Id, String)])
+readImportsBi errh flags bimap0 hashmap0 seen0
               (CPackage pkgId exps imps old_impsigs fixs ds includes) = do
   when (not (null old_impsigs)) $
       internalError "readImportsBi: unexpected non-empty impsigs"
@@ -281,13 +289,19 @@ readImportsBi errh flags hashmap0 seen0
              let deps = case M.lookup (getIdString i) bimap' of
                           Just (_, bi, _) -> map (getIdString . fst) (bi_imports bi)
                           Nothing -> internalError "readImportsBi: not loaded"
-                 dep_quals = map (\x -> (x,True)) deps
+             -- readBi tests this for each file that it reads; for an
+             -- import that an earlier package has read, the closure that
+             -- its .bi records is tested
+             when (pkgName `elem` deps) $
+                 bsError errh [(getPosition i,
+                                ECircularImportsViaBinFile pkgName (getIdString i))]
+             let dep_quals = map (\x -> (x,True)) deps
                  qualmap' = map_insertManyWith qualMergeFn dep_quals qualmap
                  qualmap'' = M.insertWith qualMergeFn (getIdString i) q qualmap'
              return (bimap', hashmap', seen', qualmap'')
 
   (bimap, hashmap, seen, qualmap)
-      <- foldM fn (M.empty, hashmap0, seen0, M.empty) (addPrelude flags imps)
+      <- foldM fn (bimap0, hashmap0, seen0, M.empty) (addPrelude flags imps)
 
   let lookupBi s = case (M.lookup s bimap) of
                      Just b -> b
@@ -299,7 +313,7 @@ readImportsBi errh flags hashmap0 seen0
                             , let (_, _, hash) = lookupBi (getIdString n) ]
       cpkg' = CPackage pkgId exps imps sortedImpsigs fixs ds includes
 
-  return (cpkg', hashmap, seen, closure)
+  return (cpkg', bimap, hashmap, seen, closure)
 
 -- Load a .bi file and, transitively, the .bi files of its import closure
 readBi :: ErrorHandle -> Flags -> String -> BiMap -> HashMap ->

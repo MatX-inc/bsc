@@ -125,7 +125,7 @@ import FixupDefs(fixupDefs, updDef, mkDictBuckets, DictEvMap, DictRedirects,
                  mkDictEvMapAndRedirects, extendDictRedirects)
 import ISyntaxCheck(tCheckIPackage, tCheckIModule)
 import ISimplify(iSimplify, iSimplifyStats)
-import BinUtil(BinMap, HashMap, readImports, readImportsBi, replaceImportedSignatures)
+import BinUtil(BinMap, BiMap, HashMap, readImports, readImportsBi, replaceImportedSignatures)
 import GenBin(genBinFile, forceSignatures, CPackageBin(..), stripImpSigs, checkRoundTrip, sortSched)
 import GenBi(BiFile(..), genBiFile)
 import GenBtp(BtpFile(..), genBtpFile)
@@ -362,7 +362,7 @@ compile_with_deps errh flags name = do
         -- -check-only gives each package it recompiles a -signature-only
         -- pass, which writes the .bi that later packages read and the
         -- .bup, and then checks that .bup as -check-only X.bup does
-        comp biSeen named_current (success, binmap, hashmap) (fn, pkg, parse_warns) = do
+        comp biRead biSeen named_current (success, binmap, hashmap) (fn, pkg, parse_warns) = do
             when (verb) $ putStrLnF ("compiling " ++ fn)
             let fl = if fn == name then flags_this else flags_depend
                 fl_pass = if checking then fl { frontEndMode = SignatureOnly } else fl
@@ -380,7 +380,7 @@ compile_with_deps errh flags name = do
                            then keepTimeIfSame (putInDir (bdir fl) fn biSuffix)
                            else return (return ())
             (cur_success, binmap', hashmap')
-                <- compileParsed errh fl_pass t binmap hashmap biSeen fn pkg
+                <- compileParsed errh fl_pass t binmap hashmap (Just biRead) biSeen fn pkg
             restoreTime
             -- a failed signature pass writes no .bup
             ok <- if checking && cur_success
@@ -407,8 +407,9 @@ compile_with_deps errh flags name = do
     _ <- dump errh flags t DFdepend dumpnames (map fst3 pkgs)
 
     -- compile them
+    biRead <- newIORef (M.empty, M.empty)
     biSeen <- if checking then Just <$> newIORef S.empty else return Nothing
-    (ok, _, _) <- foldM (comp biSeen named_current) (True, M.empty, M.empty) pkgs
+    (ok, _, _) <- foldM (comp biRead biSeen named_current) (True, M.empty, M.empty) pkgs
 
     when (verb) $
       putStrLnF $ case (checking, ok) of
@@ -427,22 +428,24 @@ compile_no_deps errh flags name = do
     -- Show warnings for this file
     when (not $ null parse_warns) $ bsWarning errh parse_warns
 
-    (ok, _, _) <- compileParsed errh flags t M.empty M.empty Nothing name pkg
+    (ok, _, _) <- compileParsed errh flags t M.empty M.empty Nothing Nothing name pkg
     return ok
 
 -- One parsed package, by the pipeline of its mode: the full compile
 -- (compilePackage), -signature-only (signaturePackage) or -check-only
 -- (checkPackage).  Only the full compile reads .bo files, so the
 -- front-end-only pipelines leave the maps of those read so far as they
--- are.  biSeen: -u -check-only's record of the packages whose .bi its
--- signature passes have read (readImportsBi).
+-- are.  biRead: the .bi files that the signature passes of a -u run
+-- have read so far, which play the part of the two maps there
+-- (BiRead).  biSeen: -u -check-only's record of the packages whose .bi
+-- its signature passes have read (readImportsBi).
 compileParsed :: ErrorHandle -> Flags -> TimeInfo -> BinMap HeapData -> HashMap ->
-                 Maybe (IORef (S.Set String)) -> String -> CPackage ->
+                 Maybe BiRead -> Maybe (IORef (S.Set String)) -> String -> CPackage ->
                  IO (Bool, BinMap HeapData, HashMap)
-compileParsed errh flags t binmap hashmap biSeen name pkg =
+compileParsed errh flags t binmap hashmap biRead biSeen name pkg =
     case frontEndMode flags of
       FullCompile   -> compilePackage errh flags t binmap hashmap name pkg
-      SignatureOnly -> unchanged <$> signaturePackage errh flags t biSeen name pkg
+      SignatureOnly -> unchanged <$> signaturePackage errh flags t biRead biSeen name pkg
       CheckOnly     -> unchanged <$> checkPackage errh flags t name pkg
   where unchanged ok = (ok, binmap, hashmap)
 
@@ -481,15 +484,15 @@ removeIfThere errh fn = do
 -- (writeSignature, writeBup).  biSeen: as compileParsed; with it,
 -- readImportsBi reports an import whose check failed, the first time a
 -- signature pass of the -u -check-only run reads its .bi.
-signaturePackage :: ErrorHandle -> Flags -> TimeInfo -> Maybe (IORef (S.Set String)) ->
-                    String -> CPackage -> IO Bool
-signaturePackage errh flags tStart biSeen name_orig min@(CPackage pkgId _ _ _ _ _ _) = do
+signaturePackage :: ErrorHandle -> Flags -> TimeInfo -> Maybe BiRead ->
+                    Maybe (IORef (S.Set String)) -> String -> CPackage -> IO Bool
+signaturePackage errh flags tStart biRead biSeen name_orig min@(CPackage pkgId _ _ _ _ _ _) = do
     (name, dumpnames) <- beginPackage flags name_orig pkgId
     (biClosure, CtxReduced { cr_time = t, cr_pkgsUsedInTypes = pkgsUsedInTypes,
                              cr_mctx = mctx, cr_pkgsUsedInCtxReduce = pkgsUsedInCtxReduce,
                              cr_symt = symt })
         <- ctxReducePackage errh flags tStart dumpnames
-               (frontEndImports errh flags biSeen min)
+               (frontEndImports errh flags biRead biSeen min)
     (ok, pkgsUsedInExports, t) <-
         writeSignature errh flags t dumpnames name biClosure symt mctx
     when ok $
@@ -509,7 +512,7 @@ checkPackage errh flags tStart name_orig min@(CPackage pkgId _ _ _ _ _ _) = do
                              cr_pkgsUsedInCtxReduce = pkgsUsedInCtxReduce,
                              cr_signProvisos = signProvisos, cr_symt = symt })
         <- ctxReducePackage errh flags tStart dumpnames
-               (frontEndImports errh flags Nothing min)
+               (frontEndImports errh flags Nothing Nothing min)
     (mod, tcErrors, pkgsUsedInCode, t) <-
         typecheckPackage errh flags t dumpnames symt mctx (Just (symt11, mder, signProvisos))
     writeCheck errh flags t dumpnames name biClosure symt
@@ -580,13 +583,29 @@ beginPackage flags name_orig pkgId = do
     writeIORef internDumpFile (Just (putInDir (bdir flags) name "intern.json"))
     return (name, dumpnames)
 
+-- The .bi files that the signature passes of one -u run have read, with
+-- the hashes that they record for each other (readImportsBi).  The run
+-- reads each file once, as a full compile reads each .bo once.
+type BiRead = IORef (BiMap, HashMap)
+
 -- The imports of a front-end-only pipeline, read from .bi files, with the
--- hash of each package's .bi (readImportsBi).  biSeen: as compileParsed.
-frontEndImports :: ErrorHandle -> Flags -> Maybe (IORef (S.Set String)) -> CPackage ->
-                   IO (CPackage, [(Id, String)])
-frontEndImports errh flags biSeen min = do
+-- hash of each package's .bi (readImportsBi).  biRead and biSeen: as
+-- compileParsed.
+frontEndImports :: ErrorHandle -> Flags -> Maybe BiRead -> Maybe (IORef (S.Set String)) ->
+                   CPackage -> IO (CPackage, [(Id, String)])
+frontEndImports errh flags biRead biSeen min@(CPackage pkgId _ _ _ _ _ _) = do
+    (bimap1, hashmap1) <- maybe (return (M.empty, M.empty)) readIORef biRead
+    -- A package without source can bring in the .bi of a package that
+    -- the run has yet to compile.  This pass is about to replace that
+    -- file, so the files read so far are dropped: the passes that
+    -- follow read the new one, and a package compiled with the old one
+    -- is reported (S0027).
+    let (bimap0, hashmap0) = if M.member (getIdString pkgId) bimap1
+                             then (M.empty, M.empty)
+                             else (bimap1, hashmap1)
     seen0 <- mapM readIORef biSeen
-    (p, _, seen, closure) <- readImportsBi errh flags M.empty seen0 min
+    (p, bimap, hashmap, seen, closure) <- readImportsBi errh flags bimap0 hashmap0 seen0 min
+    sequence_ (writeIORef <$> biRead <*> Just (bimap, hashmap))
     sequence_ (writeIORef <$> biSeen <*> seen)
     return (p, closure)
 
