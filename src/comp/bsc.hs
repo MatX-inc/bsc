@@ -11,7 +11,7 @@ import System.FilePath(takeDirectory)
 import System.IO(hFlush, stdout, hPutStr, stderr, hGetContents, hClose, hSetBuffering, BufferMode(LineBuffering))
 import System.IO(hSetEncoding, utf8)
 import System.Posix.Files(fileMode,  unionFileModes, ownerExecuteMode, groupExecuteMode, setFileMode, getFileStatus, fileAccess)
-import System.Directory(getDirectoryContents, doesFileExist, getCurrentDirectory, removeFile)
+import System.Directory(getDirectoryContents, doesFileExist, getCurrentDirectory)
 import System.Time(getClockTime, ClockTime(TOD)) -- XXX: from old-time package
 import Data.Char(isSpace, toLower, ord)
 import Data.List(intersect, nub, partition, intersperse, sort,
@@ -54,6 +54,8 @@ import SystemCheck(doSystemCheck)
 import BuildSystem
 import IOUtil(getEnvDef, progArgs)
 import SpeedyString(snapshotInternState, renderInternTable)
+import System.Directory(removeFile)
+import System.Posix.Files(isRegularFile)
 
 -- compiler libs
 --import FStringCompat
@@ -180,25 +182,41 @@ main = do
     hSetEncoding stderr utf8
     args <- getArgs
     -- bsc can raise exception,  catch them here  print the message and exit out.
-    bsCatch (hmain args) `CE.finally` dumpInternTable
+    bsCatch (hmain args `CE.catch` dumpInternTable)
 
--- Hidden flag -trace-intern-table: write the table to $BSC_INTERN_DUMP or
--- <package>.intern.json after every output is written, interning nothing.
-dumpInternTable :: IO ()
-dumpInternTable = when ("-trace-intern-table" `elem` progArgs) $ do
-    env_file <- getEnvDef "BSC_INTERN_DUMP" ""
-    dflt_file <- readIORef internDumpFile
-    case (if null env_file then dflt_file else Just env_file) of
-      Nothing -> return ()
-      Just file -> do
-        snapshot <- snapshotInternState
+-- Hidden flag -trace-intern-table: a bsc that ends with status 0 writes its
+-- whole table, interning nothing, to $BSC_INTERN_DUMP or else to
+-- <package>.intern.json of the package it compiled last (none compiled: no
+-- file).  A bsc that fails writes nothing and leaves an earlier file alone.
+dumpInternTable :: ExitCode -> IO ()
+dumpInternTable status = do
+    when (status == ExitSuccess && "-trace-intern-table" `elem` progArgs) $ do
+      env_file <- getEnvDef "BSC_INTERN_DUMP" ""
+      dflt_file <- readIORef internDumpFile
+      case (if null env_file then dflt_file else Just env_file) of
+        Nothing -> return ()
+        Just file -> do
+          snapshot <- snapshotInternState
+          written <- CE.try (writeInternTable file snapshot)
+          case written of
+            Right Nothing -> return ()
+            Right (Just problem) -> refuse problem
+            Left e -> refuse (show (e :: CE.IOException))
+    CE.throwIO status
+  where
+    refuse problem = do
+        hPutStr stderr ("-trace-intern-table: " ++ problem ++ "\n")
+        CE.throwIO (ExitFailure 1)
+    writeInternTable file snapshot =
         case renderInternTable snapshot of
-          Right bytes -> BL.writeFile file bytes
+          Right bytes -> BL.writeFile file bytes >> return Nothing
           Left problem -> do
-            hPutStr stderr ("-trace-intern-table: " ++ problem ++ "\n")
+            -- the outputs beside it are new, so an older table must not stay
             stale <- doesFileExist file
-            when stale (removeFile file)
-            CE.throwIO (ExitFailure 1)
+            when stale $ do
+                st <- getFileStatus file
+                when (isRegularFile st) (removeFile file)
+            return (Just problem)
 
 {-# NOINLINE internDumpFile #-}
 internDumpFile :: IORef (Maybe FilePath)
