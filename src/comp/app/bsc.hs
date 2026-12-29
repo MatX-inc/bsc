@@ -129,8 +129,8 @@ import BinUtil(BinMap, BiMap, HashMap, readImports, readImportsBi, replaceImport
 import GenBin(genBinFile, forceSignatures, CPackageBin(..), stripImpSigs, checkRoundTrip, sortSched)
 import GenBi(BiFile(..), genBiFile)
 import GenBtp(BtpFile(..), genBtpFile)
-import GenBup(BupFile(..), BupInput(..), BupStats(..), genBupFile, readBupFile,
-              readBupLibraries)
+import GenBup(BupFile(..), BupInput(..), BupStats(..), BupPackage(..), genBupFile,
+              readBupFile, readBupLibraries)
 import GenWrap(genWrap, WrapInfo(..))
 import GenFuncWrap(genFuncWrap, addFuncWrap, FuncInfo)
 import GenForeign(genForeign, checkForeign)
@@ -1160,6 +1160,9 @@ writeBup :: ErrorHandle -> Flags -> TimeInfo -> DumpNames -> String -> [(Id, Str
             CPackage -> (S.Set Id, S.Set Id, S.Set Id) -> IO ()
 writeBup errh flags t dumpnames name closure mctx usedSets = do
     start flags DFwriteUntyped
+    when checkBinRoundTrip $
+        checkRoundTrip "untyped package" BupPackage
+                       (\(BupPackage p) -> sortSched p) (sortSched (stripImpSigs mctx))
     let bup_filename = putInDir (bdir flags) name bupSuffix
         inp = BupInput { bupi_source = name
                        , bupi_flags = flagsFingerprint flags

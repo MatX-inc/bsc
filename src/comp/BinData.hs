@@ -12,7 +12,7 @@ module BinData ( Byte
                , section
                , Lazy(..), toBinLazy, fromBinLazy
                , encodeIO, encodeV2
-               , encodeV2Strip, keepPositions
+               , encodeV2Strip, keepPositions, keepHoles
                , decode, decodeStrict, decodeWithHash
                , binTypeStats
                ) where
@@ -1893,13 +1893,18 @@ instance Bin UndefKind where
     writeBytes UNoMatch  = putI 2
     -- holes are demoted to UDontCare during typecheck; a hole that
     -- survives to be serialized (e.g. in an untypechecked default
-    -- clause) is recorded as a plain dont-care
-    writeBytes UHole     = putI 1
+    -- clause) is recorded as a plain dont-care.  A package written
+    -- before typecheck keeps its holes (keepHoles), so that the
+    -- typecheck of what is read back reports them.
+    writeBytes UHole     = Out $ \w -> do
+        keep <- maybe (return False) (readIORef . w2Holes) (wV2 w)
+        runOut (putI (if keep then 3 else 1)) w
     readBytes = do tag <- getI
                    case tag of
                      0 -> return UNotUsed
                      1 -> return UDontCare
                      2 -> return UNoMatch
+                     3 -> return UHole
                      n -> internalError $ "BinData.Bin(UndefKind).readBytes: " ++ show n
 
 
@@ -2131,6 +2136,17 @@ keepPositions out = Out $ \w ->
       runOut out w
       writeIORef (w2Keep st) old
 
+-- Write typed holes as holes (see Bin UndefKind), in format 2
+keepHoles :: Out () -> Out ()
+keepHoles out = Out $ \w ->
+  case wV2 w of
+    Nothing -> runOut out w
+    Just st -> do
+      old <- readIORef (w2Holes st)
+      writeIORef (w2Holes st) True
+      runOut out w
+      writeIORef (w2Holes st) old
+
 -- A position as encodeV2Strip stores it
 stripPos2 :: W2 -> Position -> IO Position
 stripPos2 st p =
@@ -2209,6 +2225,8 @@ data W2 = W2
     -- encodeV2Strip's selector, and whether keepPositions is in force
   , w2Strip    :: !(Maybe (Position -> Bool))
   , w2Keep     :: !(IORef Bool)
+    -- whether keepHoles is in force
+  , w2Holes    :: !(IORef Bool)
   , w2Ids      :: !Table2
   , w2Pos      :: !Table2
   , w2Types    :: !Table2
@@ -2224,7 +2242,7 @@ newW2With sel =
   W2 <$> newIORef IM.empty <*> newIORef M.empty <*> newIORef IM.empty
      <*> newIORef M.empty <*> newIORef M.empty <*> newIORef M.empty
      <*> newIORef IM.empty <*> newIORef IM.empty <*> newIORef M.empty
-     <*> pure sel <*> newIORef False
+     <*> pure sel <*> newIORef False <*> newIORef False
      <*> newTable2 <*> newTable2 <*> newTable2 <*> newTable2 <*> newTable2
 
 -- The bodies region is complete: add the five tables, the string table,

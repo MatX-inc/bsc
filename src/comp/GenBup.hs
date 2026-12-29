@@ -1,5 +1,5 @@
 {-# OPTIONS_GHC -Werror -fwarn-incomplete-patterns #-}
-module GenBup(BupFile(..), BupInput(..), BupStats(..),
+module GenBup(BupFile(..), BupInput(..), BupStats(..), BupPackage(..),
               genBupFile, readBupFile, readBupLibraries, hasBupTag) where
 
 -- The .bup file: the untyped package that -signature-only hands to
@@ -106,7 +106,7 @@ data BupStats = BupStats
     }
 
 -- The local part of the file
-data BupLocal = BupLocal String String CPackageBin [Maybe String]
+data BupLocal = BupLocal String String BupPackage [Maybe String]
                          [Id] [Id] [Id]
 
 instance Bin BupLocal where
@@ -116,6 +116,16 @@ instance Bin BupLocal where
     readBytes = do src <- fromBin; fl <- fromBin; pkg <- fromBin; libs <- fromBin
                    ut <- fromBin; uc <- fromBin; ue <- fromBin
                    return (BupLocal src fl pkg libs ut uc ue)
+
+-- The package, written as CPackageBin writes it, except that a typed
+-- hole stays a hole: the package has not been typechecked, and the check
+-- of the .bup is what reports its holes (T0169)
+newtype BupPackage = BupPackage CPackage
+
+instance Bin BupPackage where
+    writeBytes (BupPackage pkg) = keepHoles (toBin (CPackageBin pkg))
+    readBytes = do CPackageBin pkg <- fromBin
+                   return (BupPackage pkg)
 
 -- An imported signature, written as Bin CSignature writes it, except
 -- that default bodies keep their positions
@@ -178,7 +188,7 @@ genBupFile errh fn inp = do
         msel = if bupi_keep_pos inp then Nothing else Just sel
         (ut, uc, ue) = bupi_used inp
         local = BupLocal (bupi_source inp) (bupi_flags inp)
-                         (CPackageBin (CPackage pid exps imps sigs fixs ds incs))
+                         (BupPackage (CPackage pid exps imps sigs fixs ds incs))
                          libs (sortIds ut) (sortIds uc) (sortIds ue)
     (bsL, strsL) <- encodeV2Strip msel local
     let exportAll = S.fromList [ getIdString p | Left es <- [exps], CExpPkg p <- es
@@ -440,7 +450,7 @@ readBupFile errh nm s = do
     -- the length is read from the file: it must lie within the file
     when (B.length body < 8 || len > fromIntegral (B.length body - 8)) bad
     _ <- evaluate hash
-    BupLocal src fl (CPackageBin pkg) libs ut uc ue <- evaluate (decode bsL)
+    BupLocal src fl (BupPackage pkg) libs ut uc ue <- evaluate (decode bsL)
     sigs <- evaluate (decode bsS :: [CSignature])
     let CPackage pid exps imps refs fixs ds incs = pkg
         merge (CImpSign _ q sig : rs) (Just _ : ls) ss = CImpSign "" q sig : merge rs ls ss
