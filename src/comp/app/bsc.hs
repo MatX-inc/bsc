@@ -78,6 +78,7 @@ import FlagsDecode(
         Decoded(..),
         decodeArgs,
         updateFlags,
+        errRedundantProvisosBup,
         showFlags,
         showFlagsRaw,
         traceflags,
@@ -540,9 +541,7 @@ checkBup errh flags name_bup = do
              getRelativeFilePath bup_name ++ "."))]
     -- it needs the package before context reduction
     when (warnRedundantProvisos flags) $
-        bsError errh [(cmdPosition, EGeneric
-            ("-warn-redundant-provisos needs a check of the source file " ++
-             "(-check-only without -u), not of a .bup file."))]
+        bsError errh [errRedundantProvisosBup]
     bup <- readBupLibraries errh (verbose flags) (ifcPath flags) bup0
     let mctx@(CPackage pkgId _ _ impsigs _ _ _) = bup_package bup
         dumpnames = (Just (baseName (dropSuf name)), Just (getIdString (unQualId pkgId)), Nothing)

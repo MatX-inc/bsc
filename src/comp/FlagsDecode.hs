@@ -7,6 +7,7 @@ module FlagsDecode(
              decodeArgs,
 
              updateFlags,
+             errRedundantProvisosBup,
 
              defaultFlags,
              decodeFlags,
@@ -268,6 +269,11 @@ checkBSrcFlags flags filename =
     if (frontEndMode flags /= FullCompile) && (backend flags /= Nothing)
     then DError [(cmdPosition, EFrontEndOnlyBackend)]
     else
+    -- -u -check-only checks every package from its .bup
+    if (frontEndMode flags == CheckOnly) && (updCheck flags) &&
+       (warnRedundantProvisos flags)
+    then DError [errRedundantProvisosBup]
+    else
     -- if generate is requested, require a backend
     if not (null (genName flags)) && (backend flags == Nothing)
     then DError [(cmdPosition, ENoBackendCodeGen (genName flags))]
@@ -297,6 +303,14 @@ checkBSrcFlags flags filename =
         -- Everything is OK for source compilation
         DBlueSrc flags filename
 
+
+-- -warn-redundant-provisos needs the package before context reduction,
+-- which a .bup does not hold
+errRedundantProvisosBup :: EMsg
+errRedundantProvisosBup =
+    (cmdPosition, EGeneric
+        ("-warn-redundant-provisos needs a check of the source file " ++
+         "(-check-only without -u), not of a .bup file."))
 
 -- check that the flags are OK for linking generated files
 -- filenames is guaranteed to be nonEmpty (and not contain .bs/.bsv files)

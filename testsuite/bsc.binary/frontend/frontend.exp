@@ -351,6 +351,8 @@ compare_file frontend_paths/out_a/FrontEndB.btp frontend_paths/out_b/FrontEndB.b
 front_end_fail FrontEndB.bs -check-only "-warn-redundant-provisos"
 find_regexp [make_bsc_output_name FrontEndB.bs] \
     {-warn-redundant-provisos needs a check of the source file}
+# (refused before any package is compiled)
+string_does_not_occur [make_bsc_output_name FrontEndB.bs] "compiling"
 front_end_pass FrontEndB.bs -check-only "-warn-redundant-provisos" 1
 
 # Both modes stop before code generation, so a back end is refused
