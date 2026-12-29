@@ -2,6 +2,7 @@ import CheckedPrefix
 import PublicSchedule
 import RowRefinement
 import RowGate
+import MethodRows
 import SerialRecipe
 import ReservationRows
 import Periodic

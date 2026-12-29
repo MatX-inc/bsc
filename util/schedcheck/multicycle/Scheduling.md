@@ -17,6 +17,7 @@ physical run is assumed from the caller.
 
 | Given | Inferred | Still a choice |
 |---|---|---|
+| A finite inventory, event footprints, times and joint order | Direct bans at each observed method pair and signed lag | Which guards or phases to expose, and how to justify other lags |
 | Source owners, live calls, clocks, applicable rows and required precedences | A legal owner permutation, or failure for that inventory | Priority between owners that can legally go either way |
 | Two private fixed-latency children, optional exact offsets and bounds on the gap | The earliest feasible layout, or failure in this family | Later layouts that pass the same checker |
 | A batch, exact repeat interval, fixed resource binding and target timing | All feasible launch pairs, accounting for overlaps across iterations | Placement among the solutions, or a different binding to check |
@@ -108,6 +109,131 @@ An unbounded exclusion such as “once A occurs, never grant B” has no
 exact fixed window. A persistent flag could implement it. Failure of
 this inference procedure is specific to the window model.
 
+## Where footprints come from for bsc output
+
+Start with the **child ports**. `bsc -elab` writes a `.ba` file.
+`schedcheck` reads the elaborated package and schedule. `Lean.Sched.Extract`
+reconstructs value-use conditions with `buildUseMaps`. `Lean.Sched.Sites`
+analyzes the conditional calls. For each public method or internal rule,
+`Lean.Sched.Emit.Cert` projects the sites to pairs of child instance and
+method. The generated Lean definition `fp` lists ports the step may call.
+`fpOk` proves that every call in its actual `trS` trace is on that list.
+A guard can suppress a listed call. The projection drops the condition,
+argument and return value.
+
+The regression uses the emitted `MkPair` module unchanged.
+`GeneratedPair.footprints` proves the table below by reduction of its
+`fp`. `GeneratedPair.calls_in_footprint` applies its `fpOk` to every trace.
+
+| Public method | Register read ports | Register write ports |
+|---|---|---|
+| `total` | 0 and 1 | none |
+| `copy` | 0 | 1 |
+| `put` | none | 0 |
+
+To use **state footprints** in the atomicity proof, the supplier also
+needs the implementation of each port and the chosen placement.
+
+1. Assign keys to the state touched by each event. A register's read
+   and write ports refer to the same cell. Distinct memories may be
+   independent. For two possibly aliasing addresses, keep a common key
+   until there is evidence they differ. A child can supply its own
+   checked summary when its internals are hidden.
+2. Include any state that can affect readiness, guards or written
+   values in the reads. Include updated cells, private handoffs,
+   capacity slots and observable records in the writes as appropriate.
+   Prove `ProtectedCut.Local` for the event step. Untouched keys keep
+   their values. Agreement on reads determines success and the values
+   written on success.
+3. Connect live events to their original calls and owners, give each
+   event a cycle and phase, and prove the inventory, internal order,
+   deadlines and publication obligations. The scheduler can choose
+   offsets and storage subject to those proofs.
+
+For [Acc](examples/Acc.sched), `accR` and `accW` describe the forwarded
+sum, saved per-call value and writeback. In [Pipe](examples/Pipe.sched)
+the scaler reads that same saved key at +3 and writes a result record
+and a launch slot. These are explicit supplier models. The current
+`.ba` path supplies the port certificate. It does not automatically
+recover the original multicycle grouping or the timed store model.
+
+## From an inventory to method rows
+
+`MethodRows.lift` replaces occurrence names with a key consisting of
+the two ordered method names and the second acceptance cycle minus the
+first. It combines the restrictions from all witnesses of that key,
+removes duplicates and emits ordinary unconditional rows at that lag.
+`MethodRows.canonical` applies this operation to canonical footprint
+rows. A supplier with an executable support test can use
+`MethodRows.synthesize` directly. `synthesize_eq` proves that it produces
+the same list as the mathematical construction, including duplicate
+removal, without building the intermediate occurrence table.
+
+`MethodRows.canonical_at` applies even to a different set of occurrences.
+A position is forbidden exactly when some source witness of the same
+key cannot support it. An unseen key contributes no restriction.
+For a complete inventory this always covers unsupported positions.
+`MethodRows.principal_iff` proves that any sound direct policy using
+only this key must impose at least these bans.
+`MethodRows.exact_iff` says that all three direct decisions are exact
+precisely when support is constant within each key. If a guard, rank
+or hidden address changes support, merging can rule out an otherwise
+legal order. Expose the distinguishing information or accept that loss.
+
+### What the Acc contract adds
+
+For `mac` at clock zero, let `d` be the signed lag to `clear`.
+The launch and writeback touch the two cells reset by `clear` at
+offsets zero and four. The original chronological model therefore gives
+the following choices, proved by `AccRows.physical_iff`.
+
+| Lag d | Allowed order for distinct owners | Same owner under chronological order |
+|---|---|---|
+| d < 0 | clear first | allowed |
+| 0 | neither | excluded |
+| 1 to 3 | neither | allowed |
+| 4 | neither | excluded |
+| d ≥ 5 | mac first | allowed |
+
+`AccRows.contract_iff` proves that the [published rows](examples/Acc.sched)
+are exactly the original canonical rows plus one condition. An owner
+containing a `mac` cannot also contain a `clear`. With that policy in
+the joint order, `AccRows.canonical_iff` gives agreement for every owner
+grouping. Under native publication, a joint owner would need equal
+publication times, forcing d = 4 and a write collision. So the original
+model already agrees for any valid trace in `AccRows.native_trace_iff`.
+`AccRows.mixed_at_five` checks why dropping both premises would be wrong.
+
+`AccRows.reuse_iff` identifies the exact restriction to witnessed keys
+when applying a finite projection to new traffic. The proof of the Acc
+interval rows quantifies over arbitrary clocks, including both unbounded
+tails. Sampling a few lags alone gives no such guarantee.
+
+`AccRows.fromCalls` generates the finite table from named calls.
+`AccRows.fromCalls_exact` proves that checking those calls against it
+gives the same answer as using the interval table. With the default
+reset policy this is the published contract. For example, a table
+generated from `mac@0 clear@5` rejects the reversed order at clocks
+8 and 13. It misses the conflict at clocks 8 and 12 because that
+inventory has no lag-four pair. `AccRows.projected_examples` checks
+both cases.
+
+### Derive Pipe from both children
+
+Each `step` calls `Acc.mac` at +0 and `Scale.apply` at +3. A `clear`
+calls only `Acc.clear`. Renaming the Acc rows gives the full Pipe table.
+The two +3 offsets cancel in the scaler's same-clock conflict, which
+duplicates the first Pipe row. `PipeRows.exported` checks these identities
+on the generated tables. `PipeRows.children_iff` proves that passing Pipe
+is equivalent to passing both expanded children for any owner order.
+
+The shared handoff needs a separate check. A scaler read can interfere
+with a saved-value write only for the same call. Every interference
+between distinct calls therefore belongs to one child. The parent rows
+also preserve publication order, including the tie at `step@0 clear@5`.
+`PipeRows.cover` discharges these obligations using
+`enclose_two_children_rows_cover`.
+
 ## Why the physical result depends on atomicity
 
 1. `RowAccumulator.checked` checks every prefix against the actual Acc
@@ -130,6 +256,13 @@ this inference procedure is specific to the window model.
    `RowSystem.traffic` recovers the actual grants from those outputs.
    `RowSystem.pipe` combines these facts with the declared clocks and
    proves progress for every stream.
+5. `PipeRows.checked_prefix` turns each passing prefix of actual grants
+   into a call inventory. `PipeRows.enclose` proves both child contracts,
+   the canonical Acc rows and agreement between interleaved events and
+   atomic calls at every cut. `RowSystem.result_at` proves the event
+   record for a step at h equals the physical value pulse at h + 5.
+   Later cuts retain that record in the proof store. The pin itself is
+   valid for one clock.
 
 With scale factor 7, `RowSystem.retry` launches 3 at clock 0 and refuses
 a clear at 4. Clock 5 produces 21 and acknowledges the retry. A step of
@@ -280,6 +413,7 @@ open Schedcheck.Multicycle
 #eval RowPipeline.withClear {result := some 6} 5
 #eval RowPipeline.withClear {right := some 4, maxGap := some 0} 6
 #eval RowSystem.examplePins
+#eval inferOrder (AccRows.fromCalls [[(.m_mac,0)],[(.m_clear,5)]]) [[(.m_clear,13)],[(.m_mac,8)]] (fun _ => false)
 #eval [2,3,4].map fun p => Shared.dates (Shared.options 5 p)
 #eval Shared.dates (Shared.options 6 3)
 #eval Shared.dates (Shared.options 6 3 {maxGap := some 0})
@@ -293,6 +427,7 @@ The first five results are the permutation `[1, 0]`, depth 4, the tight
 +5 layout, failure for a clear before publication, and the +6 layout
 starting at +1. `RowSystem.examplePins` runs the constructed circuit and
 prints the step pins and clear acknowledgment at clocks 4, 5 and 11.
+The projected Acc rows put the second owner first, returning `some [1, 0]`.
 The three layout queries reproduce the five rows of the shared scaler
 table. The policy queries return both rotating policies, then just the
 one starting with B. The final trace lists the step, A and B pins in order.
@@ -313,7 +448,6 @@ grant. Keep diagnostic witnesses for a failed edge, a conflicting pair
 or an impossible timing bound. Check the selected schedule independently,
 then relate the implementation's wires and state to it.
 
-The canonical footprint rows characterize the weakest sound choices for
-a fixed finite inventory. Producing reusable method rows across arbitrary
-traffic still needs a proof that the exported guards and lags cover every
-case. The [language proposal](Annotations.md) describes the wider design.
+When exporting a finite table for arbitrary traffic, prove coverage for
+the missing keys as in [Acc](#what-the-acc-contract-adds). The
+[language proposal](Annotations.md) describes the wider design.

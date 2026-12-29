@@ -14,6 +14,33 @@ abbrev total : MkPair.X.M := 0
 abbrev copy : MkPair.X.M := 1
 abbrev put : MkPair.X.M := 2
 
+/-- Static register ports for this emitted module. A port belongs to
+an instance, so equal method numbers on two registers remain distinct. -/
+abbrev Port := Σ j : MkPair.I, (MkPair.CI j).M
+
+def reads (m : MkPair.X.M) : List (Fin 2) :=
+  if m = total then [0,1] else if m = copy then [0] else []
+
+def writes (m : MkPair.X.M) : List (Fin 2) :=
+  if m = copy then [1] else if m = put then [0] else []
+
+def ports (m : MkPair.X.M) : List Port :=
+  (reads m).map (fun i => ⟨MkPair.iReg i, Reg.read⟩) ++
+  (writes m).map (fun i => ⟨MkPair.iReg i, Reg.write⟩)
+
+theorem footprints {V : Type} (ops : MkPair.Ops V) (E : EqC V) (m : MkPair.X.M) :
+    MkPair.fp ops E (.inl m) = ports m := by
+  have all : m = total ∨ m = copy ∨ m = put := by revert m; decide
+  rcases all with rfl | rfl | rfl <;> rfl
+
+/-- Coverage of actual calls comes from the generated proof. A
+static port need not be called every time the method executes. -/
+theorem calls_in_footprint {V : Type} (ops : MkPair.Ops V) (E : EqC V)
+    (u : MkPair.St → Nat → V) (oc : MkPair.OC V) (w : Wires MkPair.X.M V) (m : MkPair.X.M) :
+    ∀ c ∈ trS (MkPair.P ops E u) oc w (.inl m), (⟨c.1,c.2.1⟩ : Port) ∈ ports m := by
+  rw [← footprints ops E m]
+  exact MkPair.fpOk ops E u oc w (.inl m)
+
 /-- A selected placement. The first operation reads total and writes put
 two clocks later. The other operation uses copy then put immediately. -/
 def plan (V : Type) : PhaseSchedule MkPair.X Bool V V 3 where

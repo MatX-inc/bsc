@@ -51,6 +51,7 @@ def collect(args):
         if not args.claim or not all(NAME.fullmatch(n) for n in args.claim.split(".")):
             raise ValueError("Pass --claim with the qualified name of the theorem to audit")
         for example in ("GeneratedPair", "TimedCallsTest", "Overlap", "RowFootprintExamples",
+                        "AccRows", "PipeRows", "PipeFootprints", "PipePrefix",
                         "RowAccumulator", "RowPipeline", "RowAdmission", "RowSystem", "SharedSchedule",
                         "SharedArbiter", "SharedScale"):
             paths.pop(example, None)
@@ -82,6 +83,9 @@ def collect(args):
         claims.extend("Multicycle.ValueFlow.Composition.SerialRecipe." + n for n in
                       ("check_iff", "infer_sound", "infer_iff"))
         claims.extend("Multicycle.Annotations.RowGate." + n for n in ("infer_sound", "infer_iff"))
+        claims.extend("Multicycle.Annotations.MethodRows." + n for n in
+                      ("selected_lift", "forbids_lift", "synthesize_eq", "canonical_at",
+                       "canonical_forbids", "covers", "principal_iff", "exact_iff", "agrees"))
         claims.extend("Multicycle.ValueFlow.Composition.Reservation." + n for n in
                       ("decision", "refused_iff", "sublist", "maximal",
                        "outstanding", "bounded", "safe", "faithful_iff",
@@ -95,7 +99,8 @@ def collect(args):
             roots.extend(["GeneratedPair", "TimedCallsTest", "Overlap", "SurfaceChecks",
                           "RowSystem", "SharedScale"])
             claims.extend("Schedcheck.Multicycle." + n for n in
-                          ("GeneratedPair.compiled", "Overlap.overlap", "Overlap.backpressure",
+                          ("GeneratedPair.footprints", "GeneratedPair.calls_in_footprint",
+                           "GeneratedPair.compiled", "Overlap.overlap", "Overlap.backpressure",
                            "SurfaceChecks.emitted_pairs", "SurfaceChecks.tight",
                            "SurfaceChecks.order_choices", "SurfaceChecks.hidden_direction",
                            "SurfaceChecks.guarded_orders", "SurfaceChecks.gate_choices",
@@ -108,6 +113,17 @@ def collect(args):
                            "RowFootprintExamples.opaque_supplier_publishes_atomically",
                            "RowFootprintExamples.enclosing_delayed_publishes_atomically",
                            "RowFootprintExamples.enclosing_visibility_violation_breaks_atomicity",
+                           "AccRows.physical_iff", "AccRows.supports_iff", "AccRows.uniform",
+                           "AccRows.reuse_iff", "AccRows.method_iff", "AccRows.canonical_iff",
+                           "AccRows.project_eq", "AccRows.project_iff", "AccRows.fromCalls_exact",
+                           "AccRows.projected_examples",
+                           "AccRows.contract_iff", "AccRows.native_iff", "AccRows.native_trace_iff",
+                           "AccRows.mixed_at_five",
+                           "PipeRows.exported", "PipeRows.children_iff", "PipeRows.visible",
+                           "PipeRows.Scaler.interfere_iff", "PipeRows.Scaler.cover", "PipeRows.cover",
+                           "PipeRows.run_total", "PipeRows.block_eq", "PipeRows.step_value",
+                           "PipeRows.clear_value", "PipeRows.publishes", "PipeRows.enclose",
+                           "PipeRows.checked_prefix", "PipeRows.recorded",
                            "RowAccumulator.checked", "RowAccumulator.atomic", "RowAccumulator.writeback_value",
                            "RowPipeline.scale_rows", "RowPipeline.offsets", "RowPipeline.alternatives",
                            "RowPipeline.scheduled",
@@ -116,7 +132,8 @@ def collect(args):
                            "RowPipeline.with_clear_iff", "RowPipeline.clear_at_five", "RowPipeline.delayed_clear",
                            "RowAdmission.inferred", "RowAdmission.legal_iff", "RowAdmission.depth_minimal",
                            "RowAdmission.grants", "RowSystem.route_correct", "RowSystem.traffic",
-                           "RowSystem.retirement", "RowSystem.mixed", "RowSystem.pipe", "RowSystem.retry",
+                           "RowSystem.retirement", "RowSystem.mixed", "RowSystem.pipe",
+                           "RowSystem.result_at", "RowSystem.retry",
                            "Shared.intervals", "Shared.options_iff", "Shared.alternatives", "Shared.public_prefix",
                            "Shared.public_iff", "Shared.service", "Shared.indivisible",
                            "Shared.work_conserving", "Shared.requested", "Shared.choice_iff",
@@ -129,6 +146,23 @@ def collect(args):
                            "Shared.outputs", "Shared.grants_visible", "Shared.fair_pins_iff",
                            "Shared.implements", "Shared.retry"))
             dependencies.extend([
+                ("GeneratedPair.calls_in_footprint", "MkPair.fpOk"),
+                ("GeneratedPair.calls_in_footprint", "GeneratedPair.footprints"),
+                ("AccRows.reuse_iff", "Multicycle.Annotations.MethodRows.forbids_lift"),
+                ("AccRows.canonical_iff", "Multicycle.Annotations.MethodRows.agrees"),
+                ("AccRows.canonical_iff", "AccRows.reuse_iff"),
+                ("AccRows.fromCalls_exact", "Multicycle.Annotations.MethodRows.synthesize_eq"),
+                ("AccRows.fromCalls_exact", "AccRows.canonical_iff"),
+                ("AccRows.native_trace_iff", "AccRows.contract_iff"),
+                ("PipeRows.cover", "enclose_two_children_rows_cover"),
+                ("PipeRows.cover", "RowFootprintExamples.acc_rows_cover_footprints"),
+                ("PipeRows.cover", "PipeRows.Scaler.cover"),
+                ("PipeRows.cover", "PipeRows.visible"),
+                ("PipeRows.publishes", "PipeRows.cover"),
+                ("PipeRows.publishes", "rows_publish_atomically_physical"),
+                ("PipeRows.enclose", "PipeRows.children_iff"),
+                ("PipeRows.enclose", "AccRows.native_iff"),
+                ("PipeRows.enclose", "PipeRows.publishes"),
                 ("RowAccumulator.atomic", "RowFootprintExamples.acc_rows_cover_footprints"),
                 ("RowAccumulator.atomic", "checked_row_result"),
                 ("RowAccumulator.writeback_value", "RowAccumulator.atomic"),
@@ -147,6 +181,13 @@ def collect(args):
                 ("RowSystem.pipe", "RowSystem.traffic"),
                 ("RowSystem.pipe", "RowPipeline.scale_rows"),
                 ("RowSystem.pipe", "rows_publish_atomically"),
+                ("RowSystem.pipe", "PipeRows.checked_prefix"),
+                ("RowSystem.pipe", "AccRows.canonical_iff"),
+                ("RowSystem.pipe", "enclose_two_children_rows_cover"),
+                ("RowSystem.result_at", "RowSystem.pipe"),
+                ("RowSystem.result_at", "PipeRows.publishes"),
+                ("RowSystem.result_at", "PipeRows.step_value"),
+                ("RowSystem.result_at", "PipeRows.clear_value"),
                 ("RowSystem.retry", "RowSystem.pipe"),
                 ("Shared.options_iff", "Multicycle.ValueFlow.Composition.Reservation.layouts_iff"),
                 ("Shared.service", "Shared.public_prefix"),
@@ -177,7 +218,7 @@ def collect(args):
     else:
         review.extend(f"#audit_claim {name}" for name in claims)
         for claim, target in dependencies:
-            if not target.startswith("Multicycle."):
+            if not target.startswith(("Multicycle.", "MkPair.")):
                 target = "Schedcheck.Multicycle." + target
             review.append(f"#audit_uses Schedcheck.Multicycle.{claim} => {target}")
     data["Review"] = ("\n".join(review) + "\n").encode()

@@ -51,13 +51,41 @@ To try the client path using the bundled example, use `multicycle-demo/MkPair.le
 | Can the implementation get stuck? | `Binding.Service` | Prove at least one physical response on every offer from related states, and establish the native premises for every response. A permitted refusal is itself an observable response. |
 | Does one accepted operation appear once at its fixed publication time? | `transfer` or `checked_prefix` plus a [certified supplier](lib/Boundary.lean) | The accepted stream, early results and done pulses agree with the contract. At publication, the retained values agree with running the original rule on the delayed accepted stream. |
 
+## Where footprints come from for bsc output
+
+`bsc -elab` writes the module's `.ba` file. [schedcheck](../../../src/comp/schedcheck.hs)
+reads it, [extracts the design](../../../src/comp/Lean/Sched/Extract.hs) and
+[analyzes call sites](../../../src/comp/Lean/Sched/Sites.hs). The
+[certificate emitter](../../../src/comp/Lean/Sched/Emit/Cert.hs) projects each
+rule or method's sites to a list of child instance and method pairs, `fp`.
+Its proof `fpOk` discharges [`Modular.CertB.fp_ok`](../theory/modular/Modular.lean).
+Every actual call in the step's trace uses a port on that list.
+
+[`GeneratedPair.calls_in_footprint`](GeneratedPair.lean) uses the
+[generated MkPair proof](../../../testsuite/bsc.schedcheck/MkPair.lean.expected)
+to identify the register ports. The [scheduler guide](Scheduling.md#where-footprints-come-from-for-bsc-output)
+shows how a supplier assigns state, times and ownership to those accesses.
+That second step still needs implementation evidence. The public rows
+describe legal orders and can hide the private state entirely.
+
 ## Evidence and scope
+
+**Method rows.** [MethodRows](lib/MethodRows.lean) projects the canonical
+occurrence table to methods and signed lags. [AccRows](AccRows.lean)
+proves exactly when the projection agrees with [Acc](examples/Acc.sched),
+including the extra condition on mixed owners.
 
 **Shared.** [SharedSchedule](SharedSchedule.lean) proves that the [public rows](examples/Shared.sched) check precisely the scaler capacity on chronological traffic with one owner per call. Repeating one step and one direct call every two clocks works. Repeating every three clocks fails at +5 latency. [One extra clock](Scheduling.md#share-a-scaler) permits two layouts at interval three.
 
 [SharedArbiter](SharedArbiter.lean) shows why service within two available slots requires history and proves that one priority bit suffices. [SharedScale](SharedScale.lean) builds a register machine with one scaler and a delayed method tag. Every run agrees with the public grants and atomic publications. [The scheduler guide](Scheduling.md#how-much-arbitration-state-is-necessary) shows the surviving policies and a ten-clock run.
 
 **Pipe.** [RowAccumulator](RowAccumulator.lean) derives a certified child from [footprint coverage](RowFootprintExamples.lean) and a forwarding circuit. [RowPipeline](RowPipeline.lean) installs it with a private scaler. [RowAdmission](RowAdmission.lean) infers a four-clock grant history from the public rows. [RowSystem](RowSystem.lean) composes them for one optional request per clock. Every physical run agrees with a source that executes steps at +5 and clears immediately, including a step result and clear acknowledgment on the same clock.
+
+[PipeRows](PipeRows.lean) expands the parent rows into the two child
+contracts. [PipeFootprints](PipeFootprints.lean) checks the shared handoff
+and publication order with `enclose_two_children_rows_cover`. For every
+[accepted prefix](PipePrefix.lean), `RowSystem.result_at` equates the
+stored result at publication with the machine's output pulse.
 
 **Generated module.** The tests use MkPair's own total, copy and put annotations. They accept an intervening call, reject coincident puts and distinguish opposite orders. The theorem `GeneratedPair.compiled` consumes the emitted `MkPair.built`. Its solver hypotheses, physical run and local refinement remain explicit premises. The tests alone establish call legality, without a claim that every placement is an atomic implementation of a particular source rule.
 

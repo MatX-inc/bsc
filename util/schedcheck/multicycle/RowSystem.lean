@@ -1,4 +1,4 @@
-import RowAdmission
+import PipePrefix
 import RowPipeline
 
 /-! The two public methods of Pipe. An accepted clear publishes now.
@@ -27,6 +27,7 @@ def argument : Request w → Option (Fin w)
 
 def tags (xs : Delay.Stream (Request w)) (t : Nat) := (xs t).map tag
 def inputs (xs : Delay.Stream (Request w)) (t : Nat) := (xs t).bind argument
+def operand (xs : Delay.Stream (Request w)) (t : Nat) := ((inputs xs t).map Fin.val).getD 0
 
 /-- The source reads the entire prefix. Every step is accepted. A
 refused clear has no effect and must be offered again to be serviced. -/
@@ -310,6 +311,8 @@ structure Implements (w factor : Nat) (c : Circuit (Option (Request w)) (Pins Na
     (∀ n, RowAdmission.passes (accepted ∘ ys) n = true) ∧
     (accepted ∘ ys = tags xs ↔ ∀ n, RowAdmission.passes (tags xs) n = true) ∧
     ys = expected factor xs ∧ ys = publications factor xs
+  enclosed : ∀ xs ys states, (RegisterMachine.binding c).Run xs ys states → ∀ n,
+    PipeRows.Enclosed (PipeRows.inventory (accepted ∘ ys) n) (operand xs) factor (List.range n)
 
 /-- Infer the earliest layout with both private launch offsets open.
 Check it against the public timing before producing the machine. -/
@@ -325,12 +328,81 @@ theorem pipe (w factor : Nat) :
     ∃ c, build w factor = some c ∧ Implements w factor c := by
   obtain ⟨c, installed, runs⟩ := mixed w factor
   refine ⟨machine (controller c), ?_, ⟨rfl,rfl,rfl,rfl⟩, ⟨rfl,rfl,rfl,rfl⟩, ⟨rfl,rfl,rfl,rfl⟩, rfl,
-    fun xs => ⟨_, (runs xs _).mpr rfl⟩, ?_⟩
+    fun xs => ⟨_, (runs xs _).mpr rfl⟩, ?_, ?_⟩
   · simp [build, RowPipeline.alternatives.1, installed]
   · intro xs ys states run
     have eq := (runs xs ys).mp ⟨states, run⟩
     rw [eq]
     exact ⟨(traffic factor xs).1, (traffic factor xs).2, (retirement factor xs).symm, rfl⟩
+  · intro xs ys states run n
+    rw [(runs xs ys).mp ⟨states, run⟩]
+    exact PipeRows.checked_prefix factor _ n _ ((traffic factor xs).1 n)
+
+section Records
+open Multicycle.Annotations Multicycle.ProtectedCut PipeRows
+
+/-- The front of the serial execution after k accepted-stream slots
+is the source prefix sum. A refused clear contributes an empty block. -/
+private theorem serial_total (factor : Nat) (xs : Delay.Stream (Request w)) (n k : Nat)
+    (le : k ≤ n) :
+    let s := snapshot (accepted ∘ expected factor xs) n
+    ∃ st, run (action (operand xs) factor s) (List.range k) (fun _ => 0) = some st ∧
+      st (.inl (.inl false)) = total xs k := by
+  intro s
+  induction k with
+  | zero => exact ⟨_,rfl,rfl⟩
+  | succ k ih =>
+    obtain ⟨st,ran,front⟩ := ih (by omega)
+    have lt : k < n := le
+    rw [List.range_succ,run_append,ran,Option.bind_some,total]
+    have ⟨live,name⟩ : s.live k = (clearAt xs k || (inputs xs k).isSome) ∧
+        s.method k = (if clearAt xs k then .m_clear else .m_step) := by
+      cases c : clearAt xs k <;> cases a : inputs xs k <;>
+        simp [s,snapshot,RowGate.sample,accepted,expected,trace,lt,c,a]
+    cases c : clearAt xs k with
+    | true =>
+      simp only [c,Bool.true_or,ite_true] at live name ⊢
+      obtain ⟨u,one,reset,_⟩ := clear_value (operand xs) factor name st
+      exact ⟨u,by simp [run, action, live, one], reset⟩
+    | false =>
+      simp only [c,Bool.false_or,Bool.false_eq_true,ite_false] at live name ⊢
+      cases a : inputs xs k with
+      | none => exact ⟨st,by simp [run,action,live,a], by simpa using front⟩
+      | some x =>
+        obtain ⟨u,one,_,sum,_⟩ := step_value (operand xs) factor name st
+        exact ⟨u,by simp [run,action,live,a,one], by rw [sum, front, operand, a]⟩
+
+/-- For any accepted prefix containing this step, the physical event
+record from its due cut onward equals the machine's one-clock pulse.
+This includes a simultaneous clear and any later reset. -/
+theorem result_at {c : Circuit (Option (Request w)) (Pins Nat × Bool)}
+    (built : build w factor = some c) {xs ys states}
+    (running : (RegisterMachine.binding c).Run xs ys states) {n h : Nat} (lt : h < n)
+    {x : Fin w} (input : inputs xs h = some x) {cut : CutTime}
+    (due : (⟨(h+5 : Nat),1⟩ : CutTime) ≤ cut) :
+    let calls := accepted ∘ ys
+    ∃ out, run (step (snapshot calls n) (operand xs) factor)
+      (through (inventory calls n) (operand xs) factor cut) (fun _ => 0) = some out ∧
+      (ys (h+5)).1.value = some (out (result h)) ∧
+      out (result h) = factor * (total xs h + x.val) := by
+  obtain ⟨installed,found,ok⟩ := pipe w factor
+  rw [built] at found
+  cases Option.some.inj found
+  have enclosed := ok.enclosed xs ys states running n
+  have correct := (ok.correct xs ys states running).2.2.1
+  subst ys
+  have taken : (accepted ∘ expected factor xs) h = some .m_step := by
+    have no := quiet_step (xs := xs) (t := h) (by simp [input]) h (by omega) (by omega)
+    simp [accepted,expected,trace,no,input]
+  obtain ⟨pre,before,front⟩ := serial_total factor xs n h (Nat.le_of_lt lt)
+  obtain ⟨out,ran,value⟩ := recorded factor _ n _ enclosed lt taken due before
+  rw [front,operand,input] at value
+  refine ⟨out,ran,?_,value⟩
+  change Delay.line 5 (answer factor xs) (h+5) = _
+  rw [Delay.due,answer,input,value]
+  rfl
+
+end Records
 
 def offers : Delay.Stream (Request 4)
   | 0 => some (.step 3)
