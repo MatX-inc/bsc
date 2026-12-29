@@ -4,7 +4,7 @@
 
 A compiler-generated schedcheck proof explains one physical tick at a time. This extension checks method calls across ticks and relates the resulting behavior to a scheduled circuit. A separate proof can then explain the circuit's publications as original atomic operations. The original schedcheck driver and its single-cycle theorem are unchanged.
 
-Start with [the public API](SchedcheckMulticycle.lean), [the emitted-module example](GeneratedPair.lean) and [the overlapping pipeline](Overlap.lean). The two examples answer different questions.
+Read [what the scheduler can choose](Scheduling.md) for executable searches and an end-to-end proof of [Pipe](RowSystem.lean). See [the public API](SchedcheckMulticycle.lean), [the emitted-module example](GeneratedPair.lean) and [the overlapping memory pipeline](Overlap.lean) for other uses of the same framework.
 
 ## Build and replay
 
@@ -16,7 +16,7 @@ python3 prepare.py --out multicycle-demo
 make -C multicycle-demo -j4 check
 ```
 
-Choose a new output directory each time. The prepared project is a standalone snapshot. The Makefile builds the imported Lean modules, audits the named claims and replays the compiled modules with `leanchecker`. Use `make build` to skip independent replay. `SOURCES.sha256` records the Lean sources and `SURFACE.sha256` records the reader and input schedules.
+Choose a new output directory each time. The prepared project is a standalone snapshot. The Makefile builds the imported Lean modules, audits the named claims and replays the compiled modules with `leanchecker`. The default review also checks that selected proof bodies transitively use the expected theorems, including the path from `RowSystem.pipe` to `rows_publish_atomically`. Use `make build` to skip independent replay. `SOURCES.sha256` records the Lean sources and `SURFACE.sha256` records the reader and input schedules.
 
 For an isolated clean replay run `python3 verify.py --receipt multicycle-check.json`. Use a new report filename. This command compares the full module set with the kernel replay log and verifies the source hashes after the run.
 
@@ -39,6 +39,10 @@ To try the client path using the bundled example, use `multicycle-demo/MkPair.le
 
 | Question | Interface | Result |
 |---|---|---|
+| Can these owners be ordered? | [RowOrder](lib/RowOrder.lean) and [inferOrder](NamedCalls.lean) | Find a passing permutation, test which comparisons are forced, or find a common order across observations the scheduler cannot distinguish. |
+| Can these rows be enforced with a finite window of grants? | [RowGate](lib/RowGate.lean) | Infer the least history depth for a fixed guard valuation and one chronological owner per clock, or prove that no such window suffices. |
+| Where can two private stages launch? | [SerialRecipe](lib/SerialRecipe.lean) | Fill missing offsets subject to exact requirements and gap bounds, or check an externally selected layout. |
+| Why do the rows imply atomic source values? | [RowFootprintBridge](RowFootprintBridge.lean) and [RowRefinement](RowRefinement.lean) | Combine footprint coverage, a checked placement, physical execution and an isolated source-step proof to explain a due result even with younger work in flight. |
 | Are a child's scheduled calls legal? | [PhaseSchedule](TimedCalls.lean), public rows and launch groups | `checkTimedCalls` is equivalent to native `Modular.Legal` on each tick of the supplied prefix. The supplier proves coverage of mandatory methods and phase keys. |
 | Is the complete finite launch set legal if traffic stops? | [checkDrained](Drained.lean) | Checks through the first idle clock after all phases. The theorem covers every future tick, including required calls on idle clocks. For continuing traffic use the prefix API. |
 | Do physical signals implement these groups? | `PhaseSchedule.Run`, a passing table and the generated `Modular.Built` theorem | The wires, states, readiness and assertions must match. One serial order per tick works for all skipped-value assignments and preserves the modeled task logs. |
@@ -47,6 +51,8 @@ To try the client path using the bundled example, use `multicycle-demo/MkPair.le
 | Does one accepted operation appear once at its fixed publication time? | `transfer` or `checked_prefix` plus a [certified supplier](lib/Boundary.lean) | The accepted stream, early results and done pulses agree with the contract. At publication, the retained values agree with running the original rule on the delayed accepted stream. |
 
 ## Evidence and scope
+
+**Pipe.** [RowAccumulator](RowAccumulator.lean) derives a certified child from [footprint coverage](RowFootprintExamples.lean) and a forwarding circuit. [RowPipeline](RowPipeline.lean) installs it with a private scaler. [RowAdmission](RowAdmission.lean) infers a four-clock grant history from the public rows. [RowSystem](RowSystem.lean) composes them for one optional request per clock. Every physical run agrees with a source that executes steps at +5 and clears immediately, including a step result and clear acknowledgment on the same clock.
 
 **Generated module.** The tests use MkPair's own total, copy and put annotations. They accept an intervening call, reject coincident puts and distinguish opposite orders. The theorem `GeneratedPair.compiled` consumes the emitted `MkPair.built`. Its solver hypotheses, physical run and local refinement remain explicit premises. The tests alone establish call legality, without a claim that every placement is an atomic implementation of a particular source rule.
 

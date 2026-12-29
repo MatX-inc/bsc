@@ -2,6 +2,8 @@ import Contract_Acc
 import Contract_Scale
 import Contract_Pipe
 import Contract_Pair
+import Contract_Reg
+import Contract_Ports
 import PublicInteractionCheck
 import Timing
 import GeneratedPair
@@ -42,5 +44,81 @@ theorem tight (start : Nat) : serialAt start = true ↔ start = 3 := by
   change checkSerial ⟨3,4⟩ ⟨2,2⟩ ⟨0,start,⟨5,5⟩⟩ = true ↔ start = 3
   simp [checkSerial]
   omega
+
+section OrderSearch
+open Multicycle.Annotations (Sample)
+open Multicycle.Annotations.RowOrder (infer common CommonOrder common_iff)
+
+private def two {M : Type} (a b : M) (t : Nat := 0) (shared : Bool := false) :
+    Sample Bool M String where
+  live _ := true
+  method i := if i then b else a
+  accept i := ⟨if i then t else 0, 0⟩
+  observe _ _ g := shared && g == "shared"
+
+/-- Changing a preference can reorder independent reads. Requiring
+the reverse of read-before-write rules out the schedule altogether. -/
+theorem order_choices :
+    let solve := fun (a b : Contract_Reg.Method) (req : List (Nat × Nat)) =>
+      inferOrder Contract_Reg.contract.rows [[(a,0)],[(b,0)]] (fun _ => false) req
+    solve .m_read .m_read [] = some [0,1] ∧
+    solve .m_read .m_read [(1,0)] = some [1,0] ∧
+    solve .m_write .m_read [] = some [1,0] ∧
+    solve .m_write .m_read [(0,1)] = none ∧
+    solve .m_write .m_write [] = none := by decide
+
+/-- Either mode admits both owners, but a fixed priority cannot be
+used if the scheduler cannot tell which one is reading this clock. -/
+theorem hidden_direction :
+    let a := two Contract_Reg.Method.m_read .m_write
+    let b := two Contract_Reg.Method.m_write .m_read
+    let rows := Contract_Reg.contract.rows
+    let ids := [false,true]
+    infer a rows ids id ids [] = some [false,true] ∧
+    infer b rows ids id ids [] = some [true,false] ∧
+    ¬ ∃ q, CommonOrder a rows ids id ids [] [b] q := by
+  dsimp only
+  refine ⟨by decide, by decide, ?_⟩
+  rw [← common_iff]
+  decide
+
+/-- Hidden sharing can prevent a grant. A together requirement can
+be met only when the two sites already have a common source owner. -/
+theorem guarded_orders :
+    let port := fun shared => two Contract_Ports.Method.m_later .m_now 2 shared
+    let joint := two Contract_Ports.Method.m_sampleA .m_sampleB
+    let rows := (Contract_Ports.contract 2).rows
+    let ids := [false,true]
+    common (port false) rows ids id ids [] [] = some ids ∧
+    common (port false) rows ids id ids [] [port true] = none ∧
+    infer joint rows ids id ids [] = none ∧
+    infer joint rows ids (fun _ => false) [false] [] = some [false] := by decide
+
+end OrderSearch
+
+section Admission
+open Multicycle.Annotations
+
+/-- The same signed row costs two cycles of history when the port
+is shared, and none when private. The order of the two methods matters. -/
+theorem gate_choices :
+    let solve := fun shared => RowGate.infer (Contract_Ports.contract 2).rows
+      (fun g => shared && g == "shared")
+    (solve false).map (·.depth) = some 0 ∧
+    (solve true).map (fun g =>
+      (g.depth, g.block 2 .m_later .m_now, g.block 2 .m_now .m_later)) = some (2,true,false) := by
+  decide
+
+/-- "Never grant true after false" needs persistent information, even
+though a single bit would do. No fixed window of recent grants suffices. -/
+theorem permanent_exclusion :
+    let rows : List (Interaction Bool Unit) :=
+      [{lhs := [false], rhs := [true], restrictions := [.after], lag := ⟨some 1, none⟩}]
+    ¬ ∃ g, RowGate.Exact rows (fun _ => false) false g := by
+  dsimp only
+  rw [← RowGate.infer_iff]
+  decide
+
+end Admission
 
 end Schedcheck.Multicycle.SurfaceChecks

@@ -1,4 +1,4 @@
-import Examples
+import RowOrder
 
 /-! A grouped sample lists the atomic owners in their proposed order.
     Every item names a method and its acceptance clock. The position in
@@ -43,6 +43,33 @@ theorem checkOrder_exact [DecidableEq M] (rows : List (Interaction M G))
   unfold checkOrder
   rw [check_iff _ _ _ (fun i _ => List.mem_finRange i)]
   exact ⟨fun h => h.2, fun h => ⟨List.nodup_range,h⟩⟩
+
+/-- Return a permutation of the original group indices. The given order
+breaks ties. Required edges are strict and name the original indices. -/
+def inferOrder [DecidableEq M] (rows : List (Interaction M G))
+    (groups : List (List (M × Nat))) (view : G → Bool)
+    (required : List (Nat × Nat) := []) : Option (List Nat) :=
+  RowOrder.infer (sample groups view) rows (List.finRange (table groups).length)
+    (owner groups) (List.range groups.length) required
+
+theorem inferOrder_iff [DecidableEq M] (rows : List (Interaction M G))
+    (groups : List (List (M × Nat))) (view : G → Bool) (required : List (Nat × Nat)) :
+    (inferOrder rows groups view required).isSome = true ↔
+      ∃ q, q.Perm (List.range groups.length) ∧
+        Satisfies (sample groups view) rows (owner groups) q ∧ RowOrder.Respects required q := by
+  rw [inferOrder, RowOrder.infer_iff]
+  apply exists_congr
+  intro q
+  unfold RowOrder.Admits
+  rw [check_iff _ _ _ (fun i _ => List.mem_finRange i)]
+  exact ⟨fun ⟨p, ⟨_, sat⟩, extra⟩ => ⟨p, sat, extra⟩,
+    fun ⟨p, sat, extra⟩ => ⟨p, ⟨p.nodup_iff.mpr List.nodup_range, sat⟩, extra⟩⟩
+
+theorem inferOrder_unchanged [DecidableEq M] (rows : List (Interaction M G))
+    (groups : List (List (M × Nat))) (view : G → Bool)
+    (ok : checkOrder rows groups view = true) :
+    inferOrder rows groups view = some (List.range groups.length) :=
+  RowOrder.keep_priority _ _ _ _ _ _ ok (by simp [RowOrder.Respects])
 
 section
 open Multicycle.Annotations.Examples

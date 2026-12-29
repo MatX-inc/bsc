@@ -1,6 +1,7 @@
 import PublicSchedule
 import RowAtomicity
 import RowCompleteness
+import RowComposition
 
 /-!
 Public bridge theorems connecting placement-row checks (`Satisfies`, `check`,
@@ -100,7 +101,7 @@ theorem checked_rows_publish_atomically [DecidableEq P]
     ∃ atomic, run real.method (q.filter (fun o => decide (real.publication o ≤ cut))) s = some atomic ∧
       Agree (Observed real.recordOwner (q.filter (fun o => decide (real.publication o ≤ cut)))) t atomic := by
   obtain ⟨nd, sat⟩ := (check_iff m.sample rows ids covered owner q).mp ok
-  exact m.rows_publish_atomically refl trans cover nd sat real nativePub cut s t ran
+  exact rows_publish_atomically m refl trans cover nd sat real nativePub cut s t ran
 
 /-- **Named-Calls / `PublicSchedule` Bridge Theorem.**
     Any grouped placement accepted by `checkOrder sched.rows groups view = true`
@@ -121,10 +122,11 @@ theorem checkOrder_publishes_atomically
         ((List.range groups.length).filter (fun o => decide (real.publication o ≤ cut))) s = some atomic ∧
       Agree (Observed real.recordOwner
         ((List.range groups.length).filter (fun o => decide (real.publication o ≤ cut)))) t atomic := by
-  have sat : Satisfies m.sample sched.rows (NamedCalls.owner groups) (List.range groups.length) := by
-    rw [sameSample]
-    exact (checkOrder_exact sched.rows groups view).mp ok
-  exact m.rows_publish_atomically refl trans cover List.nodup_range sat real nativePub cut s t ran
+  apply checked_rows_publish_atomically m refl trans cover
+    (List.finRange (NamedCalls.table groups).length) (fun i _ => List.mem_finRange i)
+    _ real nativePub cut s t ran
+  rw [sameSample]
+  exact ok
 
 end GeneralBridge
 
@@ -215,5 +217,115 @@ theorem canonical_rows_sound_and_complete (m : FootprintModel H M G E K V T)
    fun owner _ nd => m.canonicalRows_exact ids cut sameLive owner nd⟩
 
 end CompletenessAndSynthesis
+
+section HierarchicalComposition
+
+/-- **Disjoint-Store Composition Theorem.**
+    Two independent sound suppliers on disjoint stores compose with automatic
+    chronological trace merging and zero cross-child rows. -/
+theorem product_rows_cover_footprints
+    {H₁ H₂ M₁ M₂ G₁ G₂ E₁ E₂ K₁ K₂ V T : Type}
+    [DecidableEq M₁] [DecidableEq M₂] [DecidableEq H₁] [DecidableEq H₂] [LE T] [DecidableLE T]
+    (m₁ : FootprintModel H₁ M₁ G₁ E₁ K₁ V T)
+    (m₂ : FootprintModel H₂ M₂ G₂ E₂ K₂ V T)
+    (trans : ∀ {a b c : T}, a ≤ b → b ≤ c → a ≤ c)
+    (total : ∀ a b : T, a ≤ b ∨ b ≤ a)
+    {rows₁ : List (Interaction M₁ G₁)} {rows₂ : List (Interaction M₂ G₂)}
+    (cover₁ : m₁.RowsCoverFootprints rows₁)
+    (cover₂ : m₂.RowsCoverFootprints rows₂) :
+    (m₁.product m₂ trans total).RowsCoverFootprints (liftRowsL rows₁ ++ liftRowsR rows₂) :=
+  Multicycle.Annotations.product_rows_cover_footprints m₁ m₂ trans total cover₁ cover₂
+
+/-- Given the mapping of interfering parent events to child events,
+    lift the child's coverage proof using public rows and publication times. -/
+theorem enclose_rows_cover_footprints
+    {HP MP GP EP KP HC MC GC EC KC V T : Type}
+    [DecidableEq MP] [DecidableEq HP] [DecidableEq MC] [DecidableEq HC] [LE T]
+    (pm : FootprintModel HP MP GP EP KP V T)
+    (cm : FootprintModel HC MC GC EC KC V T)
+    (total : ∀ x y : T, x ≤ y ∨ y ≤ x)
+    {childRows : List (Interaction MC GC)} {parentRows : List (Interaction MP GP)}
+    (childCover : cm.RowsCoverFootprints childRows)
+    (body : HP → List HC)
+    (bodyLive : ∀ hp, pm.sample.live hp = true → ∀ hc ∈ body hp, cm.sample.live hc = true)
+    (bodyDisjoint : ∀ ha hb, pm.sample.live ha = true → pm.sample.live hb = true →
+      ha ≠ hb → ∀ ca ∈ body ha, ∀ cb ∈ body hb, ca ≠ cb)
+    (crossInterfere : ∀ ha hb, pm.sample.live ha = true → pm.sample.live hb = true →
+      ha ≠ hb → ∀ ea ∈ pm.callEvents ha, ∀ eb ∈ pm.callEvents hb,
+      Interferes pm.R pm.W ea eb →
+      ∃ ca ∈ body ha, ∃ cb ∈ body hb, ∃ ea' ∈ cm.callEvents ca, ∃ eb' ∈ cm.callEvents cb,
+        Interferes cm.R cm.W ea' eb' ∧
+        pm.stamp ea = cm.stamp ea' ∧ pm.stamp eb = cm.stamp eb' ∧
+        (pm.jointOrder ea eb ↔ cm.jointOrder ea' eb') ∧
+        (pm.jointOrder eb ea ↔ cm.jointOrder eb' ea'))
+    (rowTransport : ∀ ha hb, pm.sample.live ha = true → pm.sample.live hb = true →
+      ha ≠ hb → ∀ ca ∈ body ha, ∀ cb ∈ body hb, ∀ p : Position,
+      ImpliesForbid cm.sample childRows ca cb p → ImpliesForbid pm.sample parentRows ha hb p)
+    (pubVisibility : ∀ ha hb, pm.sample.live ha = true → pm.sample.live hb = true →
+      ha ≠ hb → ∀ ca ∈ body ha, ∀ cb ∈ body hb,
+      ImpliesForbid cm.sample childRows ca cb .reverse →
+      ImpliesForbid pm.sample parentRows ha hb .forward ∨
+        pm.callPublish ha ≤ pm.callPublish hb) :
+    pm.RowsCoverFootprints parentRows :=
+  Multicycle.Annotations.enclose_rows_cover_footprints pm cm total childCover body bodyLive
+    bodyDisjoint crossInterfere rowTransport pubVisibility
+
+/-- Lift coverage from two independent children. Private handoff state
+    is allowed when interference between calls is accounted for by the
+    children, as required by `crossInterfere`. -/
+theorem enclose_two_children_rows_cover
+    {HP MP GP EP KP H₁ M₁ G₁ E₁ K₁ H₂ M₂ G₂ E₂ K₂ V T : Type}
+    [DecidableEq MP] [DecidableEq HP]
+    [DecidableEq M₁] [DecidableEq H₁] [DecidableEq M₂] [DecidableEq H₂] [LE T]
+    (pm : FootprintModel HP MP GP EP KP V T)
+    (m₁ : FootprintModel H₁ M₁ G₁ E₁ K₁ V T)
+    (m₂ : FootprintModel H₂ M₂ G₂ E₂ K₂ V T)
+    (total : ∀ x y : T, x ≤ y ∨ y ≤ x)
+    {rows₁ : List (Interaction M₁ G₁)} {rows₂ : List (Interaction M₂ G₂)}
+    {parentRows : List (Interaction MP GP)}
+    (cover₁ : m₁.RowsCoverFootprints rows₁)
+    (cover₂ : m₂.RowsCoverFootprints rows₂)
+    (body₁ : HP → List H₁) (body₂ : HP → List H₂)
+    (bodyLive₁ : ∀ hp, pm.sample.live hp = true → ∀ c ∈ body₁ hp, m₁.sample.live c = true)
+    (bodyLive₂ : ∀ hp, pm.sample.live hp = true → ∀ c ∈ body₂ hp, m₂.sample.live c = true)
+    (bodyDisjoint₁ : ∀ ha hb, pm.sample.live ha = true → pm.sample.live hb = true →
+      ha ≠ hb → ∀ ca ∈ body₁ ha, ∀ cb ∈ body₁ hb, ca ≠ cb)
+    (bodyDisjoint₂ : ∀ ha hb, pm.sample.live ha = true → pm.sample.live hb = true →
+      ha ≠ hb → ∀ ca ∈ body₂ ha, ∀ cb ∈ body₂ hb, ca ≠ cb)
+    (crossInterfere : ∀ ha hb, pm.sample.live ha = true → pm.sample.live hb = true →
+      ha ≠ hb → ∀ ea ∈ pm.callEvents ha, ∀ eb ∈ pm.callEvents hb,
+      Interferes pm.R pm.W ea eb →
+      (∃ ca ∈ body₁ ha, ∃ cb ∈ body₁ hb, ∃ ea' ∈ m₁.callEvents ca, ∃ eb' ∈ m₁.callEvents cb,
+        Interferes m₁.R m₁.W ea' eb' ∧
+        pm.stamp ea = m₁.stamp ea' ∧ pm.stamp eb = m₁.stamp eb' ∧
+        (pm.jointOrder ea eb ↔ m₁.jointOrder ea' eb') ∧
+        (pm.jointOrder eb ea ↔ m₁.jointOrder eb' ea')) ∨
+      (∃ ca ∈ body₂ ha, ∃ cb ∈ body₂ hb, ∃ ea' ∈ m₂.callEvents ca, ∃ eb' ∈ m₂.callEvents cb,
+        Interferes m₂.R m₂.W ea' eb' ∧
+        pm.stamp ea = m₂.stamp ea' ∧ pm.stamp eb = m₂.stamp eb' ∧
+        (pm.jointOrder ea eb ↔ m₂.jointOrder ea' eb') ∧
+        (pm.jointOrder eb ea ↔ m₂.jointOrder eb' ea')))
+    (rowTransport₁ : ∀ ha hb, pm.sample.live ha = true → pm.sample.live hb = true →
+      ha ≠ hb → ∀ ca ∈ body₁ ha, ∀ cb ∈ body₁ hb, ∀ p : Position,
+      ImpliesForbid m₁.sample rows₁ ca cb p → ImpliesForbid pm.sample parentRows ha hb p)
+    (rowTransport₂ : ∀ ha hb, pm.sample.live ha = true → pm.sample.live hb = true →
+      ha ≠ hb → ∀ ca ∈ body₂ ha, ∀ cb ∈ body₂ hb, ∀ p : Position,
+      ImpliesForbid m₂.sample rows₂ ca cb p → ImpliesForbid pm.sample parentRows ha hb p)
+    (pubVisibility₁ : ∀ ha hb, pm.sample.live ha = true → pm.sample.live hb = true →
+      ha ≠ hb → ∀ ca ∈ body₁ ha, ∀ cb ∈ body₁ hb,
+      ImpliesForbid m₁.sample rows₁ ca cb .reverse →
+      ImpliesForbid pm.sample parentRows ha hb .forward ∨
+        pm.callPublish ha ≤ pm.callPublish hb)
+    (pubVisibility₂ : ∀ ha hb, pm.sample.live ha = true → pm.sample.live hb = true →
+      ha ≠ hb → ∀ ca ∈ body₂ ha, ∀ cb ∈ body₂ hb,
+      ImpliesForbid m₂.sample rows₂ ca cb .reverse →
+      ImpliesForbid pm.sample parentRows ha hb .forward ∨
+        pm.callPublish ha ≤ pm.callPublish hb) :
+    pm.RowsCoverFootprints parentRows :=
+  Multicycle.Annotations.encloseTwoChildren_rows_cover_footprints pm m₁ m₂ total cover₁ cover₂
+    body₁ body₂ bodyLive₁ bodyLive₂ bodyDisjoint₁ bodyDisjoint₂ crossInterfere
+    rowTransport₁ rowTransport₂ pubVisibility₁ pubVisibility₂
+
+end HierarchicalComposition
 
 end Schedcheck.Multicycle

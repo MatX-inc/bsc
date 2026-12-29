@@ -82,7 +82,7 @@ recipe Pipe.step
 end
 ```
 
-The recipe leaves unrelated choices open. A parent still owes admission for b, protection against interference, valid data and a causal path at +3. It exports only the public Pipe contract. The extension checks the cycle arithmetic of this example and accepts selected placements through the Lean API. The text reader rejects recipes and other unsupported clauses.
+The recipe leaves unrelated choices open. A parent still owes admission for b, protection against interference, valid data and a causal path at +3. It exports only the public Pipe contract. The [scheduler guide](Scheduling.md) shows how the Lean API infers both launches from the +5 requirement, derives the clear policy from the rows and proves the resulting circuit implements the atomic operations. The text reader rejects recipes and other unsupported clauses.
 
 ## What runs today
 

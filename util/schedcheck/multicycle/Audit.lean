@@ -27,6 +27,31 @@ elab "#audit_claim " claim:ident : command => do
   checkProof name
   logInfo m!"Audited claim {name}"
 
+/-- Follow bodies in the extension, including private helpers and
+definitions carrying correctness proofs. Imports and declaration types
+alone do not count as a use. -/
+private partial def usesTheorem (env : Environment) (target name : Name) :
+    StateM NameSet Bool := do
+  if (← get).contains name then return false
+  modify (·.insert name)
+  let some info := env.checked.get.find? name | return false
+  let some body := info.value? true | return false
+  for dep in body.getUsedConstants do
+    if dep == target then return true
+    let user := privateToUserName dep
+    if Name.isPrefixOf `Multicycle user || Name.isPrefixOf `Schedcheck.Multicycle user then
+      if ← usesTheorem env target dep then return true
+  return false
+
+elab "#audit_uses " claim:ident " => " target:ident : command => do
+  let env ← getEnv
+  for name in [claim.getId, target.getId] do
+    let some (.thmInfo _) := env.find? name | throwError "{name} is not a theorem"
+  let (found, _) := (usesTheorem env target.getId claim.getId).run {}
+  unless found do
+    throwError "{claim.getId} does not depend on {target.getId}"
+  logInfo m!"Audited dependency {claim.getId} => {target.getId}"
+
 /-- A client cannot substitute a similarly named imported theorem. -/
 elab "#audit_client " claim:ident " in " source:ident : command => do
   let env ← getEnv

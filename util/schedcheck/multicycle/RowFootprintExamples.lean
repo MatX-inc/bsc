@@ -8,9 +8,10 @@ atomicity bridge:
 
 1. `Reg` (`examples/Reg.sched`): proves universally across all samples that
    `Contract_Reg.contract.rows` covers the register's read/write footprints and
-   Bluespec pre-state read semantics, so every satisfying placement (including
-   joint `[read@0 write@0]` and multi-cycle `[read@0 write@1]`) publishes
-   atomically at every cut. Also proves that dropping `write separate read @1..*`
+   Bluespec pre-state read semantics. A satisfying realization with native
+   publication can include joint `[read@0 write@0]`. A joint owner spanning
+   different native cuts needs the enclosing publication argument below.
+   Also proves that dropping `write separate read @1..*`
    admits `[write@0 read@1]` and genuinely breaks atomic publication.
 2. `Acc` (`examples/Acc.sched`): multi-event pipelined accumulator (`mac` with
    forwarded update at `+0` and writeback at `+4`, `clear` writing both cells

@@ -31,6 +31,7 @@ def collect(args):
         paths["Multicycle." + path.stem] = path
 
     roots = ["SchedcheckMulticycle", "Audit"]
+    dependencies = []
     data = {}
     reader = (HERE / "surface.py").read_bytes()
     compile_text = runpy.run_path(str(HERE / "surface.py"))["compile_text"]
@@ -49,7 +50,8 @@ def collect(args):
     if args.proof:
         if not args.claim or not all(NAME.fullmatch(n) for n in args.claim.split(".")):
             raise ValueError("Pass --claim with the qualified name of the theorem to audit")
-        for example in ("GeneratedPair", "TimedCallsTest", "Overlap", "RowFootprintExamples"):
+        for example in ("GeneratedPair", "TimedCallsTest", "Overlap", "RowFootprintExamples",
+                        "RowAccumulator", "RowPipeline", "RowAdmission", "RowSystem"):
             paths.pop(example, None)
         for path in [*args.generated, args.proof]:
             if path.suffix != ".lean" or not NAME.fullmatch(path.stem):
@@ -69,13 +71,28 @@ def collect(args):
                    "rows_publish_atomically_physical", "checked_rows_publish_atomically",
                    "checkOrder_publishes_atomically", "rows_source_atomicity",
                    "opaque_rows_publish_atomically",
-                   "rows_cover_iff_supported", "canonical_rows_sound_and_complete")]
+                   "rows_cover_iff_supported", "canonical_rows_sound_and_complete",
+                   "product_rows_cover_footprints", "enclose_rows_cover_footprints",
+                   "enclose_two_children_rows_cover", "checked_row_result", "common_order_atomicity",
+                   "inferOrder_iff", "inferOrder_unchanged")]
+        claims.extend("Multicycle.Annotations.RowOrder." + n for n in
+                      ("infer_sound", "infer_iff", "keep_priority", "can_precede_iff", "forced_iff",
+                       "common_sound", "common_iff"))
+        claims.extend("Multicycle.ValueFlow.Composition.SerialRecipe." + n for n in
+                      ("check_iff", "infer_sound", "infer_iff"))
+        claims.extend("Multicycle.Annotations.RowGate." + n for n in ("infer_sound", "infer_iff"))
+        dependencies.extend([("rows_publish_atomically", "Multicycle.ProtectedCut.constraints_establish_atomicity"),
+                             ("checked_row_result", "rows_publish_atomically"),
+                             ("common_order_atomicity", "rows_publish_atomically")])
         if examples:
             data["MkPair"] = (ROOT / GENERATED).read_bytes()
-            roots.extend(["GeneratedPair", "TimedCallsTest", "Overlap", "SurfaceChecks", "RowFootprintExamples"])
+            roots.extend(["GeneratedPair", "TimedCallsTest", "Overlap", "SurfaceChecks", "RowSystem"])
             claims.extend("Schedcheck.Multicycle." + n for n in
                           ("GeneratedPair.compiled", "Overlap.overlap", "Overlap.backpressure",
                            "SurfaceChecks.emitted_pairs", "SurfaceChecks.tight",
+                           "SurfaceChecks.order_choices", "SurfaceChecks.hidden_direction",
+                           "SurfaceChecks.guarded_orders", "SurfaceChecks.gate_choices",
+                           "SurfaceChecks.permanent_exclusion",
                            "RowFootprintExamples.reg_rows_cover_footprints",
                            "RowFootprintExamples.reg_any_placement_publishes_atomically",
                            "RowFootprintExamples.reg_missing_separate_breaks_atomicity",
@@ -83,7 +100,37 @@ def collect(args):
                            "RowFootprintExamples.acc_any_placement_publishes_atomically",
                            "RowFootprintExamples.opaque_supplier_publishes_atomically",
                            "RowFootprintExamples.enclosing_delayed_publishes_atomically",
-                           "RowFootprintExamples.enclosing_visibility_violation_breaks_atomicity"))
+                           "RowFootprintExamples.enclosing_visibility_violation_breaks_atomicity",
+                           "RowAccumulator.checked", "RowAccumulator.atomic", "RowAccumulator.writeback_value",
+                           "RowPipeline.scale_rows", "RowPipeline.offsets", "RowPipeline.alternatives",
+                           "RowPipeline.scheduled",
+                           "RowPipeline.synthesized_iff", "RowPipeline.step",
+                           "RowPipeline.child_order_iff", "RowPipeline.allows_clear_iff",
+                           "RowPipeline.with_clear_iff", "RowPipeline.clear_at_five", "RowPipeline.delayed_clear",
+                           "RowAdmission.inferred", "RowAdmission.legal_iff", "RowAdmission.depth_minimal",
+                           "RowAdmission.grants", "RowSystem.route_correct", "RowSystem.traffic",
+                           "RowSystem.retirement", "RowSystem.mixed", "RowSystem.pipe", "RowSystem.retry"))
+            dependencies.extend([
+                ("RowAccumulator.atomic", "RowFootprintExamples.acc_rows_cover_footprints"),
+                ("RowAccumulator.atomic", "checked_row_result"),
+                ("RowAccumulator.writeback_value", "RowAccumulator.atomic"),
+                ("RowPipeline.scheduled", "checked_schedule"),
+                ("RowPipeline.scheduled", "RowAccumulator.atomic"),
+                ("RowPipeline.synthesized_iff", "checked_target"),
+                ("RowPipeline.synthesized_iff", "RowAccumulator.atomic"),
+                ("RowPipeline.step", "rows_publish_atomically"),
+                ("RowAdmission.grants", "RowAdmission.legal_iff"),
+                ("RowAdmission.legal_iff", "Multicycle.Annotations.RowGate.infer_sound"),
+                ("RowSystem.mixed", "RowAdmission.grants"),
+                ("RowSystem.mixed", "RowPipeline.scheduled"),
+                ("RowSystem.mixed", "RowSystem.retirement"),
+                ("RowSystem.mixed", "rows_publish_atomically"),
+                ("RowSystem.pipe", "RowSystem.mixed"),
+                ("RowSystem.pipe", "RowSystem.traffic"),
+                ("RowSystem.pipe", "RowPipeline.scale_rows"),
+                ("RowSystem.pipe", "rows_publish_atomically"),
+                ("RowSystem.retry", "RowSystem.pipe"),
+            ])
 
     review = [f"import {name}" for name in roots]
     review.extend(["#audit_multicycle", "#audit_schedcheck_extension"])
@@ -91,6 +138,10 @@ def collect(args):
         review.append(f"#audit_client {args.claim} in {args.proof.stem}")
     else:
         review.extend(f"#audit_claim {name}" for name in claims)
+        for claim, target in dependencies:
+            if not target.startswith("Multicycle."):
+                target = "Schedcheck.Multicycle." + target
+            review.append(f"#audit_uses Schedcheck.Multicycle.{claim} => {target}")
     data["Review"] = ("\n".join(review) + "\n").encode()
     graph = {}
 
@@ -170,8 +221,9 @@ def write_project(out, data, graph, documents):
         destination = out / "guide-examples" / source.name
         destination.parent.mkdir(exist_ok=True)
         destination.write_bytes(source.read_bytes())
-    guide = (HERE / "Language.md").read_text()
-    (out / "Language.md").write_text(guide.replace("examples/", "guide-examples/"))
+    for name in ("Language.md", "Scheduling.md"):
+        guide = (HERE / name).read_text()
+        (out / name).write_text(guide.replace("examples/", "guide-examples/"))
 
 
 def main():
