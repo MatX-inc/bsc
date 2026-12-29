@@ -471,3 +471,17 @@ if { [do_internal_checks] } {
     string_does_not_occur [make_dumpbo_output_name FrontEndChainA.btp] "S0080"
     string_does_not_occur [make_dumpbo_output_name FrontEndChainA.btp] "T0160"
 }
+
+# A package without source can bring the .bi of a package into a -u run
+# before the run compiles that package.  FrontEndNoSrcQ, which has no
+# source here, imports FrontEndNoSrcP, whose source has changed since.
+# The passes that follow the pass of FrontEndNoSrcP read its new .bi,
+# and the package that was compiled with the old one is reported
+copy FrontEndNoSrcP.bs.one FrontEndNoSrcP.bs
+copy FrontEndNoSrcQ.bs.src FrontEndNoSrcQ.bs
+front_end_pass FrontEndNoSrcQ.bs -signature-only
+erase FrontEndNoSrcQ.bs
+after 1000
+copy FrontEndNoSrcP.bs.two FrontEndNoSrcP.bs
+front_end_fail FrontEndNoSrcTop.bs -signature-only
+find_n_strings [make_bsc_output_name FrontEndNoSrcTop.bs] "(S0027)" 1
