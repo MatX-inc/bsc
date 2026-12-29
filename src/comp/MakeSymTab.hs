@@ -1173,7 +1173,7 @@ genBss vs fds = [ map (`elem` rs) vs | (_, rs) <- fds ]
 -- Variable positions in the instance key become Free in the probe query
 -- so cross-branch overlaps are correctly found.  j > i avoids self-comparison
 -- and processes each unordered pair only once, in the canonical (low, high)
--- direction that the memo table (see getCls) stores.
+-- direction that the memo table (see classInstIndex) stores.
 overlapErrors :: (Int -> Int -> Either EMsg (Maybe Ordering)) ->
                  [(Int, QInst, Inst)] -> PredTrie (Int, QInst, Inst) -> [EMsg]
 overlapErrors pairCmp tagged trie = nub errs

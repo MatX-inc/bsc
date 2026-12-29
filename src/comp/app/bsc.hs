@@ -442,12 +442,12 @@ compilePackage
     -- Generate a global symbol table
     --
     -- Later stages will introduce new symbols that will need to be added
-    -- to the symbol table.  Rather than worry about properly inserting
-    -- the new symbols, we just build the symbol table fresh each time.
-    -- So this is the first of several times that the table is built.
-    -- We can't delay the building of the table until after all symbols
-    -- are known, because these next stages need a table of the current
-    -- symbols.
+    -- to the symbol table.  We can't delay the building of the table
+    -- until after all symbols are known, because these next stages need
+    -- a table of the current symbols.  So this is the first of several
+    -- tables: the ones after GenWrap, Deriving and CtxReduce extend this
+    -- one's base (its imported layer).  -rebuild-symtab builds every
+    -- table fresh, for comparison.
     --
     start flags DFsyminitial
     (symt00, symBase) <-
@@ -474,7 +474,7 @@ compilePackage
     (mwrp, gens) <- genWrap errh flags (genName flags) generating mfwrp symt0
     t <- dump errh flags t DFgenwrap dumpnames mwrp
 
-    -- Rebuild the symbol table because GenWrap added new types
+    -- Extend the symbol table because GenWrap added new types
     -- and typeclass instances for those types
     start flags DFsympostgenwrap
     symt1 <- mkSymTabNext mwrp
@@ -488,7 +488,7 @@ compilePackage
     mder <- derive errh flags symt1 mfawrp
     t <- dump errh flags t DFderiving dumpnames mder
 
-    -- Rebuild the symbol table because Deriving added new instances
+    -- Extend the symbol table because Deriving added new instances
     start flags DFsympostderiving
     symt11 <- mkSymTabNext mder
     t <- dump errh flags t DFsympostderiving dumpnames symt11
@@ -503,8 +503,9 @@ compilePackage
         cCtxReduceIO errh flags symt11 (warnRedundantProvisos flags) mder
     t <- dump errh flags t DFctxreduce dumpnames mctx
 
-    -- Rebuild the symbol table because CtxReduce has possibly changed
-    -- the types of top-level definitions
+    -- Extend the symbol table because CtxReduce has possibly changed
+    -- the types of top-level definitions and the heads and contexts of
+    -- local instances.
     start flags DFsympostctxreduce
     symt <- mkSymTabNext mctx
     t <- dump errh flags t DFsympostctxreduce dumpnames symt
