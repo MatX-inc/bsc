@@ -2,6 +2,7 @@
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE ImplicitParams #-}
 {-# LANGUAGE PatternSynonyms #-}
+{-# LANGUAGE BangPatterns #-}
 module IExpandUtils(
         HPred, PExpr(..), pExprToHExpr, predToIExpr, pConj, pConjs,
         pAtom, pIf, pSel, normPConj,
@@ -554,14 +555,6 @@ instance MonadIO G where
       return (a, s)
   {-# INLINE liftIO #-}
 
-instance St.MonadState GS G where
-  state f = G (return . f)
-  {-# INLINE state #-}
-  get = St.state (\ s -> (s, s))
-  {-# INLINE get #-}
-  put s = St.state (\ _ -> ((), s))
-  {-# INLINE put #-}
-
 -- G's state: the counters, which are reached without forcing GState, and
 -- GState, which get, gets, put and modify read and replace without
 -- forcing it.
@@ -1026,9 +1019,12 @@ step i | doProfile = do
            countStep i s
        | otherwise = get >>= countStep i
 
+-- The bang forces the state on every step, so pending lazy put and modify
+-- updates are evaluated at the next step and cannot pile up across steps.
+-- With -trace-profile, step itself makes one such update per step.
 {-# INLINE countStep #-}
 countStep :: Id -> GState -> G ()
-countStep i s = do
+countStep i !s = do
   refs <- getRefs
   c <- liftIO (readIORef (stepNo refs))
   liftIO (writeIORef (stepNo refs) $! c + 1)
@@ -2964,7 +2960,7 @@ getNewRuleSuffix = readCounter newRuleSuffix
 updNewRuleSuffix :: Integer -> G ()
 updNewRuleSuffix suf = do
   refs <- getRefs
-  liftIO (writeIORef (newRuleSuffix refs) suf)
+  liftIO (writeIORef (newRuleSuffix refs) $! suf)
 
 -----------------------------------------------------------------------------
 
