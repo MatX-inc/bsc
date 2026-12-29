@@ -76,8 +76,8 @@ class Rule:
         return None
 
 
-def compile_text(text, label="<input>", explain=False):
-    """Return an auditable Lean module. Unknown clauses fail closed."""
+def parse_schedule(text, label="<input>"):
+    """Parse public rows once for specialization and Lean generation."""
     methods, rules, probes = {}, [], []
     clock_param = False
     title = param = branch = None
@@ -152,6 +152,12 @@ def compile_text(text, label="<input>", explain=False):
         except ValueError as err:
             raise ValueError(f"{label}:{number}: {err}") from err
     need(phase == "tests", f"{label}: missing schedule or end")
+    return title, param, methods, rules, probes, clock_param
+
+
+def compile_text(text, label="<input>", explain=False):
+    """Return an auditable Lean module. Unknown clauses fail closed."""
+    title, param, methods, rules, probes, clock_param = parse_schedule(text, label)
     name = "Contract_" + title
     binder, arg = (" (d : Nat)", " d") if param else ("", "")
     cb, ca = (binder, arg) if clock_param else ("", "")

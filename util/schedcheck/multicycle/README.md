@@ -39,6 +39,7 @@ To try the client path using the bundled example, use `multicycle-demo/MkPair.le
 
 | Question | Interface | Result |
 |---|---|---|
+| Can two instances of one FIFO family meet a caller's service and path requirements? | [Two-pass specialization](Family.md) | Discover calls with Bluetcl, infer coherent per-instance choices, build the selected Bluespec and check its RTL or explain a finite conflict. |
 | Which issue and publication clocks are forced? | [TimingProgram](TimingInference.lean) and the [publication solver](lib/PublicationSolver.lean) | Check candidate placements against native traffic and order requirements, derive a least publication vector for each, and test which clocks can vary. [Run the MkPair inference pass](Scheduling.md#run-the-inference-pass). |
 | How often can one method start? | [Initiation](lib/Initiation.lean), [PeriodicInitiation](lib/PeriodicInitiation.lean) and [NativeInitiation](NativeInitiation.lean) | Infer the least positive state spacing, explain shorter failures and choose the fastest placement that also meets native and resource constraints. [Run the II search](Scheduling.md#infer-the-minimum-initiation-interval). |
 | Can timed accesses determine the whole row table? | [Horizon](lib/Horizon.lean), [HorizonInventory](lib/HorizonInventory.lean) and [HorizonRows](lib/HorizonRows.lean) | Bound fixed event and publication offsets, sample all signed lags in the window and derive the two tails. [Print the generated Acc and MkPair rows](Scheduling.md#print-the-generated-rows). |

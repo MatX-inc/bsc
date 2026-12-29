@@ -55,7 +55,7 @@ def collect(args):
                         "TimedCallsTest", "Overlap", "RowFootprintExamples",
                         "AccRows", "PipeRows", "PipeFootprints", "PipePrefix",
                         "RowAccumulator", "RowPipeline", "RowAdmission", "RowSystem", "SharedSchedule",
-                        "SharedArbiter", "SharedScale"):
+                        "SharedArbiter", "SharedScale", "ExchangeRows"):
             paths.pop(example, None)
         for path in [*args.generated, args.proof]:
             if path.suffix != ".lean" or not NAME.fullmatch(path.stem):
@@ -143,7 +143,23 @@ def collect(args):
         if examples:
             data["MkPair"] = (ROOT / GENERATED).read_bytes()
             roots.extend(["GeneratedPair", "PairInferred", "TimingChecks", "TimedCallsTest", "Overlap",
-                          "SurfaceChecks", "RowSystem", "SharedScale", "InitiationChecks"])
+                          "SurfaceChecks", "RowSystem", "SharedScale", "InitiationChecks",
+                          "ExchangeRows"])
+            claims.extend("Schedcheck.Multicycle.Exchange." + n for n in
+                          ("remaining_eq", "supports_iff", "legal_iff", "domain_iff",
+                           "solutions_iff", "impossible_iff", "coherent", "rows_iff", "selected_rows",
+                           "published", "prime", "transfer", "serves", "serial", "compose",
+                           "specialize", "first_offer", "grants_iff", "rows_do_not_determine_grants",
+                           "replacement", "build"))
+            dependencies.extend(("Exchange.build", name) for name in
+                                ("Exchange.solutions_iff", "Exchange.supports_iff",
+                                 "Exchange.rows_iff", "checkOrder_exact", "Exchange.prime",
+                                 "Exchange.transfer", "Exchange.published", "Exchange.serial",
+                                 "Exchange.serves"))
+            dependencies.append(("Exchange.replacement", "Exchange.specialize"))
+            dependencies.extend(("Exchange.grants_iff", name) for name in
+                                ("Exchange.first_offer", "Exchange.specialize", "Exchange.serves"))
+            dependencies.append(("Exchange.rows_do_not_determine_grants", "Exchange.first_offer"))
             claims.extend("Schedcheck.Multicycle.TimingChecks." + n for n in
                           ("cross_method", "strict", "phases", "table_forces", "inverted", "chain",
                            "diagnostic_limit", "unsupported_rows"))
