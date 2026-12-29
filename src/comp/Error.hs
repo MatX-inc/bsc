@@ -425,8 +425,10 @@ reportSuppressionWarning ref = do
   state <- readErrorState ref
   case (getSuppressionWarning state) of
     [] -> return ()
-    ws -> do recordDiagnostics ref swarning emptyContext ws
-             hPutStr stderr (showWarningList ws)
+    -- the summary counts a whole run and is printed when the run ends,
+    -- after the last package's diagnostics were taken, so it is not
+    -- recorded with them
+    ws -> do hPutStr stderr (showWarningList ws)
              -- clear the list of warnings
              -- so that a later caller won't re-report them
              let new_state = state { suppressedCount = 0 }
