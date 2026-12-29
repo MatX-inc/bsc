@@ -15,6 +15,11 @@ OBJS = $(addprefix $(BUILDDIR)/,$(addsuffix .bo,$(basename $(SRCS))))
 .PHONY: build
 build: $(OBJS)
 
+# A .bo without its .bi is built again
+$(foreach o,$(OBJS),$(if $(wildcard $(o:.bo=.bi)),,$(eval $(o): FORCE)))
+.PHONY: FORCE
+FORCE:
+
 # Make sure to build the directory before trying to build the objects
 # but don't force recompile based on the timestamp of the directory
 $(OBJS): | $(BUILDDIR)
@@ -24,23 +29,25 @@ $(BUILDDIR):
 
 # To avoid recursive importing,
 # don't auto-include the Prelude when compiling the Prelude
+# In every recipe the .bo, which is the target, is written last: a recipe
+# that stops early leaves no target, so the next run starts it again
 $(BUILDDIR)/Prelude.bo:     Prelude.bs ${BSC}
-	${BSC} ${BSCFLAGS} -no-use-prelude Prelude.bs
 	${BSC} ${BSCFLAGS} -no-use-prelude -signature-only Prelude.bs
+	${BSC} ${BSCFLAGS} -no-use-prelude Prelude.bs
 
 $(BUILDDIR)/PreludeBSV.bo:  PreludeBSV.bsv ${BSC}
-	${BSC} ${BSCFLAGS} -no-use-prelude PreludeBSV.bsv
 	${BSC} ${BSCFLAGS} -no-use-prelude -signature-only PreludeBSV.bsv
+	${BSC} ${BSCFLAGS} -no-use-prelude PreludeBSV.bsv
 
 # .bs.bo:
 $(BUILDDIR)/%.bo: %.bs
-	${BSC} ${BSCFLAGS} $<
 	${BSC} ${BSCFLAGS} -signature-only $<
+	${BSC} ${BSCFLAGS} $<
 
 # .bsv.bo:
 $(BUILDDIR)/%.bo: %.bsv
-	${BSC} ${BSCFLAGS} $<
 	${BSC} ${BSCFLAGS} -signature-only $<
+	${BSC} ${BSCFLAGS} $<
 
 .PHONY: clean full_clean
 clean full_clean:

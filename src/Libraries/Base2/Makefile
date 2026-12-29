@@ -14,18 +14,24 @@ OBJS = $(addprefix $(BUILDDIR)/,$(addsuffix .bo,$(basename $(SRCS))))
 .PHONY: build
 build: $(BUILDDIR) $(OBJS)
 
+# A .bo without its .bi is built again
+$(foreach o,$(OBJS),$(if $(wildcard $(o:.bo=.bi)),,$(eval $(o): FORCE)))
+.PHONY: FORCE
+FORCE:
+
 $(BUILDDIR):
 	mkdir -p $@
 
+# The .bo, which is the target, is written last (see Base1)
 # .bs.bo:
 $(BUILDDIR)/%.bo: %.bs
-	${BSC} ${BSCFLAGS} $<
 	${BSC} ${BSCFLAGS} -signature-only $<
+	${BSC} ${BSCFLAGS} $<
 
 # .bsv.bo:
 $(BUILDDIR)/%.bo: %.bsv
-	${BSC} ${BSCFLAGS} $<
 	${BSC} ${BSCFLAGS} -signature-only $<
+	${BSC} ${BSCFLAGS} $<
 
 .PHONY: clean full_clean
 clean full_clean:

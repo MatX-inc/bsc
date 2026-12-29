@@ -43,9 +43,11 @@ bloogle: build
 	install -d $(BLOOGLEDIR)
 	$(BO2BLOOGLE) bluespec $(BUILDDIR)/*.bo > $(BLOOGLEDIR)/bluespec.txt
 
+# A library's .bup is not installed: nothing reads it (the check of a
+# .bup takes a library's signature from its .bi)
 install: build bloogle tconcheck
 	install -d $(INSTALLDIR)
-	install -m644 $(BUILDDIR)/* $(INSTALLDIR)
+	install -m644 $(filter-out %.bup,$(wildcard $(BUILDDIR)/*)) $(INSTALLDIR)
 
 TAGS: $(SRCS)
 	$(TOP)/util/scripts/btags $+
