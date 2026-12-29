@@ -23,9 +23,7 @@ module SimPackage(
                   findInstMod,
 
                   getSimPackageInputs,
-                  getPortInfo,
-
-                  exclRulesDBToDisjRulesDB
+                  getPortInfo
                  ) where
 
 #if defined(__GLASGOW_HASKELL__) && (__GLASGOW_HASKELL__ >= 804)
@@ -401,14 +399,5 @@ getPortInfo pps aif =
     in case vfi of
          (Method {}) -> Just (name, (en, ins, ret, isAction, rules))
          otherwise   -> Nothing
-
--- -----
-
-exclRulesDBToDisjRulesDB :: ExclusiveRulesDB -> DisjointRulesDB
-exclRulesDBToDisjRulesDB (ExclusiveRulesDB emap) =
-    let e_edges = M.toList emap
-        convEdge (r,(ds,es)) = (r, ds)
-        d_edges = map convEdge e_edges
-    in  M.fromList d_edges
 
 -- -----
