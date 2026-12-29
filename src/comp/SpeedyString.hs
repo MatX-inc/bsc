@@ -29,7 +29,8 @@ import qualified Data.Generics as Generic
 data SString = SString !Int -- unique id
    deriving (Generic.Data, Generic.Typeable)
 
--- The string's id, in [0, internCount): equal ids are equal strings.
+-- The string's id, in [0, number of interned strings): equal ids are
+-- equal strings.
 sstringId :: SString -> Int
 sstringId (SString i) = i
 
