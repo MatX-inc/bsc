@@ -102,12 +102,18 @@ checkDisjointExpr (DTS_STP m stp_state) e1 e2 = do
 checkDisjointExprWithCtx ::
     DisjointTestState -> AExpr -> AExpr -> AExpr -> AExpr ->
     IO (Maybe Bool, DisjointTestState)
-checkDisjointExprWithCtx dts ctx1 ctx2 e1 e2 = do
-    (res, dts') <- checkDisjointExpr dts e1 e2
-    case res of
-      Just True -> return (res, dts')
-      _ | isTrue ctx1 && isTrue ctx2 -> return (res, dts')
-      _ -> checkDisjointExprCtx dts' ctx1 ctx2 e1 e2
+checkDisjointExprWithCtx dts ctx1 ctx2 e1 e2
+    -- With at most one term on each side, ask the pair check: it shares the
+    -- memo of the rule-level tests.
+    | isTrue e1 && isTrue e2 = checkDisjointExpr dts ctx1 ctx2
+    | otherwise = do
+        (res, dts') <- checkDisjointExpr dts e1 e2
+        case res of
+          Just True -> return (res, dts')
+          _ | isTrue ctx1 && isTrue ctx2 -> return (res, dts')
+            | isTrue ctx1 && isTrue e2 -> checkDisjointExpr dts' e1 ctx2
+            | isTrue e1 && isTrue ctx2 -> checkDisjointExpr dts' ctx1 e2
+            | otherwise -> checkDisjointExprCtx dts' ctx1 ctx2 e1 e2
 
 checkDisjointExprCtx :: DisjointTestState -> AExpr -> AExpr ->
                         AExpr -> AExpr ->
