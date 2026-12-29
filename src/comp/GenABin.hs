@@ -368,26 +368,26 @@ instance Bin AIFace where
 -- Bin AScheduleInfo
 
 instance Bin AScheduleInfo where
-    writeBytes (AScheduleInfo ws mumap rumap rat erdb sorder sch sgraph rrdb vsi) =
+    writeBytes (AScheduleInfo ws mumap rumap rat rddb sorder sch sgraph rrdb vsi) =
         section "AScheduleInfo" $
-        do toBin ws; toBin mumap; toBin rumap; toBin rat; toBin erdb;
+        do toBin ws; toBin mumap; toBin rumap; toBin rat; toBin rddb;
            toBin sorder; toBin sch; toBin sgraph; toBin rrdb; toBin vsi
     readBytes =
         do ws <- fromBin; mumap <- fromBin; rumap <- fromBin; rat <- fromBin;
-           erdb <- fromBin; sorder <- fromBin; sch <- fromBin;
+           rddb <- fromBin; sorder <- fromBin; sch <- fromBin;
            sgraph <- fromBin; rrdb <- fromBin; vsi <- fromBin;
-           return (AScheduleInfo ws mumap rumap rat erdb sorder sch sgraph rrdb vsi)
+           return (AScheduleInfo ws mumap rumap rat rddb sorder sch sgraph rrdb vsi)
 
 instance Bin AScheduleErrInfo where
-    writeBytes (AScheduleErrInfo ws es mumap rumap rat erdb sorder sch sgraph rrdb vsi) =
+    writeBytes (AScheduleErrInfo ws es mumap rumap rat rddb sorder sch sgraph rrdb vsi) =
         section "AScheduleErrInfo" $
-        do toBin ws; toBin es; toBin mumap; toBin rumap; toBin rat; toBin erdb;
+        do toBin ws; toBin es; toBin mumap; toBin rumap; toBin rat; toBin rddb;
            toBin sorder; toBin sch; toBin sgraph; toBin rrdb; toBin vsi
     readBytes =
         do ws <- fromBin; es <- fromBin; mumap <- fromBin; rumap <- fromBin;
-           rat <- fromBin; erdb <- fromBin; sorder <- fromBin; sch <- fromBin;
+           rat <- fromBin; rddb <- fromBin; sorder <- fromBin; sch <- fromBin;
            sgraph <- fromBin; rrdb <- fromBin; vsi <- fromBin;
-           return (AScheduleErrInfo ws es mumap rumap rat erdb sorder sch sgraph rrdb vsi)
+           return (AScheduleErrInfo ws es mumap rumap rat rddb sorder sch sgraph rrdb vsi)
 
 instance Bin ASchedule where
     writeBytes (ASchedule ss order) = section "ASchedule" $ do toBin ss; toBin order

@@ -44,7 +44,10 @@ endinterface
 //   * lut.lookup: 3 disjoint callers on a 1-port value method (disj_set -> ParallelMux)
 //   * sink.put: 3 non-disjoint conflicting callers (excl_set -> ParallelMux)
 //   * cr._write: 3 non-disjoint SBR callers on Reg (not exclusive -> PriorityMux)
-//   * cfReg._write: (* conflict_free *) rules with AAddSchedAssumps wires (DirectPort + PriorityMux)
+//   * cfReg._write: (* conflict_free *) rules with AAddSchedAssumps wires (DirectPort + PriorityMux);
+//     the two writes are ordered, so their condition wires are only written
+//   * cfSink.put: (* conflict_free *) rules that call a self-conflicting method, so
+//     AAddSchedAssumps adds a run-time check that reads the condition wires (DirectPort)
 //   * shadowReg._write: action method shadowed by an always-enabled SBR rule
 //     (PriorityMux arm-dropping marks overrideShadow ports unused in getIOPropsA)
 (* synthesize *)
@@ -57,6 +60,7 @@ module mkEMuxTop(EMuxTop);
    Reg#(Bit#(8)) lv <- mkReg(0);
    EMuxLut lut <- mkEMuxLut;
    EMuxSink sink <- mkESink;
+   EMuxSink cfSink <- mkESink;
 
    Reg#(Bit#(12)) mode <- mkReg(0);
    Reg#(Bit#(8)) valA <- mkReg(0);
@@ -112,6 +116,17 @@ module mkEMuxTop(EMuxTop);
    rule cf_from_b (mode[9] == 1);
       if (valB[0] == 1)
          cfReg <= valB + 6;
+   endrule
+
+   (* conflict_free = "cfput_from_a, cfput_from_b" *)
+   rule cfput_from_a (mode[10] == 1);
+      if (valA[0] == 0)
+         cfSink.put(valA + 7);
+   endrule
+
+   rule cfput_from_b (mode[11] == 1);
+      if (valB[0] == 1)
+         cfSink.put(valB + 8);
    endrule
 
    rule shadow_always;

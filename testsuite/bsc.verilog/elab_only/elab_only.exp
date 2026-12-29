@@ -191,6 +191,12 @@ copy mkEMuxLut.v mkEMuxLut-from-c.v
 copy mkESink.v mkESink-from-c.v
 copy mkEMuxTop.v mkEMuxTop-from-c.v
 find_n_strings mkEMuxTop-from-c.v {// synopsys parallel_case} 2
+# which muxes are parallel, and the first arm of the priority mux
+find_regexp mkEMuxTop-from-c.v {parallel_case\s+mode\[1:0\] == 2'd[0-9]: lut\$lookup_x = }
+find_regexp mkEMuxTop-from-c.v {parallel_case\s+WILL_FIRE_RL_sink_from_a: sink\$put_x = }
+find_regexp mkEMuxTop-from-c.v {case \(1'b1\)\s+mode\[7\]: cr\$D_IN = }
+# the run-time check of the conflict_free rules that call cfSink.put
+find_regexp mkEMuxTop-from-c.v {Conflict-free rules RL_cfput_from_[ab] and RL_cfput_from_[ab] called conflicting}
 
 elab_run "-c on ElabOnlyMux with -semantic-ports-comment" cgenmuxsem.bsc-out \
     {-verilog -semantic-ports-comment -c mkEMuxLut -c mkESink -c mkEMuxTop}

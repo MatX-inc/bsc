@@ -27,7 +27,6 @@ module RSchedule(
     PortAlloc(..),
     MuxArb(..),
     ratMethodPorts,
-    ratToNestedLists,
     ratInsertSingleUses,
     resolveRatMuxArb
 ) where
@@ -52,7 +51,7 @@ import PFPrint(pfpString)
 import Id(Id)
 import Position(prPosition,getPosition)
 
-import Util({- traces, -} allPairs)
+import Util({- traces, -} allPairs, uniquePairs)
 import Debug.Trace(traceM)
 import IOUtil(progArgs)
 import PPrint
@@ -172,7 +171,7 @@ resolveRatMuxArb mMap isExcl (RAT ratMap) =
                                , Just ([], rs, []) <- [M.lookup u useUsers]
                                , r <- rs ]
                     allExcl = and [ isExcl r r' && isExcl r' r
-                                  | (r, r') <- allPairs armRules
+                                  | (r, r') <- uniquePairs armRules
                                   , r /= r' ]
                     arb = if allExcl then ParallelMux else PriorityMux
                 in  PortAlloc p arb uUses

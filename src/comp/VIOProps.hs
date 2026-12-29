@@ -1638,8 +1638,8 @@ getIOPropsA _flags pps mschedinfo apkg =
         -- When the schedule info is available, model the muxes that
         -- AState will create for the arguments of calls to state
         -- instance methods, using the same port allocation
-        -- (ratToBlobs), the same exclusivity test (which decides
-        -- between a parallel and a priority mux), and the same
+        -- (ratToBlobs), the mux arbitration recorded with it (a
+        -- parallel or a priority mux), and the same
         -- priority (earliness) order.  Each call site (arm of the
         -- mux) is classified by what the netlist optimization will
         -- leave of it once the constant selectors are folded: a

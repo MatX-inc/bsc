@@ -105,7 +105,8 @@ data SimPackage =
              }
   deriving (Show)
 
--- Trimmed version of ExclusiveRulesDB, to hold just the disjoint info
+-- The map of RuleDisjointDB: for each rule, the rules that share a state
+-- instance with it and whose CAN_FIRE is disjoint from its own
 type DisjointRulesDB = M.Map ARuleId (S.Set ARuleId)
 
 data SimSchedule = SimSchedule

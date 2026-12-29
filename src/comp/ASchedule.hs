@@ -435,13 +435,13 @@ aSchedule errh flags prefix urgency_pairs pps amod = do
         Left msgs ->
             -- if the required fields were not reached, exit with the errors
             case s of
-              SState ws (Just mumap) (Just rumap) rat erdb
+              SState ws (Just mumap) (Just rumap) rat rddb
                         sorder sch sgraph rrdb vsi
                   -> do let
                             schedule_info = AScheduleErrInfo
                                                 (map processWarning ws)
                                                 (map processError (errmsgs msgs))
-                                                mumap rumap rat erdb
+                                                mumap rumap rat rddb
                                                 sorder sch sgraph rrdb vsi
                         bsErrorNoExit errh (errmsgs msgs)
                         return (Left schedule_info)
@@ -449,13 +449,13 @@ aSchedule errh flags prefix urgency_pairs pps amod = do
         Right amod' ->
             -- All fields should have values
             case s of
-              SState ws (Just mumap) (Just rumap) (Just rat) (Just erdb)
+              SState ws (Just mumap) (Just rumap) (Just rat) (Just rddb)
                         (Just sorder) (Just sch) (Just sgraph)
                         (Just rrdb) (Just vsi)
                   -> let
 
                          schedule_info = AScheduleInfo (map processWarning ws)
-                                             mumap rumap rat erdb
+                                             mumap rumap rat rddb
                                              sorder sch sgraph rrdb vsi
                      in
                          return (Right (schedule_info, amod'))
@@ -866,7 +866,11 @@ aSchedule_step1 errh flags prefix pps amod = do
                  mkRuleRelationDB ruleNames
                      cfConflictMap0 scConflictMap0
                      [] [] scConflictEdgesSP []
-     put (s { sm_rule_relation_db = Just rrdb1 })
+     -- The disjoint-rules db needs only the rule uses and rule_disjoint,
+     -- so an error snapshot can carry it as well.
+     put (s { sm_rule_relation_db = Just rrdb1,
+              sm_rule_disjoint_db =
+                  Just (mkRuleDisjointDB ruleNames ruleUseMap rule_disjoint) })
 
   -- ====================
   -- Resource usage
@@ -3710,9 +3714,30 @@ areRulesExclusive (ExclusiveRulesDB exclusive_fmap) r1 r2 =
     let (disj_set, excl_set) = M.findWithDefault (S.empty, S.empty) r1 exclusive_fmap
     in  S.member r2 disj_set || S.member r2 excl_set
 
+-- A rule whose disjoint set is empty gets no entry (a missing entry
+-- means the empty set).
 erdbToRuleDisjointDB :: ExclusiveRulesDB -> RuleDisjointDB
 erdbToRuleDisjointDB (ExclusiveRulesDB exclusive_map) =
-    RuleDisjointDB (M.map fst exclusive_map)
+    RuleDisjointDB (M.filter (not . S.null) (M.map fst exclusive_map))
+
+-- The disjoint sets as mkExclusiveRulesDB decides them: rules that use
+-- a common state instance and have disjoint predicates.  They do not
+-- depend on the conflicts, so they are known before the conflicts are
+-- arbitrated.
+mkRuleDisjointDB :: [ARuleId] -> RuleUsesMap -> RuleDisjointTest ->
+                    RuleDisjointDB
+mkRuleDisjointDB rule_names rule_uses_map are_disjoint =
+    let rule_objs_map = rumToObjectMap rule_uses_map
+        objsOf r = M.findWithDefault S.empty r rule_objs_map
+        obj_users = M.fromListWith S.union
+                        [ (obj, S.singleton r)
+                        | r <- rule_names, obj <- S.toList (objsOf r) ]
+        disjointOf r =
+            S.filter (are_disjoint r) $ S.delete r $ S.unions
+                [ M.findWithDefault S.empty obj obj_users
+                | obj <- S.toList (objsOf r) ]
+    in  RuleDisjointDB $ M.filter (not . S.null) $
+            M.fromList [ (r, disjointOf r) | r <- rule_names ]
 
 -- create a map indexed by two rules with per-pair conflict information values
 -- XXX this probably still computes disjointness for too many rules

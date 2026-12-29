@@ -1610,6 +1610,8 @@ tclRule ["rel", modname, rule1, rule2] =
                      objs r = M.findWithDefault S.empty r (rumToObjectMap rum)
                      share = not (S.null (S.intersection (objs rId1) (objs rId2)))
                      disj = case (abemi_rule_disjoint_db abmi) of
+                              -- a rule is never in its own disjoint set
+                              Just _ | rId1 == rId2 -> Just False
                               Just rddb | share
                                 -> Just (areRulesDisjoint rddb rId1 rId2)
                               _ -> Nothing
