@@ -4,8 +4,8 @@
 --   late       a restore after a string is interned is rejected
 --   empty      an empty snapshot restores and changes nothing, so another
 --              restore may follow it
---   generated  generated spellings restore as plain entries, a CSE name
---              made from its number is its restored entry, and a name
+--   generated  generated spellings restore as generated entries (a name
+--              made from its number is its restored entry), and a string
 --              interned after the restore is placed after every restored entry
 --   lazycount  a snapshot whose internNextId interns a string when it is
 --              evaluated is rejected, and none of its entries is restored

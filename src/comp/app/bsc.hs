@@ -899,6 +899,9 @@ genModule
     t <- dump errh flags t DFinline dumpnames imod_inline
     stats flags DFinline imod_inline
 
+    -- Transform to simpler form.  SpeedyString keeps the names with the
+    -- prefixes of the two runs ("__i" here, "__j" for take 2) as numbers
+    -- (its enumTag); with another prefix they would be plain strings.
     start flags DFtransform
     let imod_trans = iTransform errh flags "__i" imod_inline
     iMCheck flags symt imod_trans "transform"
