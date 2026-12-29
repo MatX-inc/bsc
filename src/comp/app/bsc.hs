@@ -13,7 +13,8 @@ import System.FilePath(takeDirectory)
 import System.IO(hFlush, stdout, hPutStr, stderr, hGetContents, hClose, hSetBuffering, BufferMode(LineBuffering))
 import System.IO(hSetEncoding, utf8, hPutStrLn)
 import System.Posix.Files(fileMode,  unionFileModes, ownerExecuteMode, groupExecuteMode, setFileMode, getFileStatus, fileAccess)
-import System.Directory(getDirectoryContents, doesFileExist, getCurrentDirectory, removeFile)
+import System.Directory(getDirectoryContents, doesFileExist, getCurrentDirectory, removeFile,
+                        getModificationTime, setModificationTime)
 import System.Time(getClockTime, ClockTime(TOD)) -- XXX: from old-time package
 import Data.Char(isSpace, ord)
 import Data.List(nub, partition, intersperse, sort,
@@ -360,7 +361,7 @@ compile_with_deps errh flags name = do
         -- -check-only gives each package it recompiles a -signature-only
         -- pass, which writes the .bi that later packages read and the
         -- .bup, and then checks that .bup as -check-only X.bup does
-        comp biSeen (success, binmap, hashmap) (fn, pkg, parse_warns) = do
+        comp biSeen named_current (success, binmap, hashmap) (fn, pkg, parse_warns) = do
             when (verb) $ putStrLnF ("compiling " ++ fn)
             let fl = if fn == name then flags_this else flags_depend
                 fl_pass = if checking then fl { frontEndMode = SignatureOnly } else fl
@@ -368,8 +369,15 @@ compile_with_deps errh flags name = do
             when (not $ null parse_warns) $ bsWarning errh parse_warns
             t <- getNow
             removeStaleBup errh fl_pass fn
+            -- the signature pass of a current package (the named one, see
+            -- below) writes its .bi again; with the same bytes the file
+            -- keeps its time, so that what imports it stays current
+            restoreTime <- if named_current && fn == name
+                           then keepTimeIfSame (putInDir (bdir fl) fn biSuffix)
+                           else return (return ())
             (cur_success, binmap', hashmap')
                 <- compileParsed errh fl_pass t binmap hashmap biSeen fn pkg
+            restoreTime
             -- a failed signature pass writes no .bup
             ok <- if checking && cur_success
                   then do -- the .btp records only the check's diagnostics
@@ -387,7 +395,8 @@ compile_with_deps errh flags name = do
     -- a failure here stops the named package before comp removes its .bup
     pkgs0 <- chkDeps errh flags name `CE.onException` removeStaleBup errh flags name
     -- -check-only checks the named package even when its .btp is current
-    pkgs <- if checking && not (any ((== name) . fst3) pkgs0)
+    let named_current = checking && not (any ((== name) . fst3) pkgs0)
+    pkgs <- if named_current
             then do (pkg, _, warns) <- parseFile errh flags False name
                     return (pkgs0 ++ [(name, pkg, warns)])
             else return pkgs0
@@ -395,7 +404,7 @@ compile_with_deps errh flags name = do
 
     -- compile them
     biSeen <- if checking then Just <$> newIORef S.empty else return Nothing
-    (ok, _, _) <- foldM (comp biSeen) (True, M.empty, M.empty) pkgs
+    (ok, _, _) <- foldM (comp biSeen named_current) (True, M.empty, M.empty) pkgs
 
     when (verb) $
       putStrLnF $ case (checking, ok) of
@@ -432,6 +441,24 @@ compileParsed errh flags t binmap hashmap biSeen name pkg =
       SignatureOnly -> unchanged <$> signaturePackage errh flags t biSeen name pkg
       CheckOnly     -> unchanged <$> checkPackage errh flags t name pkg
   where unchanged ok = (ok, binmap, hashmap)
+
+-- For a file that is about to be written again: an action for afterwards
+-- that gives the file its time back when it holds the same bytes
+keepTimeIfSame :: FilePath -> IO (IO ())
+keepTimeIfSame fn = do
+    exists <- doesFileExist fn
+    if not exists
+      then return (return ())
+      else do
+        old <- B.readFile fn
+        t <- getModificationTime fn
+        return $ CE.handle ignoreIO $ do
+            still <- doesFileExist fn
+            when still $ do
+                new <- B.readFile fn
+                when (new == old) $ setModificationTime fn t
+  where ignoreIO :: CE.IOException -> IO ()
+        ignoreIO _ = return ()
 
 -- -signature-only first removes the package's .bup, so that a compile
 -- that fails cannot leave an earlier one beside the files it rewrote

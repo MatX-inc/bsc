@@ -213,6 +213,17 @@ string_does_not_occur [make_bsc_output_name FrontEndChainC.bs] "FrontEndChainA"
 string_does_not_occur [make_bsc_output_name FrontEndChainC.bs] "FrontEndChainB"
 find_n_strings [make_bsc_output_name FrontEndChainC.bs] "compiling FrontEndChainC.bs" 1
 
+# and a check of a current package at the bottom of the chain writes its
+# .bi with the same bytes and leaves the file's time alone, so the
+# packages that import it stay current.  File times are compared in
+# whole seconds, so the check runs a second after the files were made.
+after 1000
+front_end_pass FrontEndChainA.bs -check-only
+front_end_pass FrontEndChainC.bs -check-only
+string_does_not_occur [make_bsc_output_name FrontEndChainC.bs] "FrontEndChainA"
+string_does_not_occur [make_bsc_output_name FrontEndChainC.bs] "FrontEndChainB"
+find_n_strings [make_bsc_output_name FrontEndChainC.bs] "compiling FrontEndChainC.bs" 1
+
 # A .bup that -u wrote is checked by a standalone -check-only too (the
 # flags fingerprint leaves out what -u sets only for printing)
 foreach p $chain {
