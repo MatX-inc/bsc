@@ -91,14 +91,12 @@ add_pkg() {
 	PKG_COPYR=`"${GHCPKG}" field --ipid ${PKG_ID} copyright --simple-output`
 	PKG_DEPS=`"${GHCPKG}" field --ipid ${PKG_ID} depends --simple-output`
 
-	# Only permissive licenses, which ask that their notices be kept
-	case "${PKG_LIC}" in
-	    BSD-3-Clause | BSD-2-Clause | MIT | ISC) ;;
-	    *)
+	if [ "${PKG_LIC}" != "BSD-3-Clause" ] ; then
+	    if [ "${PKG_LIC}" != "BSD-2-Clause" ] ; then
 		echo "Unexpected license for ${PKG_ID}: ${PKG_LIC}"
 		exit 1
-		;;
-	esac
+	    fi
+	fi
 
 	aset arr_name ${PKG_KEY} "${PKG_NAME}"
 	aset arr_ver ${PKG_KEY} "${PKG_VER}"

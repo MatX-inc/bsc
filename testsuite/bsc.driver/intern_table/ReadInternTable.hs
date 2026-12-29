@@ -1,7 +1,7 @@
--- ReadInternTable.hs TABLE SYNTHETIC: readInternTable accepts TABLE and
--- exactly the bytes renderInternTable writes, and rejects every other form
--- of a table; writes a table of awkward spellings to SYNTHETIC for
--- RestoreRoundTrip.hs.
+-- ReadInternTable.hs TABLE SYNTHETIC SURROGATES: readInternTable accepts
+-- TABLE and exactly the bytes renderInternTable writes, and rejects every
+-- other form of a table; writes a table of awkward spellings to SYNTHETIC
+-- and one of surrogate Chars to SURROGATES, for RestoreRoundTrip.hs.
 import Control.Monad(forM_, unless)
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy.Char8 as BLC
@@ -15,7 +15,7 @@ import SpeedyString(InternSnapshot(..), renderInternTable)
 
 main :: IO ()
 main = do
-    [table, synthetic] <- getArgs
+    [table, synthetic, surrogates] <- getArgs
     r <- readInternTable table
     case r of
       Left problem -> do putStrLn ("FAIL: " ++ table ++ ": " ++ problem)
@@ -25,25 +25,54 @@ main = do
     report "missing file" missing
     check "a missing file is rejected" (isLeft missing)
 
-    let Right bytes = renderInternTable awkward
+    bytes <- rendered awkward
     check "awkward spellings round-trip"
           (decodeInternTable bytes == Right awkward)
     BLC.writeFile synthetic bytes
 
     let text = BLC.unpack bytes
-    forM_ (variants text) $ \(what, t) -> do
-      let v = decodeInternTable (BB.toLazyByteString (BB.stringUtf8 t))
+    forM_ (variants text ++ others text) $ \(what, t) -> do
+      let v = decode t
       report what v
       check ("rejected: " ++ what) (isLeft v)
 
-    -- renderInternTable writes a surrogate Char as a lone escape, which
-    -- JSON text cannot hold
-    forM_ ["x\xDC80y", "\xD800", "\xDBFFz"] $ \s -> do
-      let Right lone = renderInternTable (InternSnapshot 2 [(0, "a"), (1, s)])
-          v = decodeInternTable lone
-      report ("lone surrogate in " ++ show s) v
-      check "a lone surrogate escape is rejected, naming its line"
-            (either ("line 3 escapes a surrogate" `isPrefixOf`) (const False) v)
+    -- renderInternTable writes a surrogate Char (from a file name the
+    -- locale cannot decode, for one) as an escape of its own, and the
+    -- reader gives the Char back
+    lone <- rendered lonely
+    check "lone surrogate escapes round-trip"
+          (decodeInternTable lone == Right lonely)
+    BLC.writeFile surrogates lone
+
+    empty <- rendered (InternSnapshot 0 [])
+    check "an empty table round-trips"
+          (decodeInternTable empty == Right (InternSnapshot 0 []))
+
+    -- a problem names its line and byte
+    let small = "{\"internNextId\":2,\"internEntries\":[\n[0,\"a\"],\n[1,\"b\"]\n]}\n"
+    check "the small table is a table" (not (isLeft (decode small)))
+    forM_ [ ("a difference", sub "\"b\"" "\"\\u0062\"" small,
+             "line 3 (byte 49) differs from the table's form")
+          , ("a problem of form", sub "[1," "[1;" small,
+             "line 3 (byte 47): expected ")
+          , ("a table cut short", take 50 small,
+             "line 3 (byte 50): the table ends inside a spelling")
+          , ("text after the table", small ++ "x",
+             "line 5 (byte 56): text after the table")
+          , ("an id past the largest Int",
+             sub "[1," "[9223372036854775808," small,
+             "line 3 (byte 46): a number too large to be an id")
+          , ("an escape in upper case", sub "\"b\"" "\"\\u00E9\"" small,
+             "line 3 (byte 49): an escape that ")
+          , ("a raw DEL", sub "\"b\"" "\"\DEL\"" small,
+             "line 3 (byte 49): byte 127 in a spelling")
+          , ("a raw control character", sub "\"b\"" "\"\x01\"" small,
+             "line 3 (byte 49): byte 1 in a spelling")
+          ] $ \(what, t, message) -> do
+      let v = decode t
+      report what v
+      check (what ++ " is reported as " ++ show message)
+            (either (message `isPrefixOf`) (const False) v)
 
 -- Control characters, quote and backslash, DEL, Latin-1, a BMP symbol,
 -- U+FFFF, a character outside the BMP (a surrogate pair in JSON), and
@@ -61,7 +90,7 @@ variants t =
     , ("no internNextId", sub "\"internNextId\":15," "" t)
     , ("keys reordered", reordered)
     , ("a space after a colon", sub "\"internNextId\":" "\"internNextId\": " t)
-    , ("no final newline", init t)
+    , ("no final newline", take (length t - 1) t)
     , ("trailing text", t ++ "x")
     , ("an id written 1.0", sub "\n[1," "\n[1.0," t)
     , ("an id written 1e0", sub "\n[1," "\n[1e0," t)
@@ -91,6 +120,45 @@ sub old new s = go s
   where go [] = error ("no " ++ show old)
         go r@(c : cs) | take (length old) r == old = new ++ drop (length old) r
                       | otherwise = c : go cs
+
+-- Numbers in other spellings (no reader may raise ten to the exponents
+-- here), a repeated key, and characters in an escape or a byte that
+-- renderInternTable does not use for them.
+others :: String -> [(String, String)]
+others t =
+    [ ("an id padded with a zero", sub "\n[1," "\n[01," t)
+    , ("an id too large for an Int", sub "\n[1," "\n[9223372036854775808," t)
+    , ("an id with a huge exponent",
+       sub "\n[1," "\n[10e9223372036854775807," t)
+    , ("an id with a huge negative exponent",
+       sub "\n[1," "\n[1.5e-9223372036854775808," t)
+    , ("a count with a huge exponent",
+       sub ",\"internEntries\"" "e9223372036854775807,\"internEntries\"" t)
+    , ("a repeated key",
+       sub "{\"internNextId\":" "{\"internNextId\":0,\"internNextId\":" t)
+    , ("a comma after the last entry", sub "\n]}" ",\n]}" t)
+    , ("a newline escaped in hex", sub "\\n\\r" "\\u000a\\r" t)
+    , ("a raw control character", sub "\\u0001" "\x01" t)
+    , ("a raw DEL", sub "\\u007f" "\DEL" t)
+    ]
+
+-- Surrogate Chars that are not a high one then a low one (which
+-- renderInternTable refuses): alone, at either end, and low before high.
+lonely :: InternSnapshot
+lonely = InternSnapshot (length ss) (zip [0 ..] ss)
+  where ss = [ "a", "x\xDC80y", "\xD800", "\xDBFFz", "\xDCC3\xDCA9"
+             , "\xDC00\xD800" ]
+
+decode :: String -> Either String InternSnapshot
+decode = decodeInternTable . BB.toLazyByteString . BB.stringUtf8
+
+-- the table of a snapshot that renders
+rendered :: InternSnapshot -> IO BLC.ByteString
+rendered snap =
+    case renderInternTable snap of
+      Left problem -> do putStrLn ("FAIL: " ++ problem)
+                         exitFailure
+      Right bytes -> return bytes
 
 report :: String -> Either String a -> IO ()
 report what r = putStrLn (what ++ ": " ++ either id (const "accepted") r)
