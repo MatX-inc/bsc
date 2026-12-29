@@ -21,6 +21,7 @@ physical run is assumed from the caller.
 | Two private fixed-latency children, optional exact offsets and bounds on the gap | The earliest feasible layout, or failure in this family | Later layouts that pass the same checker |
 | A batch, exact repeat interval, fixed resource binding and target timing | All feasible launch pairs, accounting for overlaps across iterations | Placement among the solutions, or a different binding to check |
 | Fixed uses on unit-capacity resources and an ordered list of offers | The first feasible grants and all outstanding reservations | Priority, retry policy and any stronger service requirement |
+| Two direct clients, optional initial priority and a bound of two available slots | All qualifying fixed or rotating policies and their register-machine implementations | Either initial priority unless pinned |
 | One offer per clock, chronological owners, fixed guard values, exact acceptance of legal streams | A gate and the least sufficient window of previous grants, if one exists | State encoding and sharing of comparisons |
 | A public contract and an implementation | Agreement requires evidence for traffic, data, timing and publication | Private storage, forwarding, and representation that preserve the evidence |
 
@@ -204,6 +205,64 @@ ports first can block two independent requests for one port each.
 unchanged exactly when every offered prefix was legal. None of these
 capacity checks alone guarantees eventual service or correct values.
 
+### How much arbitration state is necessary?
+
+For this binding a step can always launch. No earlier step can have
+reserved the slot three ticks ahead. The only outstanding uses are
+steps accepted in the previous three ticks (`Shared.occupancy`). The
+valid bit on the accumulator output already says whether a step owns
+the scaler now. The selector can use that wire directly.
+
+On an available tick the only freedom is how to break a tie. A lone
+request must win, and a busy tick must refuse both. `Shared.choice_iff`
+characterizes all such decisions. A refused client must retry. The
+implementation has no input queue.
+
+| Requirement | Policies in this family | Priority state |
+|---|---|---|
+| Use every available slot with a waiting client | Fixed A or B, rotating from A or B | Fixed priority can be wired as a constant |
+| Request at two successive available slots and win at least one | Rotating from A or B | One bit, favor the other client after a grant |
+| Also prefer B in the reset state | Rotating from B | Same bit, initialized to B |
+
+With both clients continuously requesting, fixed priority can starve
+one forever. More generally, two identical successive offers with a
+free scaler look the same to **any** deterministic selector that sees
+only those inputs. It cannot give one grant to each (`needs_history`).
+Rotation holds its bit across busy or idle ticks. `two_slots` allows
+arbitrary gaps between opportunities. There is no unconditional bound
+in clocks. Continuous steps can occupy the scaler from clock 3 onward.
+
+`Shared.policies_iff` proves that the search returns exactly the
+qualifying policies in this family. Each uses one accumulator and one
+scaler. The router forwards either an accumulator result or one direct
+argument, with a method tag. The tag travels through two registers
+alongside the scaler. This routes the answer even if the same method
+is accepting another request or the next result has the same value.
+
+`Shared.implements` proves progress for every offer stream and checks
+each supplier's obligations. Every physical run has the selected
+calendar's grants. The pins agree with a reference that updates the
+sum only when a step publishes at +5. Direct calls return at +2 and
+leave the sum unchanged. The proof of the forwarded value uses
+`rows_publish_atomically` through the accumulator supplier.
+
+In `Shared.retry`, scale by 7 and start with A preferred. A step and a
+direct call can launch together. A direct call can also return while
+the same port accepts its next input.
+
+| Tick | Grants | Return |
+|---|---|---|
+| 0 | step 3, A 10 | — |
+| 1 | B 7 | — |
+| 2 | step 2, A 4 | A 70 |
+| 3 | — | B 49 |
+| 4 | B 5 | A 28 |
+| 5 | — | step 21 |
+| 6 | A 6 | B 35 |
+| 7 | — | step 35 |
+| 8 | — | A 42 |
+| 9 | — | — |
+
 ## Try the search
 
 Run this in the default prepared project after `make build`.
@@ -211,7 +270,7 @@ Run this in the default prepared project after `make build`.
 ```sh
 LEAN_PATH="$PWD/build" lean --stdin <<'LEAN'
 import RowSystem
-import SharedSchedule
+import SharedScale
 import Contract_Reg
 open Multicycle.Annotations Multicycle.ValueFlow.Composition
 open Schedcheck.Multicycle
@@ -224,6 +283,9 @@ open Schedcheck.Multicycle
 #eval [2,3,4].map fun p => Shared.dates (Shared.options 5 p)
 #eval Shared.dates (Shared.options 6 3)
 #eval Shared.dates (Shared.options 6 3 {maxGap := some 0})
+#eval Shared.policies true
+#eval Shared.policies true (some .b)
+#eval Shared.examplePins
 LEAN
 ```
 
@@ -231,7 +293,9 @@ The first five results are the permutation `[1, 0]`, depth 4, the tight
 +5 layout, failure for a clear before publication, and the +6 layout
 starting at +1. `RowSystem.examplePins` runs the constructed circuit and
 prints the step pins and clear acknowledgment at clocks 4, 5 and 11.
-The last three commands reproduce the five rows of the shared scaler table.
+The three layout queries reproduce the five rows of the shared scaler
+table. The policy queries return both rotating policies, then just the
+one starting with B. The final trace lists the step, A and B pins in order.
 
 ## Extending a compiler scheduler
 

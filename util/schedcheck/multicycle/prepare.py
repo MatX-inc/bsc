@@ -51,7 +51,8 @@ def collect(args):
         if not args.claim or not all(NAME.fullmatch(n) for n in args.claim.split(".")):
             raise ValueError("Pass --claim with the qualified name of the theorem to audit")
         for example in ("GeneratedPair", "TimedCallsTest", "Overlap", "RowFootprintExamples",
-                        "RowAccumulator", "RowPipeline", "RowAdmission", "RowSystem", "SharedSchedule"):
+                        "RowAccumulator", "RowPipeline", "RowAdmission", "RowSystem", "SharedSchedule",
+                        "SharedArbiter", "SharedScale"):
             paths.pop(example, None)
         for path in [*args.generated, args.proof]:
             if path.suffix != ".lean" or not NAME.fullmatch(path.stem):
@@ -92,7 +93,7 @@ def collect(args):
         if examples:
             data["MkPair"] = (ROOT / GENERATED).read_bytes()
             roots.extend(["GeneratedPair", "TimedCallsTest", "Overlap", "SurfaceChecks",
-                          "RowSystem", "SharedSchedule"])
+                          "RowSystem", "SharedScale"])
             claims.extend("Schedcheck.Multicycle." + n for n in
                           ("GeneratedPair.compiled", "Overlap.overlap", "Overlap.backpressure",
                            "SurfaceChecks.emitted_pairs", "SurfaceChecks.tight",
@@ -117,7 +118,16 @@ def collect(args):
                            "RowAdmission.grants", "RowSystem.route_correct", "RowSystem.traffic",
                            "RowSystem.retirement", "RowSystem.mixed", "RowSystem.pipe", "RowSystem.retry",
                            "Shared.intervals", "Shared.options_iff", "Shared.alternatives", "Shared.public_prefix",
-                           "Shared.public_iff", "Shared.service", "Shared.indivisible"))
+                           "Shared.public_iff", "Shared.service", "Shared.indivisible",
+                           "Shared.work_conserving", "Shared.requested", "Shared.choice_iff",
+                           "Shared.occupancy", "Shared.grants_eq",
+                           "Shared.traffic", "Shared.unchanged", "Shared.step_issued", "Shared.direct_issued",
+                           "Shared.direct_service", "Shared.reserved", "Shared.two_slots",
+                           "Shared.needs_history", "Shared.fixed_turn", "Shared.fixed_contention",
+                           "Shared.policy_iff", "Shared.policies_iff",
+                           "Shared.route", "Shared.scale_slot", "Shared.step_pins", "Shared.direct_pins",
+                           "Shared.outputs", "Shared.grants_visible", "Shared.fair_pins_iff",
+                           "Shared.implements", "Shared.retry"))
             dependencies.extend([
                 ("RowAccumulator.atomic", "RowFootprintExamples.acc_rows_cover_footprints"),
                 ("RowAccumulator.atomic", "checked_row_result"),
@@ -142,6 +152,22 @@ def collect(args):
                 ("Shared.service", "Shared.public_prefix"),
                 ("Shared.service", "Multicycle.ValueFlow.Composition.Reservation.rows_exact"),
                 ("Shared.service", "Multicycle.ValueFlow.Composition.Reservation.checkPeriod_iff"),
+                ("Shared.traffic", "Multicycle.ValueFlow.Composition.Reservation.checked"),
+                ("Shared.traffic", "Shared.public_prefix"),
+                ("Shared.traffic", "Shared.occupancy"),
+                ("Shared.outputs", "Shared.scale_slot"),
+                ("Shared.outputs", "rows_publish_atomically"),
+                ("Shared.policies_iff", "Shared.fair_pins_iff"),
+                ("Shared.policies_iff", "Shared.implements"),
+                ("Shared.policies_iff", "rows_publish_atomically"),
+                ("Shared.implements", "Shared.traffic"),
+                ("Shared.implements", "Shared.outputs"),
+                ("Shared.implements", "Shared.grants_visible"),
+                ("Shared.implements", "Shared.two_slots"),
+                ("Shared.implements", "Shared.fixed_contention"),
+                ("Shared.implements", "RowPipeline.scale_rows"),
+                ("Shared.implements", "rows_publish_atomically"),
+                ("Shared.retry", "Shared.implements"),
             ])
 
     review = [f"import {name}" for name in roots]
