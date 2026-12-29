@@ -327,6 +327,10 @@ checkLinkFlags flags names =
         if (elabOnly flags)
         then DError [(cmdPosition, EElabOnlyNotSrcCompile)]
         else
+        -- and so do the front-end-only modes
+        if (frontEndMode flags /= FullCompile)
+        then DError [(cmdPosition, EFrontEndOnlyBackend)]
+        else
         -- Verilog backend
         if (backend flags == Just Verilog)
         then -- An entry point must be specified
@@ -388,6 +392,10 @@ checkCodeGenFlags flags names =
             -- -elab-only suppresses exactly what -c generates
             if (elabOnly flags)
             then DError [(cmdPosition, EElabOnlyNotSrcCompile)]
+            else
+            -- the front-end-only modes stop before what -c generates
+            if (frontEndMode flags /= FullCompile)
+            then DError [(cmdPosition, EFrontEndOnlyBackend)]
             else
             case (backend flags) of
               Nothing -> DError [(cmdPosition, ENoBackendCodeGen mods)]

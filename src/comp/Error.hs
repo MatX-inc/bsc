@@ -4605,7 +4605,8 @@ getErrorText EFrontEndOnlyBackend =
     (System 102, empty,
      s2par ("The flags -signature-only and -check-only stop before " ++
             "code generation, so they cannot be combined with " ++
-            "-verilog, -sim or -systemc."))
+            "-verilog, -sim or -systemc, or used when linking or " ++
+            "generating code with -c."))
 
 -- Removed System 58 ELicenseUnavailable, BSC is now open source
 -- Removed System 59 WLicenseExpires, BSC is now open source

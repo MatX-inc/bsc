@@ -301,3 +301,10 @@ front_end_pass FrontEndB.bs -check-only "-warn-redundant-provisos" 1
 # Both modes stop before code generation, so a back end is refused
 compile_fail_error FrontEndA.bs S0102 1 "-check-only -verilog"
 compile_fail_error FrontEndA.bs S0102 1 "-signature-only -sim"
+
+# and the modes are refused where no source is compiled: code generation
+# from .ba files (-c) and linking (-e)
+compile_no_source_fail_error "front_end_codegen" \
+    {-no-show-timestamps -no-show-version -check-only -verilog -c mkFrontEnd} S0102
+compile_no_source_fail_error "front_end_link" \
+    {-no-show-timestamps -no-show-version -signature-only -sim -e mkFrontEnd} S0102
