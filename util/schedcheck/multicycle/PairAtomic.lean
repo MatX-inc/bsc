@@ -8,7 +8,7 @@ open Modular Emit Multicycle.ProtectedCut Multicycle.Annotations Multicycle.Spar
 namespace Schedcheck.Multicycle.PairFootprints
 open InferPair
 
-variable {H V P : Type} (s : Sample H Bool Empty) (arg : H → V)
+variable (τ : Timing) {H V P : Type} (s : Sample H Bool Empty) (arg : H → V)
   (ops : MkPair.Ops V) (E : EqC V) (u : MkPair.St → Nat → V)
   (lv : MkPair.Leaves V ops.toB) (sub : MkPair.Subs V)
   (sk : (j : MkPair.I) → (MkPair.implK ops lv sub j).U)
@@ -70,14 +70,14 @@ theorem progress (es : List (Event H)) (st : Store (Key H) V) :
 variable {s} (i : Inventory s)
 
 def physical (cut : CutTime) :=
-  (i.trace events (stamp s)).filter fun e => decide (stamp s e ≤ cut)
+  (i.trace events (stamp τ s)).filter fun e => decide (stamp τ s e ≤ cut)
 
 def recordOwner (owner : H → P) : Key H → Option P
   | .inl _ => none
   | .inr e => some (owner e.1)
 
-theorem records (owner : H → P) (e : Event H) (_ : e ∈ (model arg ops E u i).phys)
-    (k : Key H) (wr : (model arg ops E u i).W e k) :
+theorem records (owner : H → P) (e : Event H) (_ : e ∈ (model τ arg ops E u i).phys)
+    (k : Key H) (wr : (model τ arg ops E u i).W e k) :
     recordOwner owner k = none ∨ recordOwner owner k = some (owner e.1) := by
   cases k with
   | inl => exact .inl rfl
@@ -89,42 +89,42 @@ theorem records (owner : H → P) (e : Event H) (_ : e ∈ (model arg ops E u i)
 variable [DecidableEq P] (owner : H → P) (q : List P) (pub : P → CutTime)
 
 def serial :=
-  q.flatMap fun p => (i.trace events (stamp s)).filter fun e => decide (owner e.1 = p)
+  q.flatMap fun p => (i.trace events (stamp τ s)).filter fun e => decide (owner e.1 = p)
 
 def completed (cut : CutTime) := q.filter fun p => decide (pub p ≤ cut)
 
 /-- Per-cut observations are the results of published owners. At
 drain the two executions also have identical final registers. -/
 structure Publishes : Prop where
-  scheduled : ∀ h t, actual t (GeneratedPair.plan V).body (launch s arg h) = atTick s arg h t
-  progress : ∀ cut st, ∃ out, Executes s arg ops E u lv sub sk (physical i cut) st out
-  atomic : ∀ cut st out, Executes s arg ops E u lv sub sk (physical i cut) st out →
-    ∃ ref, Executes s arg ops E u lv sub sk (serial i owner (completed q pub cut)) st ref ∧
+  scheduled : ∀ h t, actual t (τ.schedule V).body (launch s arg h) = atTick τ s arg h t
+  progress : ∀ cut st, ∃ out, Executes s arg ops E u lv sub sk (physical τ i cut) st out
+  atomic : ∀ cut st out, Executes s arg ops E u lv sub sk (physical τ i cut) st out →
+    ∃ ref, Executes s arg ops E u lv sub sk (serial τ i owner (completed q pub cut)) st ref ∧
       ∀ e : Event H, owner e.1 ∈ completed q pub cut → out (.inr e) = ref (.inr e)
-  drained : ∀ st out, Executes s arg ops E u lv sub sk (i.trace events (stamp s)) st out →
-    Executes s arg ops E u lv sub sk (serial i owner q) st out
+  drained : ∀ st out, Executes s arg ops E u lv sub sk (i.trace events (stamp τ s)) st out →
+    Executes s arg ops E u lv sub sk (serial τ i owner q) st out
 
 /-- The only placement premises are the executable row check and
 agreement on the publication time of calls grouped into one owner. -/
-theorem publishes (ok : check s rows i.ids owner q = true)
-    (native : ∀ h, s.live h = true → pub (owner h) = publish s h) :
-    Publishes arg ops E u lv sub sk i owner q pub := by
-  let m := model arg ops E u i
-  have cov := cover arg ops E u i
-  obtain ⟨nd,sat⟩ := (check_iff s rows i.ids (fun h => (i.full h).mp) owner q).mp ok
+theorem publishes (ok : check s (rows τ) i.ids owner q = true)
+    (native : ∀ h, s.live h = true → pub (owner h) = publish τ s h) :
+    Publishes τ arg ops E u lv sub sk i owner q pub := by
+  let m := model τ arg ops E u i
+  have cov := cover τ arg ops E u i
+  obtain ⟨nd,sat⟩ := (check_iff s (rows τ) i.ids (fun h => (i.full h).mp) owner q).mp ok
   have execute := executes_iff s arg ops E u lv sub sk
-  refine ⟨scheduled s arg,fun cut => progress s arg ops E u lv sub sk (physical i cut),?_,?_⟩
+  refine ⟨scheduled τ s arg,fun cut => progress s arg ops E u lv sub sk (physical τ i cut),?_,?_⟩
   · intro cut st out ran
     obtain ⟨ref,serialRun,agree⟩ :=
       rows_publish_atomically_physical m CutTime.le_refl CutTime.le_trans
         cov (fun _ _ => Iff.rfl) nd sat pub native (recordOwner owner)
-        (records arg ops E u i owner) cut st out ((execute _ _ _).mp ran)
+        (records τ arg ops E u i owner) cut st out ((execute _ _ _).mp ran)
     refine ⟨ref,(execute _ _ _).mpr ?_,fun e done => agree (.inr e) ⟨_,done,rfl⟩⟩
     exact (collapse (f := m.step) (method := fun p st => run m.step (m.physBlock owner p) st)
       (completed q pub cut) (m.physBlock owner) (fun _ _ _ => rfl) st).trans serialRun
   · intro st out ran
     let real := m.physRealization cov (fun _ _ => Iff.rfl) nd sat pub
-      (recordOwner owner) (records arg ops E u i owner)
+      (recordOwner owner) (records τ arg ops E u i owner)
     exact (execute _ _ _).mpr (rows_final_state m cov nd sat real st out ((execute _ _ _).mp ran))
 
 end Schedcheck.Multicycle.PairFootprints

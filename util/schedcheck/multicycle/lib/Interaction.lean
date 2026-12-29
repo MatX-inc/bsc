@@ -13,7 +13,7 @@ variable {M H G P U : Type}
 structure Span where
   lo : Option Int
   hi : Option Int
-  deriving Repr
+  deriving DecidableEq, Repr
 
 def Span.contains (s : Span) (d : Int) : Bool :=
   s.lo.all (fun a => decide (a ≤ d)) && s.hi.all (fun b => decide (d ≤ b))

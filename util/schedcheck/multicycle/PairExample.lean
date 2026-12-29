@@ -18,7 +18,7 @@ theorem launches (d : Nat) :
     [[launch (sample d) Bool.not true],[launch (sample d) Bool.not false]] = two d := rfl
 
 def accepts (d : Nat) (q : List Bool) :=
-  check (sample d) rows (inventory d).ids id q
+  check (sample d) (rows reference) (inventory d).ids id q
 
 /-- All clocks through the end of both bodies, including the two
 otherwise idle clocks after the immediate operation. -/
@@ -30,35 +30,47 @@ theorem boundaries :
     checkTimedCalls (plan Bool).rows (two 3) 6 = true ∧
     accepts 3 [true,false] = true ∧ accepts 3 [false,true] = false := by decide
 
-/-- The first legal forward spacing is three. Decide the finite
-window and use the verified tail for all remaining spacings. -/
-theorem forward_iff (d : Nat) : accepts d [true,false] = true ↔ 3 ≤ d := by
-  by_cases late : 3 ≤ d
-  · have nd : [true,false].Nodup := by decide
-    rw [accepts,check_iff _ _ _ (fun h => ((inventory d).full h).mp),and_iff_right nd,
-      satisfies_iff_not_forbids _ _ _ nd]
-    refine iff_of_true ⟨fun h _ => by cases h <;> decide,?_⟩ late
-    have allowed : ¬ Forbids (sample d) rows true false .forward := by
-      have hit := pattern.check_exact methods depth full checked (sample d)
-        (h := true) (k := false) rfl rfl (by decide)
-      simp only [Forbids,rows,Horizon.Pattern.generate,checked,ite_true,hit]
-      change ¬ (pattern.mask true false (Horizon.bin depth ((d:Int)-0))).permits .forward = false
-      have tail : Horizon.bin depth ((d:Int)-0) = .late := by
-        rw [depth_eq]
-        unfold Horizon.bin
-        split
-        · omega
-        split
-        · rfl
-        omega
-      rw [tail]
-      decide
+/-- With two distinct owners the reverse orientation adds no
+additional condition beyond the forward decision. -/
+theorem check_pair (d : Nat) (rs : List (Interaction Bool Empty)) :
+    check (sample d) rs (inventory d).ids id [true,false] = true ↔
+      ¬ Forbids (sample d) rs true false .forward := by
+  have nd : [true,false].Nodup := by decide
+  rw [check_iff _ _ _ (fun h => ((inventory d).full h).mp),and_iff_right nd,
+    satisfies_iff_not_forbids _ _ _ nd]
+  constructor
+  · exact fun ok => ok.2 true false rfl rfl .forward (by simp [At])
+  · intro allowed
+    refine ⟨fun h _ => by cases h <;> decide,?_⟩
     intro a b _ _ p atPos
     by_cases eq : a = b
     · subst b
       exact MethodRows.not_self _ _ _ _
     cases a <;> cases b <;> cases p <;>
       simp [At,forbids_reverse_eq_forward] at eq atPos ⊢ <;> exact allowed
+
+/-- The first legal forward spacing is three. Decide the finite
+window and use the verified tail for all remaining spacings. -/
+theorem forward_iff (d : Nat) : accepts d [true,false] = true ↔ 3 ≤ d := by
+  by_cases late : 3 ≤ d
+  · rw [accepts,check_pair]
+    refine iff_of_true ?_ late
+    have hit := (pattern reference).check_exact methods (depth reference) full checked (sample d)
+      (h := true) (k := false) rfl rfl (by decide)
+    change ¬ Forbids _ ((pattern reference).generate methods (depth reference)) true false .forward
+    simp only [Forbids,Horizon.Pattern.generate,checked,ite_true,hit]
+    change ¬ ((pattern reference).mask true false
+      (Horizon.bin (depth reference) ((d:Int)-0))).permits .forward = false
+    have tail : Horizon.bin (depth reference) ((d:Int)-0) = .late := by
+      rw [depth_eq]
+      unfold Horizon.bin
+      split
+      · omega
+      split
+      · rfl
+      omega
+    rw [tail]
+    decide
   · have small : ∀ k : Fin 3, accepts k.val [true,false] = false := by decide
     rw [small ⟨d,by omega⟩]
     simp [late]
@@ -66,24 +78,24 @@ theorem forward_iff (d : Nat) : accepts d [true,false] = true ↔ 3 ≤ d := by
 /-- Strict ordering fails in both directions at +1. Grouping the
 calls is possible chronologically but their native cuts differ. -/
 theorem crossed (ops : MkPair.Ops Bool) (E : EqC Bool) (u : MkPair.St → Nat → Bool) :
-    let m := model Bool.not ops E u (inventory 1)
+    let m := model reference Bool.not ops E u (inventory 1)
     checkTimedCalls (plan Bool).rows (two 1) 4 = true ∧
     ¬ m.Supports true false .forward ∧ ¬ m.Supports true false .reverse ∧
-    m.Supports true false .joint ∧ publish (sample 1) true ≠ publish (sample 1) false := by
-  have exactMask := exact_rows Bool.not ops E u (inventory 1)
+    m.Supports true false .joint ∧ publish reference (sample 1) true ≠ publish reference (sample 1) false := by
+  have exactMask := exact_rows reference Bool.not ops E u (inventory 1)
     (h := true) (k := false) rfl rfl (by decide)
   refine ⟨boundaries.1,(exactMask .forward).mp (by decide),
     (exactMask .reverse).mp (by decide),?_,by decide⟩
   exact Classical.byContradiction fun no =>
-    (by decide : ¬ Forbids (sample 1) rows true false .joint) ((exactMask .joint).mpr no)
+    (by decide : ¬ Forbids (sample 1) (rows reference) true false .joint) ((exactMask .joint).mpr no)
 
 /-- Run every passing forward spacing through the bridge for arbitrary
 operators, initial registers, skipped values and publication cuts. -/
 theorem accepted (d : Nat) (late : 3 ≤ d) (ops : MkPair.Ops Bool) (E : EqC Bool) (u : MkPair.St → Nat → Bool)
     (lv : MkPair.Leaves Bool ops.toB) (sub : MkPair.Subs Bool)
     (sk : (j : MkPair.I) → (MkPair.implK ops lv sub j).U) :
-    Publishes Bool.not ops E u lv sub sk (inventory d) id [true,false] (publish (sample d)) :=
-  publishes Bool.not ops E u lv sub sk (inventory d) id [true,false] (publish (sample d))
+    Publishes reference Bool.not ops E u lv sub sk (inventory d) id [true,false] (publish reference (sample d)) :=
+  publishes reference Bool.not ops E u lv sub sk (inventory d) id [true,false] (publish reference (sample d))
     ((forward_iff d).mpr late) (fun _ _ => rfl)
 
 /-- Concrete Boolean operators for a witness. total computes xor,
@@ -111,21 +123,21 @@ private def observe (st : Store (Key Bool) Bool) :=
 private noncomputable def outcome (d : Nat) (es : List (Event Bool)) :=
   (run (step (sample d) Bool.not ops eqC skipped) es initial).map observe
 
-private def trace (d : Nat) := (inventory d).trace events (stamp (sample d))
+private def trace (d : Nat) := (inventory d).trace events (stamp reference (sample d))
 
 private theorem trace_eq (d : Nat) :
-    let le := fun a b => decide (stamp (sample d) a ≤ stamp (sample d) b)
+    let le := fun a b => decide (stamp reference (sample d) a ≤ stamp reference (sample d) b)
     trace d = ((events true).mergeSort le).merge ((events false).mergeSort le) le :=
   List.mergeSort_append (events true) (events false) (by decide) (by decide)
 
 private theorem order_three :
-    (inventory 3).trace events (stamp (sample 3)) =
+    (inventory 3).trace events (stamp reference (sample 3)) =
       [(true,false),(true,true),(false,false),(false,true)] := by
   change trace 3 = _
   rw [trace_eq]
   simp +decide [events]
 
-theorem aligned_three : aligned Bool.not (inventory 3) (two 3) 6 = true := by
+theorem aligned_three : aligned reference Bool.not (inventory 3) (two 3) 6 = true := by
   simp only [aligned,atClock,order_three]
   decide
 
@@ -136,16 +148,17 @@ theorem hardware_three (ops : MkPair.Ops Bool) (E : EqC Bool) (u : MkPair.St →
     (sk : (j : MkPair.I) → (MkPair.implK ops lv sub j).U)
     (hw : (plan Bool).Run (MkPair.modU ops E lv sub) (two 3) 6)
     (log : Event Bool → Bool) (k : Nat) (hk : k ≤ 6) :
-    Explains ops E lv sub u sk Bool.not (inventory 3) hw id [true,false]
-      (publish (sample 3)) log k := by
+    Explains reference ops E lv sub u sk Bool.not (inventory 3) hw id [true,false]
+      (publish reference (sample 3)) log k := by
   obtain ⟨_,_,_,_,_,_,ticks,_,_⟩ := boundaries
-  exact hardware ops E lv sub u sk Bool.not (inventory 3) hw id [true,false] (publish (sample 3))
+  exact hardware reference ops E lv sub u sk Bool.not (inventory 3) hw id [true,false]
+    (publish reference (sample 3))
     ticks aligned_three ((forward_iff 3).mpr (by decide)) (fun _ _ => rfl) log k hk
 
 theorem outcomes :
     outcome 1 (trace 1) = some (true,false,true) ∧
-    outcome 1 (serial (inventory 1) id [true,false]) = some (true,true,false) ∧
-    outcome 1 (serial (inventory 1) id [false,true]) = some (false,false,true) ∧
+    outcome 1 (serial reference (inventory 1) id [true,false]) = some (true,true,false) ∧
+    outcome 1 (serial reference (inventory 1) id [false,true]) = some (false,false,true) ∧
     outcome 3 (trace 3) = some (true,true,false) := by
   have first : trace 1 = [(true,false),(false,false),(false,true),(true,true)] := by
     rw [trace_eq]
@@ -162,8 +175,8 @@ private abbrev exec (d : Nat) :=
 serialization a final register differs, in the other total differs. -/
 theorem different :
     ∃ out, exec 1 (trace 1) initial out ∧
-      ¬ exec 1 (serial (inventory 1) id [true,false]) initial out ∧
-      ¬ exec 1 (serial (inventory 1) id [false,true]) initial out := by
+      ¬ exec 1 (serial reference (inventory 1) id [true,false]) initial out ∧
+      ¬ exec 1 (serial reference (inventory 1) id [false,true]) initial out := by
   obtain ⟨out,ran⟩ := progress (sample 1) Bool.not ops eqC skipped {} {} child (trace 1) initial
   have value (es : List (Event Bool)) (ok : exec 1 es initial out) :
       outcome 1 es = some (observe out) := by
@@ -180,7 +193,7 @@ theorem different :
 
 theorem same :
     ∃ out, exec 3 (trace 3) initial out ∧
-      exec 3 (serial (inventory 3) id [true,false]) initial out ∧
+      exec 3 (serial reference (inventory 3) id [true,false]) initial out ∧
       observe out = (true,true,false) := by
   obtain ⟨out,ran⟩ := progress (sample 3) Bool.not ops eqC skipped {} {} child (trace 3) initial
   refine ⟨out,ran,(accepted 3 (by decide) ops eqC skipped {} {} child).drained _ _ ran,?_⟩
@@ -192,7 +205,7 @@ private def initialRegs : InferPair.Registers ops {} {}
   | ⟨.reg,i⟩ => initial (.inl i)
 
 private noncomputable def circuit (d : Nat) :=
-  Circuit.witness ops eqC {} {} (two d) initialRegs 6
+  Circuit.witness reference ops eqC {} {} (two d) initialRegs 6
 
 /-- The actual output of total at clock zero and the register state
 after six clocks, read from the generated hardware witness. -/
@@ -210,28 +223,28 @@ theorem wire_values :
 /-- A closed instance of the native-to-atomic theorem. Even the run,
 its initial state and the skipped values are supplied here. -/
 theorem verified_circuit (k : Nat) (hk : k ≤ 6) :
-    Explains ops eqC {} {} skipped child Bool.not (inventory 3) (circuit 3) id [true,false]
-      (publish (sample 3)) (fun e => initial (.inr e)) k :=
+    Explains reference ops eqC {} {} skipped child Bool.not (inventory 3) (circuit 3) id [true,false]
+      (publish reference (sample 3)) (fun e => initial (.inr e)) k :=
   hardware_three ops eqC skipped {} {} child (circuit 3) _ k hk
 
 /-- Run the full-state version on the same hardware, including
 the two idle clocks following the last operation. -/
 theorem verified_drain :
-    Drained ops eqC {} {} skipped child Bool.not (inventory 3) (circuit 3) id [true,false]
+    Drained reference ops eqC {} {} skipped child Bool.not (inventory 3) (circuit 3) id [true,false]
       (fun e => initial (.inr e)) := by
   obtain ⟨_,_,_,_,_,_,ticks,_,_⟩ := boundaries
-  exact hardware_drained ops eqC {} {} skipped child Bool.not (inventory 3) (circuit 3) id
-    [true,false] (publish (sample 3)) ticks aligned_three ((forward_iff 3).mpr (by decide))
+  exact hardware_drained reference ops eqC {} {} skipped child Bool.not (inventory 3) (circuit 3) id
+    [true,false] (publish reference (sample 3)) ticks aligned_three ((forward_iff 3).mpr (by decide))
     (fun _ _ => rfl) (by intro h _; cases h <;> decide) _
 
 /-- Any explanation of the wire and the two registers must match
 this observable projection of the serial execution. -/
 private theorem serial_pins (d : Nat) (q : List Bool)
-    (ran : Drained ops eqC {} {} skipped child Bool.not (inventory d) (circuit d) id q
+    (ran : Drained reference ops eqC {} {} skipped child Bool.not (inventory d) (circuit d) id q
       (fun e => initial (.inr e))) :
-    outcome d (serial (inventory d) id q) = some (pins d) := by
+    outcome d (serial reference (inventory d) id q) = some (pins d) := by
   obtain ⟨saved,executes,seen⟩ := ran
-  have mem : (true,false) ∈ (inventory d).trace events (stamp (sample d)) :=
+  have mem : (true,false) ∈ (inventory d).trace events (stamp reference (sample d)) :=
     ((inventory d).mem_trace _ _ _).mpr ⟨true,rfl,List.mem_cons_self⟩
   obtain ⟨t,time,wire⟩ := seen _ mem
   change (0 : Int) = t.val at time
@@ -249,7 +262,7 @@ private theorem serial_pins (d : Nat) (q : List Bool)
 /-- At +1 the actual hardware observations rule out both orders,
 even after enough idle clocks for every call to finish. -/
 theorem no_serial_drain :
-    let explains := fun q => Drained ops eqC {} {} skipped child Bool.not
+    let explains := fun q => Drained reference ops eqC {} {} skipped child Bool.not
       (inventory 1) (circuit 1) id q (fun e => initial (.inr e))
     ¬ explains [true,false] ∧ ¬ explains [false,true] := by
   constructor <;> intro bad

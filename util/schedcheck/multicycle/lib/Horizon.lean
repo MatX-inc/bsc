@@ -151,17 +151,33 @@ namespace Pattern
 
 variable (f : Pattern M D)
 
-/-- Three decisions for one interfering event pair. Strict ordering
-also preserves publication order. Joint ordering is local to an owner. -/
-def permits (x : M) (a : D) (y : M) (b : D) (d : Bin) : Position → Bool
-  | .forward => !leAt (f.time y b) (f.time x a) d.flip && leAt (f.publish x) (f.publish y) d
-  | .reverse => !leAt (f.time x a) (f.time y b) d && leAt (f.publish y) (f.publish x) d.flip
+/-- Only a strict order compares the publication cuts. -/
+def cutOrder (x y : M) (d : Bin) : Position → Bool
+  | .forward => leAt (f.publish x) (f.publish y) d
+  | .reverse => leAt (f.publish y) (f.publish x) d.flip
+  | .joint => true
+
+/-- Evaluate the physical part of the decision with one supplied
+publication comparison. A joint order is local to an owner. -/
+def permitsWith (x : M) (a : D) (y : M) (b : D) (d : Bin) (cut : Bool) : Position → Bool
+  | .forward => !leAt (f.time y b) (f.time x a) d.flip && cut
+  | .reverse => !leAt (f.time x a) (f.time y b) d && cut
   | .joint => (f.allows x a y b && !leAt (f.time y b) (f.time x a) d.flip) ||
       (f.allows y b x a && !leAt (f.time x a) (f.time y b) d)
+
+def permits (x : M) (a : D) (y : M) (b : D) (d : Bin) (p : Position) : Bool :=
+  f.permitsWith x a y b d (f.cutOrder x y d p) p
+
+def testWith (x y : M) (d : Bin) (p : Position) (cut : Bool) : Bool :=
+  (f.sites x).all fun a => (f.sites y).all fun b =>
+    if f.interferes x a y b then f.permitsWith x a y b d cut p else true
 
 def test (x y : M) (d : Bin) (p : Position) : Bool :=
   (f.sites x).all fun a => (f.sites y).all fun b =>
     if f.interferes x a y b then f.permits x a y b d p else true
+
+theorem test_eq (x y : M) (d : Bin) (p : Position) :
+    f.test x y d p = f.testWith x y d p (f.cutOrder x y d p) := rfl
 
 def mask (x y : M) (d : Bin) : Mask :=
   ⟨f.test x y d .joint, f.test x y d .forward, f.test x y d .reverse⟩
@@ -224,7 +240,7 @@ theorem horizon (bound : f.Bounded L) (real : f.Describes m event) {h k : H}
     have pk := (bound (m.sample.method k)).1
     rw [ite_eq_left (hit.mp dep), imp_iff_right dep]
     cases p <;>
-      simp only [permits, respects, Calendar.lag, leAt_eq ea eb, leAt_flip ea eb,
+      simp only [permits, permitsWith, cutOrder, respects, Calendar.lag, leAt_eq ea eb, leAt_flip ea eb,
         leAt_eq ph pk, leAt_flip ph pk, joint, back, real.time h lh a ha,
         real.time k lk b hb, real.publish h lh, real.publish k lk, Bool.or_eq_true,
         Bool.and_eq_true, Bool.not_eq_true', decide_eq_false_iff_not, decide_eq_true_eq] <;> grind

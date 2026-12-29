@@ -53,6 +53,8 @@ Reversing the two directed forms gives the other two of the eight possible place
 
 **Timing** starts at successful acceptance. Use `method mac sample +0 result +3 through +3.end publish +4`. The final result can feed another call at +3 if its validity and the signal path permit the use. State hazards remain in force. Publication covers all updates. A retained output can last longer. The surface checks cycle bounds only. Unspecified sample and return roles depend on the original typed signature. Their default clocks are acceptance and publication respectively. Publication defaults to +0.
 
+For an open publication clock use the [timing inference API](Scheduling.md#infer-issue-and-publication-clocks). The reader resolves a concrete contract. In [PairPlan](examples/PairPlan.sched), the parameter `D` specifies an observable completion requirement. The inference example can also take just the rows and derive the earliest feasible clocks.
+
 ## Specialize once, test many orders
 
 [The FIFO](examples/FIFO.sched) selects one order for each value of D. The core of its declaration is

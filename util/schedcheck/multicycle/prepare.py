@@ -51,6 +51,7 @@ def collect(args):
         if not args.claim or not all(NAME.fullmatch(n) for n in args.claim.split(".")):
             raise ValueError("Pass --claim with the qualified name of the theorem to audit")
         for example in ("GeneratedPair", "InferPair", "PairFootprints", "PairAtomic", "PairNative", "PairExample",
+                        "PairTiming", "PairInferred", "TimingChecks",
                         "TimedCallsTest", "Overlap", "RowFootprintExamples",
                         "AccRows", "PipeRows", "PipeFootprints", "PipePrefix",
                         "RowAccumulator", "RowPipeline", "RowAdmission", "RowSystem", "SharedSchedule",
@@ -70,6 +71,7 @@ def collect(args):
             raise ValueError("Pass --proof with --generated or --claim")
         claims = ["Schedcheck.Multicycle." + n for n in
                   ("checked_schedule", "checked_target", "checkOrder_exact", "PhaseSchedule.drained_exact",
+                   "before_endPhase",
                    "rows_publish_atomically", "rows_publish_atomically_enclosing",
                    "rows_publish_atomically_physical", "rows_final_state", "checked_rows_publish_atomically",
                    "checkOrder_publishes_atomically", "rows_source_atomicity",
@@ -91,7 +93,18 @@ def collect(args):
                       ("Access.conflicts_iff", "Pattern.bounded_depth", "Pattern.horizon",
                        "Pattern.inventory_exact", "Pattern.check_exact", "Pattern.generate_exact",
                        "Pattern.generate_cover", "probes_complete", "Pattern.extend_exact",
-                       "Pattern.fromInventory_eq"))
+                       "Pattern.fromInventory_eq", "Line.read_iff", "inspect_bin", "endpoints_fit",
+                       "Pattern.check_unbounded"))
+        claims.extend("Multicycle.ClockSearch." + n for n in
+                      ("Window.mem", "assignments_iff", "forced_iff", "Edge.least"))
+        claims.extend("Multicycle.Annotations.TimingInference.Placement." + n for n in
+                      ("ordered_iff", "bounds_iff", "atLeast_iff", "accepts_iff", "solutions_iff",
+                       "all_masks", "matched", "minimum", "meet_fits", "delay_mask", "delay_fits",
+                       "self_mask", "possible_of_fits", "earliest_iff", "unconstrained", "impossible_iff"))
+        claims.extend("Schedcheck.Multicycle.TimingProgram." + n for n in
+                      ("actual_eq", "native_iff", "alternatives_iff", "infer_iff", "representative",
+                       "placement_iff", "feasible_iff", "forcedPlacement_iff", "forcedPublication_iff",
+                       "delay", "unpinned", "selected", "coverage", "test_rows"))
         claims.extend("Multicycle.ValueFlow.Composition.Reservation." + n for n in
                       ("decision", "refused_iff", "sublist", "maximal",
                        "outstanding", "bounded", "safe", "faithful_iff",
@@ -101,10 +114,30 @@ def collect(args):
                              ("rows_final_state", "Multicycle.ProtectedCut.reorder"),
                              ("checked_row_result", "rows_publish_atomically"),
                              ("common_order_atomicity", "rows_publish_atomically")])
+        dependencies.extend([
+            ("TimingProgram.placement_iff", "Multicycle.ClockSearch.Edge.least"),
+            ("TimingProgram.forcedPublication_iff", "Multicycle.Annotations.TimingInference.Placement.atLeast_iff"),
+            ("TimingProgram.selected", "Multicycle.Annotations.TimingInference.Placement.earliest_iff"),
+            ("TimingProgram.selected", "PhaseSchedule.drained_exact"),
+            ("TimingProgram.coverage", "Multicycle.Annotations.Horizon.Pattern.generate_cover"),
+            ("TimingProgram.test_rows", "Multicycle.Annotations.Horizon.Pattern.horizon"),
+        ])
         if examples:
             data["MkPair"] = (ROOT / GENERATED).read_bytes()
-            roots.extend(["GeneratedPair", "PairExample", "TimedCallsTest", "Overlap", "SurfaceChecks",
-                          "RowSystem", "SharedScale"])
+            roots.extend(["GeneratedPair", "PairInferred", "TimingChecks", "TimedCallsTest", "Overlap",
+                          "SurfaceChecks", "RowSystem", "SharedScale"])
+            claims.extend("Schedcheck.Multicycle.TimingChecks." + n for n in
+                          ("cross_method", "strict", "phases", "table_forces", "inverted", "chain",
+                           "diagnostic_limit", "unsupported_rows"))
+            claims.extend("Schedcheck.Multicycle.PairTiming." + n for n in
+                          ("clocks_injective", "target_eq", "self_forward", "cross_forward", "determined",
+                           "write_clock", "resize", "complete", "forward_choices", "sparse_choices",
+                           "forced", "exact_choices", "pinned",
+                           "priority", "collision", "recovered", "standard", "faster", "from_rows",
+                           "held", "unanchored", "all_delays", "neither_forced", "regenerated",
+                           "exact_rows", "aligned_all", "forward_passes", "bridge", "by_spacing",
+                           "inferred_circuit", "faster_circuit", "unanchored_circuit", "rows_circuit",
+                           "held_circuit", "same_circuit", "same_wires"))
             claims.extend("Schedcheck.Multicycle." + n for n in
                           ("GeneratedPair.footprints", "GeneratedPair.calls_in_footprint",
                            "GeneratedPair.compiled", "GeneratedPair.emitted_eq",
@@ -123,6 +156,7 @@ def collect(args):
                            "PairFootprints.Circuit.drives", "PairFootprints.Circuit.step",
                            "PairFootprints.Circuit.assertions", "PairFootprints.Circuit.ready",
                            "PairFootprints.Example.launches", "PairFootprints.Example.boundaries",
+                           "PairFootprints.Example.check_pair",
                            "PairFootprints.Example.forward_iff", "PairFootprints.Example.crossed",
                            "PairFootprints.Example.accepted",
                            "PairFootprints.Example.outcomes", "PairFootprints.Example.different",
@@ -180,7 +214,39 @@ def collect(args):
                            "Shared.route", "Shared.scale_slot", "Shared.step_pins", "Shared.direct_pins",
                            "Shared.outputs", "Shared.grants_visible", "Shared.fair_pins_iff",
                            "Shared.implements", "Shared.retry"))
+            dependencies.extend(("PairTiming." + theorem, "PairTiming.bridge") for theorem in
+                                ("inferred_circuit", "faster_circuit", "unanchored_circuit",
+                                 "rows_circuit", "held_circuit"))
             dependencies.extend([
+                ("PairFootprints.placement", "TimingProgram.actual_eq"),
+                ("PairFootprints.cover", "TimingProgram.coverage"),
+                ("PairTiming.complete", "PairTiming.write_clock"),
+                ("PairTiming.complete", "PairTiming.resize"),
+                ("PairTiming.complete", "TimingProgram.actual_eq"),
+                ("PairTiming.complete", "TimingProgram.alternatives_iff"),
+                ("PairTiming.exact_rows", "Multicycle.Annotations.Horizon.Pattern.check_unbounded"),
+                ("PairTiming.exact_rows", "InferPair.program_accesses"),
+                ("PairTiming.all_delays", "TimingProgram.delay"),
+                ("PairTiming.same_wires", "PairTiming.regenerated"),
+                ("PairTiming.same_wires", "PairTiming.same_circuit"),
+                ("PairTiming.inferred_circuit", "PairTiming.standard"),
+                ("PairTiming.faster_circuit", "PairTiming.faster"),
+                ("PairTiming.unanchored_circuit", "PairTiming.unanchored"),
+                ("PairTiming.rows_circuit", "PairTiming.from_rows"),
+                ("PairTiming.held_circuit", "PairTiming.held"),
+                ("PairTiming.inferred_circuit", "TimingProgram.selected"),
+                ("PairTiming.inferred_circuit", "Multicycle.ClockSearch.Edge.least"),
+                ("PairTiming.inferred_circuit", "PhaseSchedule.drained_exact"),
+                ("PairTiming.inferred_circuit", "TimingProgram.test_rows"),
+                ("PairTiming.inferred_circuit", "TimingProgram.coverage"),
+                ("PairTiming.inferred_circuit", "PairTiming.aligned_all"),
+                ("PairTiming.inferred_circuit", "MkPair.built"),
+                ("PairTiming.inferred_circuit", "PhaseSchedule.built_serial"),
+                ("PairTiming.inferred_circuit", "PairFootprints.Circuit.step"),
+                ("PairTiming.inferred_circuit", "InferPair.program_accesses"),
+                ("PairTiming.inferred_circuit", "PairFootprints.publishes"),
+                ("PairTiming.inferred_circuit", "rows_publish_atomically_physical"),
+                ("PairTiming.inferred_circuit", "rows_final_state"),
                 ("GeneratedPair.calls_in_footprint", "MkPair.fpOk"),
                 ("GeneratedPair.calls_in_footprint", "GeneratedPair.footprints"),
                 ("PairFootprints.issued", "MkPair.fpOk"),

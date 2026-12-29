@@ -31,13 +31,32 @@ structure Line (M : Type) where
   rhs : M
   lag : Span
   bans : List Restriction
-  deriving Repr
+  deriving DecidableEq, Repr
 
 def Line.row (r : Line M) : Interaction M G where
   lhs := [r.lhs]
   rhs := [r.rhs]
   lag := r.lag
   restrictions := r.bans
+
+/-- Import only the unconditional singleton fragment. Silently dropping
+a guard, a rank restriction or an endpoint would change the inverse problem. -/
+def Line.read? (r : Interaction M G) : Option (Line M) :=
+  match r.lhs, r.rhs, r.phaseLag, r.guard with
+  | [x], [y], ⟨none,none⟩, .always => some ⟨x,y,r.lag,r.restrictions⟩
+  | _, _, _, _ => none
+
+theorem Line.read_iff (r : Interaction M G) (l : Line M) : Line.read? r = some l ↔ r = l.row := by
+  constructor
+  · rcases r with ⟨xs,ys,ks,lag,phase,g⟩
+    simp only [Line.read?]
+    split
+    · intro eq
+      cases Option.some.inj eq
+      rfl
+    · simp
+  · rintro rfl
+    rfl
 
 variable [DecidableEq M] [DecidableEq H]
 
@@ -149,6 +168,20 @@ private theorem lookup_eq {L : Nat} {rs : List (Line M)} (fit : rs.all (Line.fit
 
 def inspect (rs : List (Line M)) (x y : M) (d : Bin) : Mask :=
   (Mask.lower (lookup rs x y d)).meet (Mask.lower (lookup rs y x d.flip)).swap
+
+theorem inspect_bin {L : Nat} {rs : List (Line M)} (fit : rs.all (Line.fits L) = true)
+    (x y : M) (d : Int) : inspect rs x y (bin L d) = inspect rs x y (.lag d) := by
+  have same (a b : M) (n : Int) : lookup rs a b (bin L n) = lookup rs a b (.lag n) := by
+    unfold lookup
+    simp only [List.flatMap_def]
+    apply congrArg List.flatten
+    apply List.map_congr_left
+    intro r hr
+    have hit : r.hits a b (bin L n) = r.hits a b (.lag n) := by
+      rw [Bool.eq_iff_iff,hits_iff r (List.all_eq_true.mp fit r hr)]
+      simp [Line.hits,and_assoc]
+    rw [hit]
+  rw [inspect,inspect,flip_bin,Bin.flip,same,same]
 
 namespace Pattern
 

@@ -110,8 +110,8 @@ theorem back_order (flag : Bool) {x y : Method} {a b : Int} {p : Position}
     omega
   rw [ite_eq_left hit] at edge
   cases p <;>
-    simp only [Horizon.Pattern.permits, Horizon.leAt_eq (bound x) (bound y),
-      Horizon.leAt_flip (bound x) (bound y)] at edge <;>
+    simp only [Horizon.Pattern.permits, Horizon.Pattern.permitsWith, Horizon.Pattern.cutOrder,
+      Horizon.leAt_eq (bound x) (bound y), Horizon.leAt_flip (bound x) (bound y)] at edge <;>
     simp only [offset, Horizon.Offset.atTime, le, Bool.and_eq_true, Bool.or_eq_true,
       Bool.not_eq_true', decide_eq_false_iff_not] at edge ⊢ <;> grind
 

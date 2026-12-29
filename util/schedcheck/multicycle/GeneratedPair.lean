@@ -56,14 +56,29 @@ theorem calls_in_footprint {V : Type} (ops : MkPair.Ops V) (E : EqC V)
   rw [← footprints ops E m]
   exact MkPair.fpOk ops E u oc w (.inl m)
 
-/-- A selected placement. The first operation reads total and writes put
-two clocks later. The other operation uses copy then put immediately. -/
-def plan (V : Type) : PhaseSchedule MkPair.X Bool V V 3 where
-  body late := if late then [⟨0,(total,id)⟩,⟨2,(put,id)⟩] else [⟨0,(copy,id)⟩,⟨0,(put,id)⟩]
+/-- The client chooses the two operation bodies and their argument
+wiring. Both read at acceptance. The delayed put has one free clock
+in the implementation span, and the immediate put is fixed.
+Read and write use phases 0 and 1. The default cut follows both. -/
+def template (V : Type) (last : Nat) :
+    TimingProgram MkPair.X Bool Bool (Fin 2) V V (Fin (last+1)) (last+1) where
+  names := [true,false]
+  full := by decide
   methods := [total,copy,put]
   mandatory := by intro _ h; contradiction
-  keys := [(false,0),(false,1),(false,2),(true,0),(true,1),(true,2)]
-  full := by rintro ⟨m,k⟩; cases m <;> revert k <;> decide
+  sites _ := [false,true]
+  child late write := if write then put else if late then total else copy
+  argument _ _ := id
+  access m := ⟨reads m,writes m⟩
+  clock k late write := if late && write then k else 0
+  phase _ write := write.toNat
+
+/-- Three clocks suffice for the example. PairTiming.complete proves
+that extending the span cannot uncover another solution. -/
+abbrev program (V : Type) := template V 2
+
+/-- The original two-cycle witness, retained as a regression case. -/
+def plan (V : Type) := (program V).schedule 2
 
 def two (t : Nat) : Launches Bool Bool := [[⟨true,false,0⟩],[⟨false,true,t⟩]]
 

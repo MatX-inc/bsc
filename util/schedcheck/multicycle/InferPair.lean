@@ -71,8 +71,7 @@ theorem sample : infer (plan Bool) (GeneratedPair.two 1) =
   decide
 
 def shifted (d : Fin 3) : PhaseSchedule MkPair.X Bool Bool Bool 3 :=
-  { plan Bool with body := fun late => if late then
-      [⟨0,(GeneratedPair.total,id)⟩,⟨d,(GeneratedPair.put,id)⟩] else (plan Bool).body false }
+  (GeneratedPair.program Bool).schedule d
 
 def solo : Launches Bool Bool := [[⟨true,false,0⟩]]
 

@@ -6,10 +6,9 @@ the exact method result returned by those wires at every site. -/
 
 open Modular Emit Multicycle.ProtectedCut Multicycle.Annotations
 namespace Schedcheck.Multicycle.PairFootprints
-open GeneratedPair (plan)
 open InferPair
 
-variable {V H P : Type} {n : Nat} (ops : MkPair.Ops V) (E : EqC V)
+variable (τ : Timing) {V H P : Type} {n : Nat} (ops : MkPair.Ops V) (E : EqC V)
   (lv : MkPair.Leaves V ops.toB) (sub : MkPair.Subs V)
 
 /-- This particular fixture has an empty disjointness table. -/
@@ -99,21 +98,21 @@ variable {s} (i : Inventory s)
 /-- A hardware clock can be consumed when its flattened method names
 and operands agree with the modeled sites in physical order. -/
 def atClock (t : Nat) :=
-  (i.trace events (stamp s)).filter fun e => decide ((stamp s e).cycle = t)
+  (i.trace events (stamp τ s)).filter fun e => decide ((stamp τ s e).cycle = t)
 
 def aligned [DecidableEq V] (owners : Launches Bool V) (n : Nat) : Bool :=
   (List.range n).all fun t =>
-    decide (((plan V).groupsAt owners t).flatten = (atClock i t).map (portCall s arg))
+    decide (((τ.schedule V).groupsAt owners t).flatten = (atClock τ i t).map (portCall s arg))
 
 variable {owners : Launches Bool V}
-  (hw : (plan V).Run (MkPair.modU ops E lv sub) owners n)
+  (hw : (τ.schedule V).Run (MkPair.modU ops E lv sub) owners n)
 
 theorem tick [Inhabited V] [DecidableEq V]
-    (ok : checkTimedCalls (plan V).rows owners n = true) (matchSites : aligned arg i owners n = true)
+    (ok : checkTimedCalls (τ.schedule V).rows owners n = true) (matchSites : aligned τ arg i owners n = true)
     (t : Fin n) (log : Event H → V) :
-    Executes s arg ops E u lv sub sk (atClock i t.val) (store ops lv sub (hw.state t.castSucc) log)
-      (store ops lv sub (hw.state t.succ) (remember s (hw.outputs t) (atClock i t.val) log)) := by
-  obtain ⟨orders,run⟩ := (plan V).built_serial (built ops E lv sub) hw ok
+    Executes s arg ops E u lv sub sk (atClock τ i t.val) (store ops lv sub (hw.state t.castSucc) log)
+      (store ops lv sub (hw.state t.succ) (remember s (hw.outputs t) (atClock τ i t.val) log)) := by
+  obtain ⟨orders,run⟩ := (τ.schedule V).built_serial (built ops E lv sub) hw ok
   obtain ⟨groupsEq,exec⟩ := run t
   obtain ⟨final,ran,last,_⟩ := exec (u,sk)
   have flat := flatten_clock (child := (MkPair.modU ops E lv sub).at (u,sk))
@@ -127,38 +126,38 @@ def boundary (k : Nat) : CutTime := ⟨k,-1⟩
 
 omit [DecidableEq H] in
 private theorem before {s : Sample H Bool Empty} (k : Nat) (e : Event H) :
-    decide (stamp s e ≤ boundary k) = decide ((stamp s e).cycle < k) := by
+    decide (stamp τ s e ≤ boundary k) = decide ((stamp τ s e).cycle < k) := by
   apply Bool.eq_iff_iff.mpr
   simp only [decide_eq_true_eq]
-  change ((stamp s e).cycle < k ∨ ((stamp s e).cycle = k ∧ (e.2.toNat : Int) ≤ -1)) ↔ _
+  change ((stamp τ s e).cycle < k ∨ ((stamp τ s e).cycle = k ∧ (e.2.toNat : Int) ≤ -1)) ↔ _
   omega
 
 omit [DecidableEq H] in
-private theorem start : physical i (boundary 0) = [] := by
+private theorem start : physical τ i (boundary 0) = [] := by
   simp only [physical, before]
   apply List.filter_eq_nil_iff.mpr
   intro e _ hit
   have neg := of_decide_eq_true hit
-  change ((s.accept e.1).cycle : Int) + (offset (s.method e.1) e.2).cycle < (0 : Nat) at neg
+  change ((s.accept e.1).cycle : Int) + (offset τ (s.method e.1) e.2).cycle < (0 : Nat) at neg
   omega
 
 omit [DecidableEq H] in
 private theorem next (k : Nat) :
-    physical i (boundary (k+1)) = physical i (boundary k) ++ atClock i k := by
-  have sorted : (i.trace events (stamp s)).Pairwise
-      (fun a b => (stamp s a).cycle ≤ (stamp s b).cycle) :=
+    physical τ i (boundary (k+1)) = physical τ i (boundary k) ++ atClock τ i k := by
+  have sorted : (i.trace events (stamp τ s)).Pairwise
+      (fun a b => (stamp τ s a).cycle ≤ (stamp τ s b).cycle) :=
     (i.chronological _ _).imp fun le => le.elim Int.le_of_lt (fun h => Int.le_of_eq h.1)
   simp only [physical, atClock, before]
-  generalize i.trace events (stamp s) = xs at sorted ⊢
+  generalize i.trace events (stamp τ s) = xs at sorted ⊢
   induction xs with
   | nil => rfl
   | cons e es ih =>
     obtain ⟨le,tail⟩ := List.pairwise_cons.mp sorted
     simp only [List.filter_cons, decide_eq_true_eq, ih tail]
-    by_cases early : (stamp s e).cycle < k
-    · simp [early, show (stamp s e).cycle ≠ k by omega]
+    by_cases early : (stamp τ s e).cycle < k
+    · simp [early, show (stamp τ s e).cycle ≠ k by omega]
       omega
-    · have empty : es.filter (fun a => decide ((stamp s a).cycle < k)) = [] := by
+    · have empty : es.filter (fun a => decide ((stamp τ s a).cycle < k)) = [] := by
         apply List.filter_eq_nil_iff.mpr
         intro a ha hit
         exact early (Int.lt_of_le_of_lt (le a ha) (of_decide_eq_true hit))
@@ -168,12 +167,12 @@ private theorem next (k : Nat) :
 /-- Remember the actual return of each method at its own clock.
 There is no need for an output on an idle tick to remain stable. -/
 theorem prefix_executes [Inhabited V] [DecidableEq V]
-    (ok : checkTimedCalls (plan V).rows owners n = true) (matchSites : aligned arg i owners n = true)
+    (ok : checkTimedCalls (τ.schedule V).rows owners n = true) (matchSites : aligned τ arg i owners n = true)
     (log : Event H → V) (k : Nat) (hk : k ≤ n) :
-    ∃ saved, Executes s arg ops E u lv sub sk (physical i (boundary k))
+    ∃ saved, Executes s arg ops E u lv sub sk (physical τ i (boundary k))
         (store ops lv sub (hw.state 0) log) (store ops lv sub (hw.state ⟨k,Nat.lt_succ_of_le hk⟩) saved) ∧
-      ∀ e ∈ physical i (boundary k), ∃ t : Fin n, t.val < k ∧
-        (stamp s e).cycle = t.val ∧ (hw.outputs t).ret (methodAt s e) = saved e := by
+      ∀ e ∈ physical τ i (boundary k), ∃ t : Fin n, t.val < k ∧
+        (stamp τ s e).cycle = t.val ∧ (hw.outputs t).ret (methodAt s e) = saved e := by
   induction k with
   | zero =>
     rw [start]
@@ -181,13 +180,13 @@ theorem prefix_executes [Inhabited V] [DecidableEq V]
   | succ k ih =>
     let t : Fin n := ⟨k,hk⟩
     obtain ⟨prev,ran,older⟩ := ih (Nat.le_of_succ_le hk)
-    have now := tick ops E lv sub u sk arg i hw ok matchSites t prev
+    have now := tick τ ops E lv sub u sk arg i hw ok matchSites t prev
     rw [next]
-    refine ⟨remember s (hw.outputs t) (atClock i k) prev,?_,?_⟩
+    refine ⟨remember s (hw.outputs t) (atClock τ i k) prev,?_,?_⟩
     · rw [executes_iff,run_append, (executes_iff _ _ _ _ _ _ _ _ _ _ _).mp ran]
       exact (executes_iff _ _ _ _ _ _ _ _ _ _ _).mp now
     · intro e he
-      by_cases current : e ∈ atClock i k
+      by_cases current : e ∈ atClock τ i k
       · exact ⟨t,Nat.lt_succ_self _,of_decide_eq_true (List.mem_filter.mp current).2,
           by simp [remember,current]⟩
       · obtain ⟨j,prior,time,ret⟩ := older e ((List.mem_append.mp he).resolve_right current)
@@ -199,29 +198,29 @@ variable [DecidableEq P] (owner : H → P) (q : List P) (pub : P → CutTime)
 sites at the boundary after k clocks. -/
 def Explains (log : Event H → V) (k : Nat) : Prop :=
   let done := completed q pub (boundary k)
-  ∃ ref, Executes s arg ops E u lv sub sk (serial i owner done) (store ops lv sub (hw.state 0) log) ref ∧
+  ∃ ref, Executes s arg ops E u lv sub sk (serial τ i owner done) (store ops lv sub (hw.state 0) log) ref ∧
     ∀ h, s.live h = true → owner h ∈ done → ∀ e ∈ events h,
-      ∃ t : Fin n, t.val < k ∧ (stamp s e).cycle = t.val ∧
+      ∃ t : Fin n, t.val < k ∧ (stamp τ s e).cycle = t.val ∧
         (hw.outputs t).ret (methodAt s e) = ref (.inr e)
 
 /-- Native legality justifies each tick. The generated footprint
 rows justify the different ordering by published owners. -/
 theorem hardware [Inhabited V] [DecidableEq V]
-    (ok : checkTimedCalls (plan V).rows owners n = true) (matchSites : aligned arg i owners n = true)
-    (accepted : check s rows i.ids owner q = true)
-    (native : ∀ h, s.live h = true → pub (owner h) = publish s h)
+    (ok : checkTimedCalls (τ.schedule V).rows owners n = true) (matchSites : aligned τ arg i owners n = true)
+    (accepted : check s (rows τ) i.ids owner q = true)
+    (native : ∀ h, s.live h = true → pub (owner h) = publish τ s h)
     (log : Event H → V) (k : Nat) (hk : k ≤ n) :
-    Explains ops E lv sub u sk arg i hw owner q pub log k := by
-  obtain ⟨saved,ran,seen⟩ := prefix_executes ops E lv sub u sk arg i hw ok matchSites log k hk
-  have cert := publishes arg ops E u lv sub sk i owner q pub accepted native
+    Explains τ ops E lv sub u sk arg i hw owner q pub log k := by
+  obtain ⟨saved,ran,seen⟩ := prefix_executes τ ops E lv sub u sk arg i hw ok matchSites log k hk
+  have cert := publishes τ arg ops E u lv sub sk i owner q pub accepted native
   obtain ⟨ref,serialRun,agree⟩ := cert.atomic _ _ _ ran
   refine ⟨ref,serialRun,?_⟩
   intro h live done e mem
-  have due : publish s h ≤ boundary k := by
+  have due : publish τ s h ≤ boundary k := by
     rw [← native h live]
     exact of_decide_eq_true (List.mem_filter.mp done).2
-  have deadline : stamp s e ≤ publish s h := (model arg ops E u i).callDeadline h live e mem
-  have fired : e ∈ physical i (boundary k) := List.mem_filter.mpr
+  have deadline : stamp τ s e ≤ publish τ s h := (model τ arg ops E u i).callDeadline h live e mem
+  have fired : e ∈ physical τ i (boundary k) := List.mem_filter.mpr
     ⟨(i.mem_trace _ _ e).mpr ⟨h,live,mem⟩,decide_eq_true (CutTime.le_trans deadline due)⟩
   obtain ⟨t,prior,time,ret⟩ := seen e fired
   exact ⟨t,prior,time,ret.trans (agree e (by rw [owned h e mem]; exact done))⟩
@@ -229,29 +228,29 @@ theorem hardware [Inhabited V] [DecidableEq V]
 /-- A single serial execution reproduces both final registers and
 every site's return at its own hardware clock. -/
 def Drained (log : Event H → V) : Prop :=
-  ∃ saved, Executes s arg ops E u lv sub sk (serial i owner q)
+  ∃ saved, Executes s arg ops E u lv sub sk (serial τ i owner q)
       (store ops lv sub (hw.state 0) log) (store ops lv sub (hw.state (Fin.last n)) saved) ∧
-    ∀ e ∈ i.trace events (stamp s), ∃ t : Fin n,
-      (stamp s e).cycle = t.val ∧ (hw.outputs t).ret (methodAt s e) = saved e
+    ∀ e ∈ i.trace events (stamp τ s), ∃ t : Fin n,
+      (stamp τ s e).cycle = t.val ∧ (hw.outputs t).ret (methodAt s e) = saved e
 
 /-- Once all calls are due, the observed registers also have a
 serial explanation. A successful check on a shorter prefix alone
 would leave pending writes out of this comparison. -/
 theorem hardware_drained [Inhabited V] [DecidableEq V]
-    (ok : checkTimedCalls (plan V).rows owners n = true) (matchSites : aligned arg i owners n = true)
-    (accepted : check s rows i.ids owner q = true)
-    (native : ∀ h, s.live h = true → pub (owner h) = publish s h)
-    (due : ∀ h, s.live h = true → publish s h ≤ boundary n) (log : Event H → V) :
-    Drained ops E lv sub u sk arg i hw owner q log := by
-  have all : physical i (boundary n) = i.trace events (stamp s) := by
+    (ok : checkTimedCalls (τ.schedule V).rows owners n = true) (matchSites : aligned τ arg i owners n = true)
+    (accepted : check s (rows τ) i.ids owner q = true)
+    (native : ∀ h, s.live h = true → pub (owner h) = publish τ s h)
+    (due : ∀ h, s.live h = true → publish τ s h ≤ boundary n) (log : Event H → V) :
+    Drained τ ops E lv sub u sk arg i hw owner q log := by
+  have all : physical τ i (boundary n) = i.trace events (stamp τ s) := by
     apply List.filter_eq_self.mpr
     intro e he
     obtain ⟨h,live,mem⟩ := (i.mem_trace _ _ e).mp he
     exact decide_eq_true (CutTime.le_trans
-      ((model arg ops E u i).callDeadline h live e mem) (due h live))
-  obtain ⟨saved,ran,seen⟩ := prefix_executes ops E lv sub u sk arg i hw ok matchSites log n (Nat.le_refl n)
+      ((model τ arg ops E u i).callDeadline h live e mem) (due h live))
+  obtain ⟨saved,ran,seen⟩ := prefix_executes τ ops E lv sub u sk arg i hw ok matchSites log n (Nat.le_refl n)
   rw [all] at ran seen
-  have cert := publishes arg ops E u lv sub sk i owner q pub accepted native
+  have cert := publishes τ arg ops E u lv sub sk i owner q pub accepted native
   refine ⟨saved,cert.drained _ _ ran,?_⟩
   intro e mem
   obtain ⟨t,_,time,wire⟩ := seen e mem
@@ -321,25 +320,29 @@ theorem ready (oc : MkPair.OC V) (w : Wires MkPair.X.M V) (m : MkPair.X.M) :
   unfold MkPair.CF MkPair.RD
   rcases all with rfl | rfl | rfl <;> rfl
 
-variable (owners : Launches Bool V) (init : Registers ops lv sub)
+-- Only the issued calls reach the physical circuit.
+variable (issued : PhaseSchedule MkPair.X Bool V V 3) (owners : Launches Bool V) (init : Registers ops lv sub)
 
 noncomputable def states : Nat → Registers ops lv sub
   | 0 => init
-  | k+1 => advance ops E lv sub (states k) (wires ops ((plan V).groupsAt owners k))
+  | k+1 => advance ops E lv sub (states k) (wires ops (issued.groupsAt owners k))
 
-noncomputable def witness (n : Nat) :
-    (plan V).Run (MkPair.modU ops E lv sub) owners n where
-  state t := states ops E lv sub owners init t.val
-  wires t := wires ops ((plan V).groupsAt owners t.val)
-  outputs t := (MkPair.comb ops E (outputs ops lv sub (states ops E lv sub owners init t.val))
-    (wires ops ((plan V).groupsAt owners t.val))).2
-  signals t := signals ops E lv sub (states ops E lv sub owners init t.val)
-    (wires ops ((plan V).groupsAt owners t.val))
+noncomputable def realize (n : Nat) :
+    issued.Run (MkPair.modU ops E lv sub) owners n where
+  state t := states ops E lv sub issued owners init t.val
+  wires t := wires ops (issued.groupsAt owners t.val)
+  outputs t := (MkPair.comb ops E (outputs ops lv sub (states ops E lv sub issued owners init t.val))
+    (wires ops (issued.groupsAt owners t.val))).2
+  signals t := signals ops E lv sub (states ops E lv sub issued owners init t.val)
+    (wires ops (issued.groupsAt owners t.val))
   clean _ := clean_eq ops E lv sub _
   drives _ := drives ops _
   step _ := step ops E lv sub _ _
   ok _ := assertions ops E lv sub _ _
   ready _ c _ _ := ready ops E _ _ c.1
+
+noncomputable def witness (n : Nat) :=
+  realize ops E lv sub (τ.schedule V) owners init n
 
 end Circuit
 

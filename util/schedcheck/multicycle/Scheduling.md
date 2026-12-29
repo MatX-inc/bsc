@@ -17,6 +17,7 @@ physical run is assumed from the caller.
 
 | Given | Inferred | Still a choice |
 |---|---|---|
+| Operation bodies, candidate issue clocks, required orders and optional publication bounds | All feasible placements and each one's earliest publication vector | Placement priority and any unobserved delay that preserves the requirements |
 | A finite inventory, event footprints, times and joint order | Direct bans at each observed method pair and signed lag | Which guards or phases to expose, and how to justify other lags |
 | Source owners, live calls, clocks, applicable rows and required precedences | A legal owner permutation, or failure for that inventory | Priority between owners that can legally go either way |
 | Two private fixed-latency children, optional exact offsets and bounds on the gap | The earliest feasible layout, or failure in this family | Later layouts that pass the same checker |
@@ -159,6 +160,140 @@ and a launch slot. These are explicit supplier models. The current
 `.ba` path supplies the port certificate. It does not automatically
 recover the original multicycle grouping or the timed store model.
 
+### Infer issue and publication clocks
+
+**Publication can be derived for a fixed placement.** Keep the
+publication time in the contract whenever a caller observes it.
+For an unspecified cut the scheduler can compute the earliest feasible
+one. [TimingProgram.placement_iff](TimingInference.lean) proves that
+keeping only this solution for each placement loses no feasible
+placement.
+
+Consider the outer operations in [GeneratedPair.program](GeneratedPair.lean).
+Both start at their acceptance clock. The client groups `total` and
+`put` into a delayed operation and `copy` and `put` into an immediate
+one. The client supplies the arguments and the site phases (read 0,
+write 1). The default publication phase follows all sites, here phase 2.
+The emitted child supplies the register accesses and native schedule.
+The same site list drives both the circuit and the row generator.
+
+Let `p` be the delayed publication offset and let the immediate
+operation publish at acceptance. [PairTiming](PairTiming.lean)
+proves the following constraints for every nonnegative launch lag `d`.
+
+* The delayed write has to finish by publication, so `k ≤ p`.
+* Two delayed calls can run in forward order exactly when `k < d`.
+  The first write must precede the second read. Their publication
+  offsets cancel.
+* A delayed call followed by an immediate call also needs `p ≤ d`.
+  Equal publication clocks are legal. Equal write clocks collide.
+
+At `d = 3`, a single allowed forward launch leaves nine pairs `(k,p)`.
+Requiring delayed calls to allow forward order at +3 and forbid it at
++2 forces `k = 2`. Both `p = 2` and `p = 3` work. Requiring **all ten**
+rows in [PairPlan](examples/PairPlan.sched) leaves exactly those same
+two answers. `recovered` proves this without imposing a search limit on
+`p`. `regenerated` checks that each answer independently generates
+those ten rows. The default picks +2. If a caller specifies +3, the
+pass respects that clock. Specifying +1 makes the contract impossible.
+
+The executable search tries write offsets 0, 1 and 2. The allowed
+self order at +3 already implies `k < 3`. `write_clock` proves that
+the two self decisions force +2 even with both cuts open.
+`resize` shows that widening the implementation span without moving a
+call preserves both timing and native legality. `complete` proves the
+two answers above are exhaustive for this operation template across
+**every** implementation span. Shorter spans that omit +2 are infeasible.
+
+With **both** publications open, `all_delays` exhibits infinitely many
+solutions. A common delay leaves every mask unchanged
+(`Placement.delay_mask`). `same_wires` in [PairInferred](PairInferred.lean)
+shows why a completion promise still matters. With the same physical run
+and the same rows, the delayed owner is visible after clock 2 under the
++2 contract and still pending under +3. A retained value, an observed
+done pulse or the obligation to publish several calls together needs
+its own timing evidence. A joint-order bit only checks the event order.
+
+#### Run the inference pass
+
+In the default prepared project after `make build`, the triples below
+give the delayed write, delayed publication and immediate publication.
+
+```sh
+LEAN_PATH="$PWD/build" lean --stdin <<'LEAN'
+import PairInferred
+open Schedcheck.Multicycle.PairTiming
+#eval choices (forward 3) 3
+#eval choices rowSpec 3
+#eval inferred floating 3
+#eval inferred (contract 3) 3
+#eval inferred (contract 1) 3
+#eval inferred (spacing 2) 2
+#eval g.forcedPlacement? candidates (spacing 3) (traffic 3) Fin.val
+#eval g.forcedPublication? candidates (spacing 3) (traffic 3) true
+def calls (d : Nat) :=
+  (g.select candidates (spacing d) (traffic d)).map fun s =>
+    (List.range (d+1)).map fun t =>
+      (((g.schedule s.1).groupsAt (Schedcheck.Multicycle.GeneratedPair.two d) t).flatten.map
+        fun c => (c.1.val,c.2))
+#eval calls 3
+#eval calls 2
+LEAN
+```
+
+`choices` lists alternatives up to the displayed spacing. `inferred`
+has no publication search limit. For the open table, the pinned +3
+contract, the impossible +1 contract, and the faster spacing it prints
+`[(2,2,0)]`, `[(2,3,0)]`, `[]` and `[(1,1,0)]` respectively.
+The forced-clock queries give `some 2` and `none`. They consider all
+solutions, including later cuts. Check feasibility first, since an
+impossible request also has no forced clock.
+
+The last two expressions print the issued method numbers and arguments.
+In the emitted interface 0 is `total`, 1 is `copy` and 2 is `put`.
+
+| First forward spacing | Clock 0 | Clock 1 | Clock 2 | Clock 3 |
+|---|---|---|---|---|
+| +3 | `total` | idle | `put(false)` | `copy`, `put(true)` |
+| +2 | `total` | `put(false)` | `copy`, `put(true)` | idle |
+
+Both schedules have the same input arguments. The second schedule
+moves the first write and accepts the next operation one clock earlier.
+
+#### What the solver checks
+
+1. Enumerate the supplied placements. For each traffic scenario,
+   `checkDrained` checks native legality at every tick and through the
+   idle tail. These checks cover the supplied scenarios. A new stream
+   needs its own native legality proof.
+2. For each operation start at the latest event and any required
+   release time. An event after the publication phase carries into
+   the next cycle. With no other constraints this is the answer
+   (`Placement.unconstrained`).
+3. A request fixes one joint, forward or reverse decision at a signed
+   lag. A full table fixes all of them. The [inverse horizon
+   theorem](lib/PublicationHorizon.lean) checks one lag beyond the
+   outermost event and finite row endpoint on each side, plus the
+   limiting masks. Past those events the only remaining comparison is
+   between publication times. It varies monotonically with lag, so
+   agreement at the boundary and the limit gives the entire tail.
+   Generating rows for a *known* schedule still uses the maximum of
+   its event and publication clocks.
+4. When an order bit depends on publication, it imposes a signed
+   minimum separation between two cuts. [PublicationSolver](lib/PublicationSolver.lean)
+   propagates those bounds and rechecks the original decisions and
+   deadlines. [ClockBounds](lib/ClockBounds.lean) proves that one
+   relaxation round per method suffices. For example, if A cannot
+   publish before +3 and must publish before or with B accepted one
+   clock later, B may have to publish at +2 even with all its events
+   at +0. [TimingChecks](TimingChecks.lean) also covers phase ties,
+   negative lags, missed deadlines and inconsistent cycles.
+5. `infer` returns the componentwise least vector for each feasible
+   placement. `select` takes the first in the caller's priority order.
+   An empty result rules out all supplied candidates under the stated
+   requirements. The selector makes no claim about omitted placements,
+   new operation bodies or alternate resource bindings.
+
 ### Run the emitted MkPair methods through the bridge
 
 [InferPair](InferPair.lean) pairs each register's read and write ports
@@ -175,12 +310,10 @@ return, all advertised writes must have known final values.
 `inferred_local` derives locality. `method_iff` connects this execution
 to the actual `MkPair.modU.meth` relation on the two registers.
 
-[PairFootprints](PairFootprints.lean) uses the chosen
-`GeneratedPair.plan`. The delayed operation calls `total` at +0 and
-`put` at +2. The immediate operation calls `copy` then `put` at +0.
-The site index gives phases 0 and 1. Publication is phase 2 of the last
-site's clock. Each site has a private result record. `scheduled` proves
-that the timed event list gives the scheduled calls at each tick.
+[PairFootprints](PairFootprints.lean) takes the selected timing.
+`Timing.ofFits` derives the event deadlines from the inference proof.
+Each site has a private result record. `scheduled` proves that the
+timed event list gives the scheduled calls at each tick.
 `issued` uses the generated `fpOk` to cover every actual child access
 at that tick. The same emitted program permits a different placement,
 as `InferPair.two_placements` demonstrates.
@@ -211,8 +344,17 @@ that accounts for every wire result and both final register values.
 The theorem concerns the two chosen operations. A different source
 specification needs its own refinement proof.
 
-[PairExample](PairExample.lean) launches the delayed operation at zero
-and the immediate operation at clock `d`, with distinct owners.
+[PairInferred.bridge](PairInferred.lean) takes the selected solution,
+derives the row check from its forward bit, and proves that every
+clock's arguments and method order match the physical inventory.
+`inferred_circuit`, `faster_circuit`, `unanchored_circuit`, `rows_circuit`
+and `held_circuit` run the five selections through both hardware theorems.
+They quantify over operators, initial registers and initial result logs.
+
+[PairExample](PairExample.lean) keeps the original `GeneratedPair.plan`
+as a regression. Its delayed operation writes and publishes at +2.
+It launches at zero and the immediate operation launches at clock
+`d`, with distinct owners.
 
 | d | Per-clock check | Generated rows |
 |---|---|---|

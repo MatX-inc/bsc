@@ -39,6 +39,7 @@ To try the client path using the bundled example, use `multicycle-demo/MkPair.le
 
 | Question | Interface | Result |
 |---|---|---|
+| Which issue and publication clocks are forced? | [TimingProgram](TimingInference.lean) and the [publication solver](lib/PublicationSolver.lean) | Check candidate placements against native traffic and order requirements, derive a least publication vector for each, and test which clocks can vary. [Run the MkPair inference pass](Scheduling.md#run-the-inference-pass). |
 | Can timed accesses determine the whole row table? | [Horizon](lib/Horizon.lean), [HorizonInventory](lib/HorizonInventory.lean) and [HorizonRows](lib/HorizonRows.lean) | Bound fixed event and publication offsets, sample all signed lags in the window and derive the two tails. [Print the generated Acc and MkPair rows](Scheduling.md#print-the-generated-rows). |
 | Can these owners be ordered? | [RowOrder](lib/RowOrder.lean) and [inferOrder](NamedCalls.lean) | Find a passing permutation, test which comparisons are forced, or find a common order across observations the scheduler cannot distinguish. |
 | Can these rows be enforced with a finite window of grants? | [RowGate](lib/RowGate.lean) | Infer the least history depth for a fixed guard valuation and one chronological owner per clock, or prove that no such window suffices. |
@@ -66,10 +67,13 @@ Every actual call in the step's trace uses a port on that list.
 [generated MkPair proof](../../../testsuite/bsc.schedcheck/MkPair.lean.expected)
 to identify the register ports. [InferPair](InferPair.lean) checks the emitted method bodies
 against those sites and proves locality for register operations.
-[PairFootprints](PairFootprints.lean) combines them with a chosen
-placement, within-tick order, private result records and publication
-times. The [scheduler guide](Scheduling.md#run-the-emitted-mkpair-methods-through-the-bridge)
-explains which inputs come from the supplier.
+[PairTiming](PairTiming.lean) infers the delayed write and the publication
+clocks from client-supplied operation bodies, placement choices and order
+requirements. [PairFootprints](PairFootprints.lean) and
+[PairInferred](PairInferred.lean) run the selected clocks through the
+emitted circuit and atomicity bridge. The [scheduler guide](Scheduling.md#infer-issue-and-publication-clocks)
+shows why the same rows can force an issue time while leaving the
+completion time open.
 
 ## Evidence and scope
 

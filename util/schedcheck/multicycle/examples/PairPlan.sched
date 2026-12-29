@@ -1,0 +1,23 @@
+-- Outer operations built from the three child methods of Pair.
+-- D is the caller's publication requirement. The rows are independent of D.
+schedule PairPlan(D)
+  method delayed publish +D
+  method immediate publish +0
+
+  delayed conflicts delayed
+  delayed together delayed @1..2
+  delayed before delayed @3..*
+  delayed conflicts immediate
+  delayed together immediate @1
+  delayed conflicts immediate @2
+  delayed before immediate @3..*
+  immediate before delayed @1..*
+  immediate conflicts immediate
+  immediate before immediate @1..*
+end
+
+expect allow  D=2 [delayed@0] [immediate@3]
+expect allow  D=3 [delayed@0] [immediate@3]
+expect reject D=2 [delayed@0] [immediate@2]
+expect reject D=3 [delayed@0] [delayed@2]
+expect allow  D=2 [delayed@0 delayed@2]
