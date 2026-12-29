@@ -14,8 +14,9 @@ package VarHeadLookup where
 -- variable-headed instances alone (none for Bits; the Literal catch-all
 -- for DefaultValue) without trying the others, and the match of the
 -- catch-all is still marked incoherent by the instances it did not try.
--- The .exp pins the untried instances through the reducePred trace and
--- the resolution through the simulation output.
+-- The .exp pins the untried instances through the reducePred and newInst
+-- traces, the resolution through the simulation output, and the
+-- incoherent mark through the VarHeadCapture sources.
 
 import Vector
 

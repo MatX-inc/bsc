@@ -217,7 +217,9 @@ data Class
             -- predicate has a type-variable head, which a one-way match
             -- of the predicate can never select (PredTrie.lookupCandidates);
             -- reducePred walks this list and passes the ruled-out ones
-            -- over without instantiating them
+            -- over, without instantiating them when their variables are
+            -- apart from the predicate's; the list is empty when no
+            -- instance is left to try
             genCandidates :: [TyVar] -> Maybe [TyVar] -> Pred -> [Candidate Inst],
             getInsts :: [Inst],           -- flat list for display/analysis
             allowIncoherent :: Maybe Bool, -- Just False = always coherent
@@ -311,8 +313,10 @@ expandSynPred (IsIn c ts) = IsIn c (map expandSyn ts)
 -- An instance as the walk of reducePred visits it: one to try
 -- (instantiate and match), or one the lookup ruled out, which cannot
 -- match the predicate one-way and is passed over without being
--- instantiated, with the draws and the capture check the walk made for
--- it when it tried every instance (see reducePred).
+-- instantiated.  Of what the walk did for it when it tried every
+-- instance, the capture check is kept; the fresh type variables are no
+-- longer drawn, so the generated names that follow (_tctyvar<n>,
+-- _tcdict<n>) carry lower numbers than before (see reducePred).
 data Candidate a = Try a | RuledOut a
 
 instance Functor Candidate where

@@ -892,9 +892,17 @@ reducePred _eps dvs (VPred w pp@(PredWithPositions pr@(IsIn c ts) pos anc)) = do
 
         pr_tvs = tv ts'
 
-        -- RuledOut instances (constructor head at a pure-input position where
-        -- the predicate has a type-variable head) cannot match one-way; check
-        -- incoherence capture directly on declaredHead when variables are apart.
+        -- A RuledOut instance (constructor head at a pure-input position
+        -- where the predicate has a type-variable head) cannot match
+        -- one-way.  The walk passes it over without instantiating it, so
+        -- no type variables are drawn for it, and keeps the incoherence
+        -- capture check, taken on the declared head.  That is the head a
+        -- fresh copy would have, up to the names of its variables
+        -- (Pred.mkInst expands synonyms when the instance is built), so
+        -- the check only needs variables apart from the predicate's.
+        -- When they are not apart and the walk is not yet incoherent,
+        -- the instance is instantiated and tried like any other; it
+        -- does not match.
         f :: Bool -> [Candidate Inst] -> TI (Maybe Reduction)
         f incoherent [] = return Nothing
         f incoherent (cand : is)
@@ -903,7 +911,7 @@ reducePred _eps dvs (VPred w pp@(PredWithPositions pr@(IsIn c ts) pos anc)) = do
           , not (canMatch pr' h_orig) = f incoherent is
         f incoherent (RuledOut (Inst _ vs (_ :=> h_orig) _) : is)
           | incoherent || all (`notElem` pr_tvs) vs =
-                f (incoherent || earlierInstanceMayCapture pr' (declaredHead h_orig)) is
+                f (incoherent || earlierInstanceMayCapture pr' h_orig) is
         f incoherent (cand : is) = do
                 let i = candidateInst cand
                 (m_tv, i'@(Inst _ _ (_ :=> h) _)) <- newInst i (getVPredPositions v')
@@ -1004,21 +1012,6 @@ predUnify bound_tyvars (IsIn c1 ts1) (IsIn c2 ts2)
 -- incoherence this check exists to detect.
 earlierInstanceMayCapture :: Pred -> Pred -> Bool
 earlierInstanceMayCapture = predUnify []
-
--- The head byInst matches is the declared head after apSub, which
--- rebuilds it through normTAp and expandSyn: a head free of synonyms
--- and primitive type functions comes through unchanged (up to the
--- renaming of its variables), and any other is put through the same
--- normalisation here, so that the capture check reducePred takes on
--- a declared head sees what it would see on a fresh copy.
-declaredHead :: Pred -> Pred
-declaredHead h@(IsIn _ ts)
-    | all normal ts = h
-    | otherwise     = apSub nullSubst h
-  where normal (TAp f a) = normal f && normal a
-        normal (TCon (TyCon _ _ (TItype {}))) = False
-        normal (TCon (TyCon i _ _)) = not (isPrimTFunName i)
-        normal _ = True
 
 -- The hatches that license output-driven fall-through (assumption A5
 -- in the design note): the class's own `incoherent' annotation, with

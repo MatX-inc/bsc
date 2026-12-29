@@ -97,7 +97,11 @@ sortTrieLeaves f (Node m)  = Node (M.map (sortTrieLeaves f) m)
 --
 -- Each type argument position in the query is classified as one of:
 --
---   Free  -- an unbound metavariable; could unify with any type.
+--   Free  -- a head that may come to be any type: an unevaluated type
+--            function, a head that is neither a constructor nor a
+--            variable, or a variable position of an instance head in
+--            an overlap probe.  (A type-variable head of a predicate
+--            is Bound or Var, below.)
 --            Probe ALL branches of the trie at this level.
 --
 --   Bound -- a rigid/skolem type variable; cannot be unified away.
@@ -135,7 +139,7 @@ lookupPredTrie (q:qs) (Node m)  =
         Con tc  -> descend (Just tc) ++ descend Nothing
         -- Rigid variable: only catch-all instances can match.
         Bound   -> descend Nothing
-        -- Free metavar: any instance could match.  Return concrete-constructor
+        -- Free: any instance could match.  Return concrete-constructor
         -- branches before the Nothing (catch-all) branch so that more-specific
         -- instances are encountered first by the type checker's scan.
         -- (M.elems would put Nothing first since Nothing < Just in Map order.)
@@ -160,10 +164,15 @@ lookupPredTrie (q:qs) (Node m)  =
 -- variable branch go on being classified by the rest of the query.
 -- The ruled-out items are listed rather than dropped, in their place,
 -- because the instance walk (TCMisc.reducePred) still owes each of
--- them what it did when it tried every instance; so
+-- them the capture check it made when it tried every instance; so,
+-- when some item is left to try,
 --   map candidateInst (lookupCandidates qs t) == lookupPredTrie qs t.
+-- When no item is left to try, the result is empty: the walk could
+-- only pass every item over, and the list is not built for that.
 lookupCandidates :: [QueryElem] -> PredTrie a -> [Candidate a]
-lookupCandidates = go Try
+lookupCandidates qs0 t0
+    | hasTryCandidate qs0 t0 = go Try qs0 t0
+    | otherwise              = []
   where
     go :: (a -> Candidate a) -> [QueryElem] -> PredTrie a -> [Candidate a]
     go mark []     (Leaf xs) = map mark xs
@@ -185,6 +194,24 @@ lookupCandidates = go Try
             in  concatMap (go mark' qs) (M.elems justBranches)
                 ++ maybe [] (go mark qs) m_nothing
 
+-- Whether lookupCandidates has an item to try for the query, found
+-- without building its list: an item is marked Try unless its path
+-- takes a constructor branch at a Var position, so only the variable
+-- branch is followed there.
+hasTryCandidate :: [QueryElem] -> PredTrie a -> Bool
+hasTryCandidate []     (Leaf xs) = not (null xs)
+hasTryCandidate []     (Node _)  = internalError "PredTrie.hasTryCandidate: query too short"
+hasTryCandidate (_:_)  (Leaf []) = False
+hasTryCandidate (_:_)  (Leaf _)  = internalError "PredTrie.hasTryCandidate: query too long (items at leaf)"
+hasTryCandidate (q:qs) (Node m)  =
+    case q of
+      Con tc -> descend (Just tc) || descend Nothing
+      Bound  -> descend Nothing
+      Free   -> any (hasTryCandidate qs) (M.elems m)
+      Var    -> descend Nothing
+  where
+    descend k = maybe False (hasTryCandidate qs) (M.lookup k m)
+
 -- | Collect ALL items stored in the trie (e.g. for getInsts).
 allItems :: PredTrie a -> [a]
 allItems (Leaf xs) = xs
@@ -198,11 +225,13 @@ allItems (Node m)  = concatMap allItems (M.elems m)
 -- A position is pure-input when it is False (input) in ALL fundep directions.
 -- Nothing = type variable at that position; Just tc = concrete constructor.
 --
--- The btvs argument to predQuery controls whether rigid type variables in the
--- predicate produce Bound queries (probing only the Nothing branch) or Free
--- queries (probing all branches).  Pass the actual bound type variable set
--- when Bound is semantically correct (e.g. a givens pool); pass S.empty to
--- treat all type variables as Free.
+-- The btvs argument to predQuery controls which type-variable heads in the
+-- predicate produce Bound queries (probing only the Nothing branch): those
+-- in btvs.  Every other type-variable head produces a Var query (all
+-- branches; lookupCandidates marks the items under the constructor
+-- branches ruled out).  Pass the actual bound type variable set when Bound
+-- is semantically correct (e.g. a givens pool); pass S.empty for no Bound
+-- query at all.
 -- ---------------------------------------------------------------------------
 
 -- Trie key for a predicate at the given pre-computed positions.
