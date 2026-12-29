@@ -297,3 +297,7 @@ front_end_fail FrontEndB.bs -check-only "-warn-redundant-provisos"
 find_regexp [make_bsc_output_name FrontEndB.bs] \
     {-warn-redundant-provisos needs a check of the source file}
 front_end_pass FrontEndB.bs -check-only "-warn-redundant-provisos" 1
+
+# Both modes stop before code generation, so a back end is refused
+compile_fail_error FrontEndA.bs S0102 1 "-check-only -verilog"
+compile_fail_error FrontEndA.bs S0102 1 "-signature-only -sim"

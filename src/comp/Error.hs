@@ -4373,11 +4373,6 @@ getErrorText (ETwoArgFlag flag) =
 
 getErrorText (ENoBackendCodeGen mods) =
     (System 14, empty, s2par ("You must specify -sim or -verilog to generate code for " ++ unwordsAnd (map ishow mods)))
-getErrorText (EFrontEndOnlyBackend) =
-    (System 100, empty, s2par ("The flags -signature-only and -check-only stop before " ++
-                               "code generation, so they cannot be combined with " ++
-                               "-verilog, -sim or -systemc."))
-
 -- This should be obsoleted
 getErrorText (EGeneric s) =
     (System 15, empty, s2par s)
@@ -4605,6 +4600,12 @@ getErrorText EElabOnlyNoElab =
      s2par ("The flag -elab-only cannot be combined with -no-elab: " ++
             "suppressing both the .v and the .ba files would leave no " ++
             "generated output."))
+
+getErrorText EFrontEndOnlyBackend =
+    (System 102, empty,
+     s2par ("The flags -signature-only and -check-only stop before " ++
+            "code generation, so they cannot be combined with " ++
+            "-verilog, -sim or -systemc."))
 
 -- Removed System 58 ELicenseUnavailable, BSC is now open source
 -- Removed System 59 WLicenseExpires, BSC is now open source
