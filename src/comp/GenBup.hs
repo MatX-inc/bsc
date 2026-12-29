@@ -411,9 +411,12 @@ readBupFile errh nm s = do
         bad = bsError errh [(noPosition, EBinFileVerMismatch nm)]
     when (B.take hlen s /= headerBS) bad
     let body = B.drop hlen s
-        (bsL, bsS) = splitLen body
+        len = readW64 (B.take 8 body)
+        (bsL, bsS) = B.splitAt (fromIntegral len) (B.drop 8 body)
         hash = showHash (B.foldl' nextHashByte hashInit body)
-    when (B.length body < 8) bad
+    -- the length is read from the file: it must lie within the file
+    when (B.length body < 8 || len > fromIntegral (B.length body - 8)) bad
+    _ <- evaluate hash
     BupLocal src fl (CPackageBin pkg) libs ut uc ue <- evaluate (decode bsL)
     sigs <- evaluate (decode bsS :: [CSignature])
     let CPackage pid exps imps refs fixs ds incs = pkg
@@ -431,9 +434,7 @@ readBupFile errh nm s = do
                     , bup_used_ctx = S.fromList uc
                     , bup_used_exports = S.fromList ue },
             hash)
-  where splitLen b = let n = fromIntegral (readW64 (B.take 8 b))
-                     in  B.splitAt n (B.drop 8 b)
-        readW64 :: B.ByteString -> Word64
+  where readW64 :: B.ByteString -> Word64
         readW64 b = foldr (\x acc -> (acc `shiftL` 8) + fromIntegral x) 0 (B.unpack b)
 
 -- Fill in each library signature of a .bup that readBupFile read, from

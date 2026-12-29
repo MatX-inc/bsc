@@ -76,7 +76,10 @@ readBtpWith strict errh nm s =
     let hlen = B.length headerBS
         payload = B.drop (hlen + 1) s
     in if B.take hlen s == headerBS && B.length s > hlen
-       then return (if strict then decodeStrict payload else decode payload)
+       then if strict
+            -- the strict decode runs here, not at the first use
+            then CE.evaluate (decodeStrict payload)
+            else return (decode payload)
        else bsError errh [(noPosition, EBinFileVerMismatch nm)]
 
 -- btp_ok of a .btp file, from its first bytes only; Nothing when the

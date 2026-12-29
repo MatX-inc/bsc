@@ -230,6 +230,19 @@ foreach p $chain {
     front_end_pass $p.bup -check-only "" 1
 }
 
+# A .bup that ends before its first container does is refused as a file
+# of another version (S0005)
+set bup_dir [file join [absolute $srcdir] $subdir]
+set bup_in [open [file join $bup_dir FrontEndChainA.bup] r]
+fconfigure $bup_in -translation binary
+set bup_head [read $bup_in 30]
+close $bup_in
+set bup_out [open [file join $bup_dir FrontEndCut.bup] w]
+fconfigure $bup_out -translation binary
+puts -nonewline $bup_out $bup_head
+close $bup_out
+compile_fail_error FrontEndCut.bup S0005 1 "-check-only" 1
+
 # Every .bi is that of a standalone -signature-only compile, and every
 # .btp records the messages, status and package of a standalone check of
 # the .bup that compile writes (the .bup, and so the .btp's record of it,

@@ -7,6 +7,7 @@ module GenBi(BiFile(..), genBiFile, readBiFile, readBiFileMaybe, readBiFileStric
 -- BinUtil.readImportsBi.
 
 import Control.Exception(evaluate)
+import Control.Monad(when)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.Text as T
@@ -68,6 +69,8 @@ readBiWith :: Bool -> ErrorHandle -> String -> B.ByteString -> IO (BiFile, Strin
 readBiWith strict errh nm s =
     case decodeBi strict s of
       Just (bi, hash) -> do _ <- evaluate hash
+                            -- the strict decode runs here, not at the first use
+                            when strict $ evaluate bi >> return ()
                             return (bi, hash)
       Nothing -> bsError errh [(noPosition, EBinFileVerMismatch nm)]
 
