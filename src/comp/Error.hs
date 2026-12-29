@@ -1218,6 +1218,7 @@ data ErrMsg =
         | EDollarLink
         | EElabOnlyNotSrcCompile
         | EElabOnlyNoElab
+        | EFrontEndModeConflict
         | EWrongBackend String String
         | ENoOptUndetNoXZ String
 
@@ -4607,6 +4608,11 @@ getErrorText EFrontEndOnlyBackend =
             "code generation, so they cannot be combined with " ++
             "-verilog, -sim or -systemc, or used when linking or " ++
             "generating code with -c."))
+
+getErrorText EFrontEndModeConflict =
+    (System 103, empty,
+     s2par ("Only one front-end mode can be specified.  " ++
+            "Please choose between -signature-only and -check-only."))
 
 -- Removed System 58 ELicenseUnavailable, BSC is now open source
 -- Removed System 59 WLicenseExpires, BSC is now open source

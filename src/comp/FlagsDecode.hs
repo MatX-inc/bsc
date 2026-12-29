@@ -1260,8 +1260,8 @@ externalFlags = [
           "generate code for `module' from its elaborated .ba file", Visible)),
 
         ("check-only",
-         (Toggle (\f x -> f {frontEndMode = if x then CheckOnly else FullCompile})
-                 (showIfTrue ((== CheckOnly) . frontEndMode)),
+         (NoArg (\f -> setFrontEndMode f CheckOnly)
+                (Just ((== CheckOnly) . frontEndMode)),
           "typecheck against imported .bi files and write the result (.btp)", Hidden)),
 
         ("check-assert",
@@ -1713,8 +1713,8 @@ externalFlags = [
           "include timestamps in generated files", Visible)),
 
         ("signature-only",
-         (Toggle (\f x -> f {frontEndMode = if x then SignatureOnly else FullCompile})
-                 (showIfTrue ((== SignatureOnly) . frontEndMode)),
+         (NoArg (\f -> setFrontEndMode f SignatureOnly)
+                (Just ((== SignatureOnly) . frontEndMode)),
           "write only the package interface (.bi), from imported .bi files", Hidden)),
 
         ("show-version",
@@ -2325,5 +2325,13 @@ setBackend flags new_be =
       Just old_be | old_be /= new_be
         -> Right (cmdPosition, ETooManyBackends)
       _ -> Left $ flags { backend = Just new_be }
+
+-- The two front-end-only modes exclude each other, as the back ends do
+setFrontEndMode :: Flags -> FrontEndMode -> Either Flags EMsg
+setFrontEndMode flags new_mode =
+    case frontEndMode flags of
+      old_mode | old_mode /= FullCompile && old_mode /= new_mode
+        -> Right (cmdPosition, EFrontEndModeConflict)
+      _ -> Left $ flags { frontEndMode = new_mode }
 
 -- -------------------------

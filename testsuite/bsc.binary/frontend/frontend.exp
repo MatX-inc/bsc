@@ -308,3 +308,8 @@ compile_no_source_fail_error "front_end_codegen" \
     {-no-show-timestamps -no-show-version -check-only -verilog -c mkFrontEnd} S0102
 compile_no_source_fail_error "front_end_link" \
     {-no-show-timestamps -no-show-version -signature-only -sim -e mkFrontEnd} S0102
+
+# The two modes exclude each other, in either order, and have no off form
+compile_fail_error FrontEndA.bs S0103 1 "-signature-only -check-only"
+compile_fail_error FrontEndA.bs S0103 1 "-check-only -signature-only"
+compile_fail_error FrontEndA.bs S0010 1 "-signature-only -no-check-only"
