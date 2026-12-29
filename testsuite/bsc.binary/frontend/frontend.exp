@@ -440,3 +440,16 @@ compile_no_source_fail_error "front_end_link" \
 compile_fail_error FrontEndA.bs S0103 1 "-signature-only -check-only"
 compile_fail_error FrontEndA.bs S0103 1 "-check-only -signature-only"
 compile_fail_error FrontEndA.bs S0010 1 "-signature-only -no-check-only"
+
+# A .btp stores the diagnostics that the check reported.  A suppressed
+# warning is not one of them, and neither is the summary of the
+# suppression (S0080): it counts a whole run and is printed when the run
+# ends
+front_end_pass FrontEndChainA.bs -check-only "-suppress-warnings T0160" 1
+find_n_strings [make_bsc_output_name FrontEndChainA.bs] "(S0080)" 1
+string_does_not_occur [make_bsc_output_name FrontEndChainA.bs] "(T0160)"
+if { [do_internal_checks] } {
+    dumpbo FrontEndChainA.btp
+    string_does_not_occur [make_dumpbo_output_name FrontEndChainA.btp] "S0080"
+    string_does_not_occur [make_dumpbo_output_name FrontEndChainA.btp] "T0160"
+}
