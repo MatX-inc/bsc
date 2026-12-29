@@ -279,22 +279,8 @@ theorem test_rows {H G E T W : Type} [DecidableEq H] {s : Solution M P}
     (la : m.sample.live a = true) (lb : m.sample.live b = true) (ne : a ≠ b) (p : Position) :
     Forbids m.sample (g.rows s) a b p ↔
       ¬ (g.pattern s).test (m.sample.method a) (m.sample.method b)
-        (.lag (Multicycle.Calendar.lag (m.sample.accept a) (m.sample.accept b)).cycle) p = true := by
-  let d := (Multicycle.Calendar.lag (m.sample.accept a) (m.sample.accept b)).cycle
-  let L := (g.pattern s).depth g.names
-  have bound : (g.pattern s).Bounded L := Horizon.Pattern.bounded_depth g.full
-  have larger : (g.pattern s).Bounded (max L d.natAbs) := fun x =>
-    ⟨Nat.le_trans (bound x).1 (Nat.le_max_left _ _),
-      fun i hi => Nat.le_trans ((bound x).2 i hi) (Nat.le_max_left _ _)⟩
-  have eq : Horizon.bin (max L d.natAbs) d = .lag d := by
-    unfold Horizon.bin
-    split
-    · omega
-    split
-    · omega
-    rfl
-  rw [rows,Horizon.Pattern.generate_exact g.full bound real la lb ne p,
-    ← Horizon.Pattern.horizon larger real la lb ne p,eq,Horizon.Pattern.mask_permits]
+        (.lag (Multicycle.Calendar.lag (m.sample.accept a) (m.sample.accept b)).cycle) p = true :=
+  Horizon.Pattern.generate_test g.full (Horizon.Pattern.bounded_depth g.full) real la lb ne p
 
 end TimingProgram
 end Schedcheck.Multicycle

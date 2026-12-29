@@ -18,6 +18,8 @@ physical run is assumed from the caller.
 | Given | Inferred | Still a choice |
 |---|---|---|
 | Operation bodies, candidate issue clocks, required orders and optional publication bounds | All feasible placements and each one's earliest publication vector | Placement priority and any unobserved delay that preserves the requirements |
+| One method, timed shared accesses and a fixed placement | Least positive gap for forward publication and the pairs blocking a shorter gap | Grouping, reordering or a different placement |
+| Candidate placements, allowed arguments and capacity-one bindings | Fastest periodic stream satisfying native, state and reservation constraints | Priority between tied solutions and the bindings to consider |
 | A finite inventory, event footprints, times and joint order | Direct bans at each observed method pair and signed lag | Which guards or phases to expose, and how to justify other lags |
 | Source owners, live calls, clocks, applicable rows and required precedences | A legal owner permutation, or failure for that inventory | Priority between owners that can legally go either way |
 | Two private fixed-latency children, optional exact offsets and bounds on the gap | The earliest feasible layout, or failure in this family | Later layouts that pass the same checker |
@@ -293,6 +295,94 @@ moves the first write and accepts the next operation one clock earlier.
    An empty result rules out all supplied candidates under the stated
    requirements. The selector makes no claim about omitted placements,
    new operation bodies or alternate resource bindings.
+
+### Infer the minimum initiation interval
+
+For repeated calls of **one method**, give each call a separate owner
+in acceptance order. The initiation interval (II) is a positive number
+of clocks between starts. For fixed event offsets,
+[`Pattern.minII`](lib/Initiation.lean) computes the exact lower bound
+imposed by the shared state. Take each interfering pair of sites
+`a` in the earlier call and `b` in the later one. The first event
+must be strictly earlier, including phase order within a clock.
+
+```text
+carry(a,b) = 0 if phase(a) < phase(b), otherwise 1
+gap(a,b)   = max(0, cycle(a) + carry(a,b) - cycle(b))
+minII      = max({1} ∪ {gap(a,b) for each interfering pair})
+```
+
+The two calls have the same publication offset, so it cancels.
+No lag enumeration or publication deadline is needed.
+`minII_iff` proves equivalence to the forward test at positive lags.
+`minII_stream` covers all pairs in the infinite periodic stream.
+`check_minII_iff` proves the generated row check accepts precisely
+the histories meeting the bound, even with irregular gaps or idle slots.
+`blockers` lists the site pairs that would fail at a proposed spacing.
+
+* In [Acc](RowAccumulator.lean), a mac updates the forwarded state at
+  acceptance. Writeback at +4 touches a different shared cell. The
+  inferred II of 1 proves the public rows pass for every mac stream.
+* In [MkPair](PairInitiation.lean), a delayed `put` at +2 must precede
+  the next `total` at +0. They use phases 1 and 0, so a gap of 2
+  puts them in the wrong order. The II is 3 whether the operation
+  publishes at +2 or +3. The immediate operation has II 1.
+
+#### Choose a period and a placement
+
+`TimingProgram.fastestStream?` returns a solution and its least period
+over the supplied placements. It keeps the earliest publication vector
+per placement and uses candidate order for ties. `fastestStream_spec`
+compares with **all** feasible cuts. `fastestStream_none` characterizes
+failure. The additional inputs determine what the guarantee covers.
+
+* Supply capacity-one uses relative to each child issue.
+  [`reservations`](InitiationInference.lean) adds the selected issue
+  clocks. [`minIIWith?`](lib/PeriodicInitiation.lean) starts at the
+  state bound and tests distinct phases modulo each period. A duplicate
+  slot within one call rules out every period. Otherwise a period past
+  the last use always works. The proof covers grants by the live arbiter
+  at every tick. Uses at +0 and +6 collide at period 2 **three**
+  initiations apart.
+* Supply the possible arguments for the repeated method.
+  [`legalGrid_iff`](NativeInitiation.lean) checks idle, each call and
+  every pair that could overlap within the implementation span. A
+  rejected gap rules out every period dividing that gap. Native order
+  and grouping are pairwise, and idle legality checks mandatory enables.
+  This covers every finite sequence on that grid, including skipped
+  launches and the idle tail. An empty alphabet tests idle only.
+  Two reads of a shared argument wire at +0 and +3 illustrate the
+  distinction. With one argument the minimum is 1. With two possible
+  arguments it is 2, and period 3 still fails.
+
+Use `checkStream` to test an exact period for a fixed placement.
+`fastest?` checks native legality only on the extra traffic scenarios
+and is useful when another proof covers repeated calls. The extra
+scenarios in both searches are independent native checks. The II
+guarantee concerns the selected method alone. Mixed traffic, a different
+binding or an unlisted argument needs its own justification.
+
+Run this in the default prepared project after `make build`.
+
+```sh
+LEAN_PATH="$PWD/build" lean --stdin <<'LEAN'
+import InitiationChecks
+open Schedcheck.Multicycle Schedcheck.Multicycle.PairTiming
+#eval (RowFootprintExamples.AccHorizon.pattern true).minII .m_mac
+#eval g.minII 2 true
+#eval (g.pattern (choose 2 3)).blockers true 2
+#eval (g.fastestStream? candidates.reverse (forward 3) (traffic 3) true
+  [false,true] InitiationChecks.onePort).map fun (s,d) => (clocks s,d)
+LEAN
+```
+
+The first three answers are `1`, `3` and `[(true, false)]`, the write
+and next read. The last is `some ((1, 1, 0), 2)`. Sharing one issue
+port between `total` and `put` excludes a write at acceptance.
+The optimizer chooses a write and publication at +1 with II 2.
+[`InitiationChecks.circuit`](InitiationChecks.lean) proves that choice
+runs on the emitted circuit for every prefix length, with each result
+explained at its own publication cut and matching final registers.
 
 ### Run the emitted MkPair methods through the bridge
 
@@ -617,7 +707,9 @@ with P positive. If the step uses the scaler at +y, the two uses must
 occupy distinct phases modulo P. With the +5 deadline, y is forced to 3.
 Interval 2 works because direct calls take even slots and steps take odd
 slots. Interval 3 fails at tick 3. Increasing a working interval can
-introduce a new collision. `Shared.service` proves that every public
+introduce a new collision. `Reservation.minimumPeriod? Shared.plan Shared.batch`
+returns `some 2`. With a floor of 3 it returns `some 4`.
+`Shared.service` proves that every public
 prefix passes exactly when `3 % P ≠ 0`.
 
 | Result and publication | Interval | Feasible (accumulator, scaler) launch dates |

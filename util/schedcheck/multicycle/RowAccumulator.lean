@@ -1,5 +1,6 @@
 import RowRefinement
 import RowFootprintExamples
+import Initiation
 
 /-! The mac port of Acc with one optional input per tick. The source
 adds a delta in one step. The implementation forwards the preceding
@@ -34,24 +35,6 @@ private theorem covered (xs : Delay.Stream (Fin w)) (len : Nat) :
     ∀ i, (sample xs len).live i = true → i ∈ List.range len := by
   intro i live
   exact List.mem_range.mpr (of_decide_eq_true (Bool.and_eq_true_iff.mp live).1)
-
-/-- The schedule takes every present offer. Empty owner slots have no events. -/
-theorem checked (xs : Delay.Stream (Fin w)) (len : Nat) :
-    check (sample xs len) Contract_Acc.contract.rows (List.range len) id (List.range len) = true := by
-  refine (check_iff _ _ _ (covered xs len) _ _).mpr ⟨List.nodup_range, covered xs len, ?_⟩
-  intro i j row mem hit k use
-  simp only [Contract_Acc.contract, List.mem_cons, List.not_mem_nil, or_false] at mem
-  rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
-    simp [Interaction.matches, sample, Multicycle.Calendar.lag, Span.contains, Span.any,
-      Option.all, CalendarSyntax.Guard.eval] at hit
-  · omega
-  · simp at use
-    subst k
-    intro _
-    have lt : i < j := by omega
-    exact (before_total (Nat.ne_of_lt lt) (List.mem_range.mpr (by omega : i < len))
-      (List.mem_range.mpr (by omega : j < len))).resolve_right
-        (fun rev => Nat.lt_asymm lt (pairwise_at _ List.pairwise_lt_range rev))
 
 private abbrev Event := AccEv Nat
 private abbrev State := Store (AccKey Nat) Nat
@@ -121,6 +104,24 @@ private theorem inventory (xs : Delay.Stream (Fin w)) (len : Nat) (e : Event) :
 private def model (xs : Delay.Stream (Fin w)) (len : Nat) :=
   accModel (sample xs len) (delta xs) (historyEvents xs len)
     (unique xs len) (chronological xs len) (inventory xs len)
+
+/-- Forwarding permits a mac every clock, including the clock of
+an older mac's writeback to the other shared cell. -/
+theorem mac_interval : (AccHorizon.pattern true).minII .m_mac = 1 := by decide
+
+/-- The schedule takes every present offer. Empty owner slots have no events. -/
+theorem checked (xs : Delay.Stream (Fin w)) (len : Nat) :
+    check (sample xs len) Contract_Acc.contract.rows (List.range len) id (List.range len) = true := by
+  rw [← AccHorizon.exported]
+  have real := AccHorizon.describes (sample xs len) (delta xs) (historyEvents xs len)
+    (unique xs len) (chronological xs len) (inventory xs len) true
+  refine ((AccHorizon.pattern true).check_minII_iff .m_mac AccHorizon.full
+    (AccHorizon.bounded true) real List.nodup_range (covered xs len) (fun _ _ => rfl)
+    (fun _ _ _ _ ab => pairwise_at _ List.pairwise_lt_range ab)).mpr ?_
+  intro a b _ _ ab
+  rw [mac_interval]
+  change a < b
+  exact pairwise_at _ List.pairwise_lt_range ab
 
 private def block (xs : Delay.Stream (Fin w)) (i : Nat) : List Event :=
   if (xs i).isSome then [(i, false), (i, true)] else []

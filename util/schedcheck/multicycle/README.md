@@ -40,6 +40,7 @@ To try the client path using the bundled example, use `multicycle-demo/MkPair.le
 | Question | Interface | Result |
 |---|---|---|
 | Which issue and publication clocks are forced? | [TimingProgram](TimingInference.lean) and the [publication solver](lib/PublicationSolver.lean) | Check candidate placements against native traffic and order requirements, derive a least publication vector for each, and test which clocks can vary. [Run the MkPair inference pass](Scheduling.md#run-the-inference-pass). |
+| How often can one method start? | [Initiation](lib/Initiation.lean), [PeriodicInitiation](lib/PeriodicInitiation.lean) and [NativeInitiation](NativeInitiation.lean) | Infer the least positive state spacing, explain shorter failures and choose the fastest placement that also meets native and resource constraints. [Run the II search](Scheduling.md#infer-the-minimum-initiation-interval). |
 | Can timed accesses determine the whole row table? | [Horizon](lib/Horizon.lean), [HorizonInventory](lib/HorizonInventory.lean) and [HorizonRows](lib/HorizonRows.lean) | Bound fixed event and publication offsets, sample all signed lags in the window and derive the two tails. [Print the generated Acc and MkPair rows](Scheduling.md#print-the-generated-rows). |
 | Can these owners be ordered? | [RowOrder](lib/RowOrder.lean) and [inferOrder](NamedCalls.lean) | Find a passing permutation, test which comparisons are forced, or find a common order across observations the scheduler cannot distinguish. |
 | Can these rows be enforced with a finite window of grants? | [RowGate](lib/RowGate.lean) | Infer the least history depth for a fixed guard valuation and one chronological owner per clock, or prove that no such window suffices. |
@@ -74,6 +75,12 @@ requirements. [PairFootprints](PairFootprints.lean) and
 emitted circuit and atomicity bridge. The [scheduler guide](Scheduling.md#infer-issue-and-publication-clocks)
 shows why the same rows can force an issue time while leaving the
 completion time open.
+
+[PairInitiation](PairInitiation.lean) proves that MkPair's delayed
+operation can start every `k + 1` clocks when its write is at `+k`.
+[InitiationChecks.circuit](InitiationChecks.lean) connects the fastest
+choice with a shared issue port to the generated circuit, the live
+reservation arbiter and atomic publication for every finite prefix.
 
 ## Evidence and scope
 

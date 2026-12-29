@@ -256,6 +256,28 @@ theorem generate_exact (full : ∀ x, x ∈ names) (bound : f.Bounded L)
       horizon bound real lh lk ne p]
   next => exact inventory_exact full bound real lh lk ne p
 
+/-- A direct query at the actual signed lag agrees with the generated
+table, even if the lag is outside its finite window. -/
+theorem generate_test (full : ∀ x, x ∈ names) (bound : f.Bounded L)
+    (real : f.Describes m event) {a b : H}
+    (la : m.sample.live a = true) (lb : m.sample.live b = true) (ne : a ≠ b) (p : Position) :
+    Forbids m.sample (f.generate names L) a b p ↔
+      ¬ f.test (m.sample.method a) (m.sample.method b)
+        (.lag (Calendar.lag (m.sample.accept a) (m.sample.accept b)).cycle) p = true := by
+  let d := (Calendar.lag (m.sample.accept a) (m.sample.accept b)).cycle
+  have larger : f.Bounded (max L d.natAbs) := fun x =>
+    ⟨Nat.le_trans (bound x).1 (Nat.le_max_left _ _),
+      fun i hi => Nat.le_trans ((bound x).2 i hi) (Nat.le_max_left _ _)⟩
+  have eq : bin (max L d.natAbs) d = .lag d := by
+    unfold bin
+    split
+    · omega
+    split
+    · omega
+    rfl
+  rw [generate_exact full bound real la lb ne p,
+    ← horizon larger real la lb ne p,eq,mask_permits]
+
 theorem generate_cover (full : ∀ x, x ∈ names) (bound : f.Bounded L)
     (real : f.Describes m event) :
     m.DirectRowsCoverFootprints (f.generate names L) :=

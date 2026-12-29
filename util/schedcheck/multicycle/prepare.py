@@ -51,7 +51,7 @@ def collect(args):
         if not args.claim or not all(NAME.fullmatch(n) for n in args.claim.split(".")):
             raise ValueError("Pass --claim with the qualified name of the theorem to audit")
         for example in ("GeneratedPair", "InferPair", "PairFootprints", "PairAtomic", "PairNative", "PairExample",
-                        "PairTiming", "PairInferred", "TimingChecks",
+                        "PairTiming", "PairInferred", "PairInitiation", "TimingChecks", "InitiationChecks",
                         "TimedCallsTest", "Overlap", "RowFootprintExamples",
                         "AccRows", "PipeRows", "PipeFootprints", "PipePrefix",
                         "RowAccumulator", "RowPipeline", "RowAdmission", "RowSystem", "SharedSchedule",
@@ -94,7 +94,11 @@ def collect(args):
                        "Pattern.inventory_exact", "Pattern.check_exact", "Pattern.generate_exact",
                        "Pattern.generate_cover", "probes_complete", "Pattern.extend_exact",
                        "Pattern.fromInventory_eq", "Line.read_iff", "inspect_bin", "endpoints_fit",
-                       "Pattern.check_unbounded"))
+                       "Pattern.check_unbounded", "Pattern.generate_test", "Offset.separation_iff",
+                       "Pattern.minII_le", "Pattern.minII_pos", "Pattern.minII_iff", "Pattern.minII_bound",
+                       "Pattern.mem_blockers", "Pattern.blockers_empty", "Pattern.critical_pair",
+                       "Pattern.minII_stream", "Pattern.check_minII_iff",
+                       "Pattern.minIIWith_iff", "Pattern.minIIWith_none"))
         claims.extend("Multicycle.ClockSearch." + n for n in
                       ("Window.mem", "assignments_iff", "forced_iff", "Edge.least"))
         claims.extend("Multicycle.Annotations.TimingInference.Placement." + n for n in
@@ -104,12 +108,15 @@ def collect(args):
         claims.extend("Schedcheck.Multicycle.TimingProgram." + n for n in
                       ("actual_eq", "native_iff", "alternatives_iff", "infer_iff", "representative",
                        "placement_iff", "feasible_iff", "forcedPlacement_iff", "forcedPublication_iff",
-                       "delay", "unpinned", "selected", "coverage", "test_rows"))
+                       "delay", "unpinned", "selected", "coverage", "test_rows", "reservations_iff",
+                       "minII_eq", "check_minII_iff", "intervals_complete", "fastest_spec", "fastest_none",
+                       "legalGrid_iff", "checkStream_iff", "fastestStream_spec", "fastestStream_none"))
         claims.extend("Multicycle.ValueFlow.Composition.Reservation." + n for n in
                       ("decision", "refused_iff", "sublist", "maximal",
                        "outstanding", "bounded", "safe", "faithful_iff",
                        "selected_iff_collision", "rows_exact", "passes_iff", "checked",
-                       "modulo_iff", "checkPeriod_iff", "layouts_iff", "can_schedule_iff"))
+                       "modulo_iff", "checkPeriod_iff", "layouts_iff", "can_schedule_iff",
+                       "Sustains.nodup", "minimumPeriod_none", "minimumPeriod_iff"))
         dependencies.extend([("rows_publish_atomically", "Multicycle.ProtectedCut.constraints_establish_atomicity"),
                              ("rows_final_state", "Multicycle.ProtectedCut.reorder"),
                              ("checked_row_result", "rows_publish_atomically"),
@@ -121,14 +128,28 @@ def collect(args):
             ("TimingProgram.selected", "PhaseSchedule.drained_exact"),
             ("TimingProgram.coverage", "Multicycle.Annotations.Horizon.Pattern.generate_cover"),
             ("TimingProgram.test_rows", "Multicycle.Annotations.Horizon.Pattern.horizon"),
+            ("TimingProgram.check_minII_iff", "Multicycle.Annotations.Horizon.Pattern.generate_test"),
+            ("TimingProgram.check_minII_iff", "Multicycle.Annotations.Horizon.Pattern.minII_iff"),
+            ("TimingProgram.fastest_spec", "TimingProgram.representative"),
+            ("TimingProgram.fastest_spec", "Multicycle.Annotations.Horizon.Pattern.minII_stream"),
+            ("TimingProgram.fastest_spec", "Multicycle.ValueFlow.Composition.Reservation.checkPeriod_iff"),
+            ("TimingProgram.fastest_none", "TimingProgram.intervals_complete"),
+            ("TimingProgram.legalGrid_iff", "PhaseSchedule.drained_exact"),
+            ("TimingProgram.checkStream_iff", "TimingProgram.legalGrid_iff"),
+            ("TimingProgram.fastestStream_spec", "TimingProgram.fastest_spec"),
+            ("TimingProgram.fastestStream_spec", "TimingProgram.legalGrid_iff"),
+            ("TimingProgram.fastestStream_none", "TimingProgram.fastest_none"),
         ])
         if examples:
             data["MkPair"] = (ROOT / GENERATED).read_bytes()
             roots.extend(["GeneratedPair", "PairInferred", "TimingChecks", "TimedCallsTest", "Overlap",
-                          "SurfaceChecks", "RowSystem", "SharedScale"])
+                          "SurfaceChecks", "RowSystem", "SharedScale", "InitiationChecks"])
             claims.extend("Schedcheck.Multicycle.TimingChecks." + n for n in
                           ("cross_method", "strict", "phases", "table_forces", "inverted", "chain",
                            "diagnostic_limit", "unsupported_rows"))
+            claims.extend("Schedcheck.Multicycle.InitiationChecks." + n for n in
+                          ("boundaries", "accumulator", "pair", "limiting_sites", "shared_wire", "periods",
+                           "nonadjacent", "combined", "selection", "choice", "circuit"))
             claims.extend("Schedcheck.Multicycle.PairTiming." + n for n in
                           ("clocks_injective", "target_eq", "self_forward", "cross_forward", "determined",
                            "write_clock", "resize", "complete", "forward_choices", "sparse_choices",
@@ -137,7 +158,9 @@ def collect(args):
                            "held", "unanchored", "all_delays", "neither_forced", "regenerated",
                            "exact_rows", "aligned_all", "forward_passes", "bridge", "by_spacing",
                            "inferred_circuit", "faster_circuit", "unanchored_circuit", "rows_circuit",
-                           "held_circuit", "same_circuit", "same_wires"))
+                           "held_circuit", "same_circuit", "same_wires", "interval", "Repetition.rows_iff",
+                           "Repetition.issued", "Repetition.native", "Repetition.bridge", "Repetition.inferred",
+                           "Repetition.optimized"))
             claims.extend("Schedcheck.Multicycle." + n for n in
                           ("GeneratedPair.footprints", "GeneratedPair.calls_in_footprint",
                            "GeneratedPair.compiled", "GeneratedPair.emitted_eq",
@@ -193,7 +216,8 @@ def collect(args):
                            "PipeRows.run_total", "PipeRows.block_eq", "PipeRows.step_value",
                            "PipeRows.clear_value", "PipeRows.publishes", "PipeRows.enclose",
                            "PipeRows.checked_prefix", "PipeRows.recorded",
-                           "RowAccumulator.checked", "RowAccumulator.atomic", "RowAccumulator.writeback_value",
+                           "RowAccumulator.mac_interval", "RowAccumulator.checked", "RowAccumulator.atomic",
+                           "RowAccumulator.writeback_value",
                            "RowPipeline.scale_rows", "RowPipeline.offsets", "RowPipeline.alternatives",
                            "RowPipeline.scheduled",
                            "RowPipeline.synthesized_iff", "RowPipeline.step",
@@ -218,6 +242,22 @@ def collect(args):
                                 ("inferred_circuit", "faster_circuit", "unanchored_circuit",
                                  "rows_circuit", "held_circuit"))
             dependencies.extend([
+                ("RowAccumulator.atomic", "RowAccumulator.mac_interval"),
+                ("RowAccumulator.checked", "RowFootprintExamples.AccHorizon.exported"),
+                ("RowAccumulator.checked", "Multicycle.Annotations.Horizon.Pattern.check_minII_iff"),
+                ("PairTiming.Repetition.inferred", "TimingProgram.selected"),
+                ("PairTiming.Repetition.bridge", "PairTiming.interval"),
+                ("PairTiming.Repetition.bridge", "TimingProgram.check_minII_iff"),
+                ("InitiationChecks.circuit", "InitiationChecks.selection"),
+                ("InitiationChecks.circuit", "TimingProgram.fastestStream_spec"),
+                ("InitiationChecks.circuit", "PairTiming.Repetition.native"),
+                ("InitiationChecks.circuit", "PairTiming.Repetition.issued"),
+                ("InitiationChecks.circuit", "Multicycle.ValueFlow.Composition.Reservation.checkPeriod_iff"),
+                ("InitiationChecks.circuit", "InferPair.program_accesses"),
+                ("InitiationChecks.circuit", "MkPair.built"),
+                ("InitiationChecks.circuit", "PairFootprints.hardware_drained"),
+                ("InitiationChecks.circuit", "rows_publish_atomically_physical"),
+                ("InitiationChecks.circuit", "rows_final_state"),
                 ("PairFootprints.placement", "TimingProgram.actual_eq"),
                 ("PairFootprints.cover", "TimingProgram.coverage"),
                 ("PairTiming.complete", "PairTiming.write_clock"),

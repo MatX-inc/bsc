@@ -7,7 +7,7 @@ import CallInventory
 import SerialRecipe
 import ReservationRows
 import Periodic
-import TimingInference
+import NativeInitiation
 import RegisterMachine
 import Synthesis
 
