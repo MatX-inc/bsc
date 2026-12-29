@@ -2185,8 +2185,9 @@ data W2 = W2
   , w2ITKeys   :: !(IORef (M.Map ITypeKey Int))
     -- values already resolved, most recent first, found by a content
     -- key and confirmed by exact comparison (see type2): ground types
-    -- by canonical word, type variables by name, and TCon nodes by
-    -- tycon name
+    -- by canonical word, type variables by name, and TCon nodes and
+    -- sorts by tycon name
+  , w2SortMemo  :: !(IORef (M.Map (Int, Int) [(TISort, Int)]))
   , w2WordMemo  :: !(IORef (IM.IntMap [(Type, Int)]))
   , w2VarMemo   :: !(IORef (IM.IntMap [(Type, Int)]))
   , w2TyConMemo :: !(IORef (M.Map (Int, Int) [(TyCon, Int)]))
@@ -2202,6 +2203,7 @@ newW2 :: IO W2
 newW2 =
   W2 <$> newIORef IM.empty <*> newIORef M.empty <*> newIORef IM.empty
      <*> newIORef M.empty <*> newIORef M.empty <*> newIORef M.empty
+     <*> newIORef M.empty
      <*> newIORef IM.empty <*> newIORef IM.empty <*> newIORef M.empty
      <*> newTable2 <*> newTable2 <*> newTable2 <*> newTable2 <*> newTable2
      <*> pure True
@@ -2279,7 +2281,7 @@ itype2 w st t = do
 -- found by its canonical word (typeCanonId: equal words mean
 -- Eq-equal types), so a repeated occurrence costs one comparison walk
 -- instead of a lookup per node; a type variable by its name; and a TCon
--- node by its tycon's name.
+-- node and its sort by the tycon's name.
 type2 :: W -> W2 -> Type -> IO Int
 type2 w st t = do
   on <- memoOn2 st
@@ -2324,7 +2326,7 @@ type2' w st t =
         (n : _) -> return n
         [] -> do
           ni <- id2 w st i
-          ns <- entry2 w (w2Sorts st) (w2SortKeys st) (writeBytes s)
+          ns <- sort2 w st name s
           n <- entry2 w (w2Types st) (w2TyKeys st) $ Out $ \w' -> do
                  b <- curBuf w'
                  wbByte b 1; wbByte b 0; wbIdx b ni
@@ -2335,6 +2337,23 @@ type2' w st t =
           return n
     TDefMonad _ -> internalError "BinData.type2: TDefMonad"
     _ -> entry2 w (w2Types st) (w2TyKeys st) (writeBytes t)
+
+-- The index of the sort of the tycon with this name.  A tycon keeps the
+-- position of each use and its sort does not, so a use at a new position
+-- misses the TCon memo with the sort already written: the sort is found
+-- here before its payload is written again.
+sort2 :: W -> W2 -> (Int, Int) -> TISort -> IO Int
+sort2 w st name s = do
+  on <- memoOn2 st
+  memoM <- readIORef (w2SortMemo st)
+  let cands = if on then M.findWithDefault [] name memoM else []
+  case [ n | (s', n) <- cands, sameSort s s' ] of
+    (n : _) -> return n
+    [] -> do
+      n <- entry2 w (w2Sorts st) (w2SortKeys st) (writeBytes s)
+      when on $
+        modifyIORef' (w2SortMemo st) (M.insert name (take 4 ((s, n) : cands)))
+      return n
 
 -- The index of the entry of table t whose payload is what out writes,
 -- found by that payload in ks: an entry with the same payload, or a new
