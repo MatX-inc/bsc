@@ -174,6 +174,19 @@ only three things differ between the runs, and all are neutralized:
 `check_block_codegen_modules` (`testsuite/config/unix.exp`) enforces it: it
 rebuilds every multi-module test's submodules with `-c` and byte-compares.
 
+With `-keep-fires`, `-sim -c M` does not run the back end over the hierarchy
+below `M` (`simPruneSubtree` in `SimPackage.hs`).  It merges the schedules of
+`M` and its primitive instances only, and uses an empty block with the right
+name and instance list for each module below.  The output is the same as from
+the full hierarchy because `-keep-fires` keeps every `CAN_FIRE` and
+`WILL_FIRE` value in the module's class, so *member-vs-local* no longer
+depends on the schedule of the design.  Without `-keep-fires`, and for
+SystemC, the full hierarchy is used, and `-c M` then takes the time and
+memory of the back end for the whole design below `M`.  The hidden switch
+`-trace-sim-full-subtree` selects the full hierarchy under `-keep-fires` too;
+`block_codegen.exp` compares the two outputs.  The `.ba` file of each module
+below `M` is still read.
+
 The Verilog backend has the same mode: `-verilog -c M` regenerates `M.v` from
 `M.ba` (via `vGenMods` in `bsc.hs`), byte-identical to the `.v` that `-g`
 writes for the same elaboration under the same generation flags.  Codegen
