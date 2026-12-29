@@ -361,6 +361,60 @@ foreach v {one two} {
 }
 compare_bytes FrontEndIncB.two.bup FrontEndIncB.one.bup
 
+# An edit of a definition's body that moves no line changes neither the
+# package's .bi nor an importer's .bi and .bup, so nothing downstream is
+# done again; an edit of a type changes the .bi
+proc bytes_differ { file1 file2 } {
+    global srcdir
+    global subdir
+    incr_stat "bytes_differ"
+    set dir [file join [absolute $srcdir] $subdir]
+    set data {}
+    foreach f [list $file1 $file2] {
+        if { ! [file exists [file join $dir $f]] } {
+            fail "`$f' does not exist"
+            return
+        }
+        set in [open [file join $dir $f] r]
+        fconfigure $in -translation binary
+        lappend data [read $in]
+        close $in
+    }
+    if { [lindex $data 0] ne [lindex $data 1] } {
+        pass "`$file1' differs from `$file2'"
+    } else {
+        fail "`$file1' should differ from `$file2'"
+    }
+}
+foreach v {one two three} {
+    copy FrontEndBody.bs.$v FrontEndBody.bs
+    front_end_pass FrontEndBody.bs -signature-only "" 1
+    copy FrontEndBody.bi FrontEndBody.$v.bi
+    copy FrontEndBody.bup FrontEndBody.$v.bup
+    if { $v ne "three" } {
+        front_end_pass FrontEndBodyUser.bs -signature-only "" 1
+        copy FrontEndBodyUser.bi FrontEndBodyUser.$v.bi
+        copy FrontEndBodyUser.bup FrontEndBodyUser.$v.bup
+    }
+}
+compare_bytes FrontEndBody.two.bi FrontEndBody.one.bi
+bytes_differ FrontEndBody.two.bup FrontEndBody.one.bup
+compare_bytes FrontEndBodyUser.two.bi FrontEndBodyUser.one.bi
+compare_bytes FrontEndBodyUser.two.bup FrontEndBodyUser.one.bup
+bytes_differ FrontEndBody.three.bi FrontEndBody.one.bi
+
+# The check of a .bup refuses flags that differ from those of the
+# -signature-only compile that wrote it
+copy FrontEndBody.bs.one FrontEndBody.bs
+front_end_pass FrontEndBody.bs -signature-only "" 1
+front_end_fail FrontEndBody.bup -check-only "-no-aggressive-conditions" 1
+find_regexp [make_bsc_output_name FrontEndBody.bup] \
+    {The flags differ from those of the -signature-only compile}
+# but not flags that only say where files are, such as the path of the
+# bloogle database
+front_end_pass FrontEndBody.bs -signature-only "-bloogle-db frontend_db_one.txt" 1
+front_end_pass FrontEndBody.bup -check-only "-bloogle-db frontend_db_two.txt" 1
+
 # -warn-redundant-provisos needs the package before context reduction,
 # which the check of a .bup does not have, so it needs -check-only
 # without -u
