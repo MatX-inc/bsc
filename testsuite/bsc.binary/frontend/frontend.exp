@@ -307,6 +307,15 @@ front_end_fail FrontEndStale.bs -check-only
 files_exist {FrontEndStale.bi FrontEndStale.bup}
 file_is_absent FrontEndStale.btp
 
+# An import is current when its .btp lies beside its .bi, where a reader
+# of the .bi looks for it: with FrontEndChainA.bi in the -bdir directory,
+# the .btp beside the source does not count, and the package is checked
+nukedir frontend_split
+mkdir frontend_split
+front_end_pass FrontEndChainA.bs -signature-only "-bdir frontend_split" 1
+front_end_pass FrontEndChainB.bs -check-only "-bdir frontend_split"
+files_exist {frontend_split/FrontEndChainA.btp frontend_split/FrontEndChainB.btp}
+
 # The .btp does not depend on where the imported .bi files were found:
 # two copies of the import closure, at different paths
 nukedir frontend_paths

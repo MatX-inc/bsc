@@ -185,10 +185,22 @@ getInfo errh flags gflags fname pkg@(CPackage i _ imps _ _ defs incs) warns = do
             return (if (isJust t_bdir) then t_bdir else t_samedir)
     -- in -check-only, a package is checked when both its .bi and its .btp
     -- are current, and in -signature-only when both its .bi and its .bup
-    -- are (missing is older than any date)
+    -- are (missing is older than any date).  The second file counts only
+    -- beside the .bi, where a reader of the .bi looks for it
+    -- (BinUtil.readBi)
+    let getPairTime suf = do
+            let pairIn base = min <$> getModTime (base ++ "." ++ biSuffix)
+                                  <*> getModTime (base ++ "." ++ suf)
+                samedir = dropSuf fname
+            case (bdir flags) of
+              Nothing -> pairIn samedir
+              Just dir -> do
+                  let indir = dir ++ "/" ++ baseName (dropSuf fname)
+                  t_bi <- getModTime (indir ++ "." ++ biSuffix)
+                  pairIn (if (isJust t_bi) then indir else samedir)
     tbo <- case frontEndMode flags of
-             CheckOnly -> min <$> getIfcTime biSuffix <*> getIfcTime btpSuffix
-             SignatureOnly -> min <$> getIfcTime biSuffix <*> getIfcTime bupSuffix
+             CheckOnly -> getPairTime btpSuffix
+             SignatureOnly -> getPairTime bupSuffix
              _ -> getIfcTime (ifcSuffix flags)
 
     -- include the prelude to avoid failures when predule was updated.
