@@ -85,6 +85,8 @@ s ++ s' = concat [s, s']
 concat :: [SString] -> SString
 concat ss = unsafePerformIO $
             do ps <- partBytes ss
+               when (tooLong ps) $
+                 internalError "SpeedyString.concat: joined spelling too long"
                let !p = SBS.concat ps
                case genKeyBytes p of
                  Just k  -> internGen k
@@ -376,6 +378,14 @@ partBytes = go []
                             p <- if i < 0 || i >= tNext t then err
                                                            else bytesOf t i
                             go (p : acc) ss
+
+-- Whether the lengths of the parts add up to more than an Int holds.
+-- SBS.concat of bytestring before 0.12 adds them unchecked and then copies
+-- the parts into an array of the wrapped length.
+tooLong :: [SBS.ShortByteString] -> Bool
+tooLong = go 0
+  where go !n (p : ps) = let n' = n + SBS.length p in n' < n || go n' ps
+        go _ [] = False
 
 bytesOf :: Table -> Int -> IO SBS.ShortByteString
 bytesOf t i = do k <- unsafeRead (tKey t) i
