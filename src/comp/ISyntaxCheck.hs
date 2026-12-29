@@ -39,7 +39,10 @@ trace_icheck = tracep doTraceICheck
 -----
 
 eqType :: Flags -> SymTab -> Env -> IType -> IType -> Bool
-eqType _ _ _ t t' | sameITypeNode t t' = True
+-- The same interned node.  Not `t == t'`: equality on IType skips the
+-- kinds of ITForAll binders, which the next clause compares.
+eqType _ _ _ t t' | sameITypeNode t t' =
+    trace_icheck ("eqType: same node: " ++ ppReadable t) True
 eqType flags symt r (ITForAll i k t) (ITForAll i' k' t') =
     k == k' &&
     eqType flags symt (addK i k r) t (tSubst i' (ITVar i) t')
@@ -148,6 +151,8 @@ eqTypeNum _ _ _ _ _ = False
 
 -------
 
+-- Inlined, so that a caller builds the payload (e, t) only on the
+-- failure path; assertFailed holds the message code once.
 {-# INLINE assert #-}
 assert :: (PPrint e, Show t) => Bool -> String -> e -> t -> a -> a
 assert ok s e t x = if ok then x else assertFailed s e t
@@ -155,7 +160,6 @@ assert ok s e t x = if ok then x else assertFailed s e t
 {-# NOINLINE assertFailed #-}
 assertFailed :: (PPrint e, Show t) => String -> e -> t -> a
 assertFailed s e t = internalError ("assert failed: " ++ s ++ "\n" ++ ppReadable e ++ "\n" ++ (show t))
---assert False s e x = internalError ("assert failed: " ++ s ++ "\n" ++ ppDebug e)
 
 type EqTy = Env -> IType -> IType -> Bool
 
@@ -257,9 +261,13 @@ iGetKind = kCheck emptyEnv
 
 -- a kind error is an internal error
 kCheckErr :: Env -> IType -> IKind
-kCheckErr r t
-    | groundINode t = groundKind r t
-    | otherwise     = kCheckErrNode r t
+kCheckErr r t =
+    -- A closed type has one kind in every environment, and its node keeps
+    -- that kind.  Nothing: an open type, an ill-kinded one, or the
+    -- free-variable cache is off; the walk finds the kind or the error.
+    case iTypeGroundKind t of
+      Just k  -> k
+      Nothing -> kCheckErrNode r t
 
 kCheckErrNode :: Env -> IType -> IKind
 kCheckErrNode r (ITForAll i k t) = let kr = kCheckErr (addK i k r) t
@@ -277,17 +285,6 @@ kCheckErrNode r t@(ITVar i) =
 kCheckErrNode _ (ITCon _ k _) = k
 kCheckErrNode _ (ITNum _) = IKNum
 kCheckErrNode _ (ITStr _) = IKStr
-
-groundINode :: IType -> Bool
-groundINode t@(ITAp _ _) = ftvCacheEnabled && vsNull (fTVarSet t)
-groundINode t@(ITForAll _ _ _) = ftvCacheEnabled && vsNull (fTVarSet t)
-groundINode _ = False
-
-groundKind :: Env -> IType -> IKind
-groundKind r t =
-    case iTypeGroundKind t of
-      Just k  -> k
-      Nothing -> kCheckErrNode r t
 
 tCheckIPackage :: Flags -> SymTab -> IPackage a -> Bool
 tCheckIPackage flags symt (IPackage pi _ _ ds atf_cache) =
