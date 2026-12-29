@@ -10,6 +10,8 @@
 #            has P40 inside it.
 #   useFun   calls a function whose instantiated type contains P40: the
 #            check normalizes that type before it compares argument types.
+#   useNum   is useFun with a numeric type function beside P40: that type
+#            has no associated type function, so it is normal as well.
 #
 # Each must cost one step per distinct type, not one per path: a kind walk
 # or a normalizer walk that follows every path visits 2^40 leaves.

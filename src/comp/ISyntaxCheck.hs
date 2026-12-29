@@ -15,7 +15,7 @@ import Position
 import Id
 import PreIds
 import ISyntax
-import IType(iTypeTFunFree, iTypeGroundKind, sameITypeNode)
+import IType(iTypeAtfFree, iTypeGroundKind, sameITypeNode)
 import ISyntaxSubst(tSubst, tSubstBatch)
 import ISyntaxUtil
 import Changed(changedOrId)
@@ -170,7 +170,9 @@ tCheck flags symt cache r eqTy ec@(ILam i t e) =
         itFun t (tCheck flags symt cache (addT symt i t r) eqTy e)
 tCheck flags symt cache r eqTy ec@(IAps f0 ts [a]) =
         let f = iAps f0 ts []
-            norm t | iTypeTFunFree t = t
+            -- fullTypeNormalizer rewrites applications of associated type
+            -- functions only: without one, the type is already normal
+            norm t | iTypeAtfFree t = t
                    | otherwise = changedOrId (fullTypeNormalizer flags symt cache) t
             at = norm $ tCheck flags symt cache r eqTy a
             (rt, at') =

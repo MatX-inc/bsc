@@ -49,6 +49,9 @@ ident x = x
 pickOne :: a -> P40 -> P40
 pickOne _ x = x
 
+pickNum :: Bit (TAdd n 1) -> P40 -> P40
+pickNum _ x = x
+
 -- P40 is the type argument: the check needs its kind
 useArg :: P40 -> P40
 useArg x = ident x
@@ -60,3 +63,7 @@ useOpen x = ident x
 -- P40 is in the instantiated function type: the check normalizes that type
 useFun :: P40 -> P40
 useFun x = pickOne True x
+
+-- as useFun, with a numeric type function beside P40
+useNum :: Bit (TAdd m 1) -> P40 -> P40
+useNum v x = pickNum v x
