@@ -1,0 +1,15 @@
+-- Exported method names of the upstream MkPair regression.
+schedule Pair
+  method total
+  method copy
+  method put
+  total before {copy, put}
+  copy before put
+  copy conflicts copy
+  put conflicts put
+end
+
+expect allow  [total@0 copy@0] [put@0]
+expect reject [put@0] [total@0]
+expect reject [put@0 put@0]
+expect allow  [total@0] [total@0]

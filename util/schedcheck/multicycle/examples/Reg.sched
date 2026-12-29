@@ -1,0 +1,15 @@
+-- One writer per clock. The standard register can have a different self relation.
+schedule Reg
+  method read
+  method write
+  read before write
+  write conflicts write
+  read before write @1..*
+  write before {read, write} @1..*
+  write separate read @1..*
+end
+
+expect allow  [read@0 write@0]
+expect reject [write@0 read@1]
+expect allow  [write@0] [read@1]
+expect reject [write@0] [write@0]

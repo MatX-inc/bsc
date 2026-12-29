@@ -1,0 +1,15 @@
+-- A delayed use of a shared port can collide with a later launch.
+schedule Ports(D)
+  method now
+  method later result +D publish +D
+  method sampleA
+  method sampleB
+  now conflicts later @-2 when shared
+  sampleA together sampleB
+end
+
+expect reject D=2 shared=true  [later@0] [now@2]
+expect allow  D=2 shared=false [later@0] [now@2]
+expect allow  D=2 shared=true  [now@0] [later@2]
+expect reject D=2 shared=true  [sampleA@0] [sampleB@0]
+expect allow  D=2 shared=true  [sampleA@0 sampleB@0]

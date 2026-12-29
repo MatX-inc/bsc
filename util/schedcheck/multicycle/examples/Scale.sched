@@ -1,0 +1,7 @@
+schedule Scale
+  method apply sample +0 result +2 publish +2
+  apply conflicts apply
+end
+
+expect reject [apply@3] [apply@3]
+expect allow  [apply@3] [apply@4]

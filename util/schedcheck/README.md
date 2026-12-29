@@ -18,6 +18,10 @@ The default output is the **modular** obligation (`theory/modular/design.md`, co
 (`build.sh` builds it). `--flat` writes the older whole-module theorem, which the rest of this README
 describes from *What the file proves* on; it stays for comparison.
 
+The optional [multicycle extension](multicycle/README.md) uses the modular theory to check
+calls across clock cycles. Its [annotation guide](multicycle/Language.md) gives runnable
+examples of method timing, conflicts and ordering.
+
 ## The tool
 
 `make schedcheck` in `src/comp` builds it, and it is installed as `inst/bin/schedcheck` (the `UTILEXES`

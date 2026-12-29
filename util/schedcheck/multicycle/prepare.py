@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Prepare a small, standalone Lean project against schedcheck's actual sources."""
+import argparse
+from graphlib import TopologicalSorter
+from hashlib import sha256
+from pathlib import Path
+import re
+import runpy
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+LIB = HERE / "lib"
+THEORY = "util/schedcheck/theory/modular"
+GENERATED = "testsuite/bsc.schedcheck/MkPair.lean.expected"
+NATIVE = {"Modular", "EmitLemmas", "Scan", "LastCaller", "SiteCond"}
+NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+IMPORT = re.compile(r"^import[ \t]+([\w.]+)[ \t]*(?:--.*)?$", re.M)
+
+
+def collect(args):
+    # Read the same schedcheck sources as this checkout. The standalone
+    # build records hashes of the actual inputs, including local changes.
+    paths = {}
+    for folder in (LIB, HERE):
+        for path in folder.glob("*.lean"):
+            if path.stem in paths or path.stem in NATIVE:
+                raise ValueError(f"Ambiguous module {path.stem}")
+            paths[path.stem] = path
+    for path in (LIB / "Multicycle").glob("*.lean"):
+        paths["Multicycle." + path.stem] = path
+
+    roots = ["SchedcheckMulticycle", "Audit"]
+    data = {}
+    reader = (HERE / "surface.py").read_bytes()
+    compile_text = runpy.run_path(str(HERE / "surface.py"))["compile_text"]
+    documents = {"surface.py": reader}
+    examples = [] if args.proof or args.schedule else sorted((HERE / "examples").glob("*.sched"))
+    for example in [*examples, *args.schedule]:
+        path = "examples/" + example.name
+        if path in documents:
+            raise ValueError(f"Duplicate schedule filename: {example.name}")
+        documents[path] = example.read_bytes()
+        name, code = compile_text(documents[path].decode(), str(example))
+        if name in data or name in paths:
+            raise ValueError(f"Duplicate contract: {name}")
+        data[name] = code.encode()
+        roots.append(name)
+    if args.proof:
+        if not args.claim or not all(NAME.fullmatch(n) for n in args.claim.split(".")):
+            raise ValueError("Pass --claim with the qualified name of the theorem to audit")
+        for example in ("GeneratedPair", "TimedCallsTest", "Overlap"):
+            paths.pop(example, None)
+        for path in [*args.generated, args.proof]:
+            if path.suffix != ".lean" or not NAME.fullmatch(path.stem):
+                raise ValueError(f"Expected a single Lean module name for {path}")
+            name = path.stem
+            if name in paths or name in data or name in NATIVE or name in {"Init", "Std", "Lean", "Review"}:
+                raise ValueError(f"Module name already in use: {name}")
+            paths[name] = path
+            roots.append(name)
+        claims = [args.claim]
+    else:
+        if args.claim or args.generated:
+            raise ValueError("Pass --proof with --generated or --claim")
+        claims = ["Schedcheck.Multicycle." + n for n in
+                  ("checked_schedule", "checked_target", "checkOrder_exact", "PhaseSchedule.drained_exact")]
+        if examples:
+            data["MkPair"] = (ROOT / GENERATED).read_bytes()
+            roots.extend(["GeneratedPair", "TimedCallsTest", "Overlap", "SurfaceChecks"])
+            claims.extend("Schedcheck.Multicycle." + n for n in
+                          ("GeneratedPair.compiled", "Overlap.overlap", "Overlap.backpressure",
+                           "SurfaceChecks.emitted_pairs", "SurfaceChecks.tight"))
+
+    review = [f"import {name}" for name in roots]
+    review.extend(["#audit_multicycle", "#audit_schedcheck_extension"])
+    if args.proof:
+        review.append(f"#audit_client {args.claim} in {args.proof.stem}")
+    else:
+        review.extend(f"#audit_claim {name}" for name in claims)
+    data["Review"] = ("\n".join(review) + "\n").encode()
+    graph = {}
+
+    def add(name):
+        if name in graph:
+            return
+        if name in NATIVE:
+            data[name] = (ROOT / THEORY / f"{name}.lean").read_bytes()
+        elif name in paths:
+            data[name] = paths[name].read_bytes()
+        elif name not in data:
+            raise ValueError(f"Missing import {name}. Supply all emitted modules with --generated")
+        source = data[name].decode()
+        deps = sorted({dep for dep in IMPORT.findall(source)
+                       if dep.split(".")[0] not in {"Init", "Std", "Lean"}})
+        graph[name] = deps
+        for dep in deps:
+            add(dep)
+
+    add("Review")
+    list(TopologicalSorter(graph).static_order())
+    if args.proof:
+        def reaches(name, seen):
+            if name not in seen:
+                seen.add(name)
+                for dep in graph[name]:
+                    reaches(dep, seen)
+
+        used = set()
+        reaches(args.proof.stem, used)
+        required = {"SchedcheckMulticycle", *(p.stem for p in args.generated),
+                    *(n for n in roots if n.startswith("Contract_"))}
+        if not required <= used:
+            raise ValueError(f"Proof must import these modules directly or indirectly: {sorted(required - used)}")
+    if reader != (HERE / "surface.py").read_bytes():
+        raise ValueError("Reader changed during preparation")
+    return data, graph, documents
+
+
+def write_project(out, data, graph, documents):
+    modules = " ".join(sorted(data))
+    make = [".DEFAULT_GOAL := check", ".DELETE_ON_ERROR:", ".PHONY: check build replay",
+            "export LEAN_PATH := $(CURDIR)/build", "export LEAN_NUM_THREADS := 2",
+            "build: build/Review.olean",
+            "replay: build", f"\tleanchecker --verbose {modules}",
+            "check: replay", "\tsha256sum --quiet -c SURFACE.sha256",
+            f"\t@echo 'PASS: {len(data)} modules against schedcheck'", ""]
+    manifest = []
+    def target(n):
+        return "build/" + n.replace(".", "/") + ".olean"
+
+    for name, buf in sorted(data.items()):
+        rel = name.replace(".", "/") + ".lean"
+        path = out / rel
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_bytes(buf)
+        manifest.append(f"{sha256(buf).hexdigest()}  {rel}")
+        deps = " ".join(map(target, graph[name]))
+        flags = "" if name in NATIVE else " -DwarningAsError=true"
+        make += [f"{target(name)}: {rel} {deps}".rstrip(),
+                 "\t@mkdir -p $(@D)", f"\tlean -j2{flags} -o $@ $<", ""]
+    (out / "Makefile").write_text("\n".join(make))
+    (out / "lean-toolchain").write_bytes((HERE / "lean-toolchain").read_bytes())
+    (out / "SOURCES.sha256").write_text("\n".join(manifest) + "\n")
+    manifest = []
+    for rel, raw in sorted(documents.items()):
+        path = out / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(raw)
+        manifest.append(f"{sha256(raw).hexdigest()}  {rel}")
+    (out / "SURFACE.sha256").write_text("\n".join(manifest) + "\n")
+    for source in (HERE / "Annotations.md", HERE / "ModuleSchedule.hs"):
+        (out / source.name).write_bytes(source.read_bytes())
+    # Keep the guide's examples available even in a custom client build.
+    # Only the modules imported by Review.lean count as checked inputs.
+    for source in (HERE / "examples").glob("*.sched"):
+        destination = out / "guide-examples" / source.name
+        destination.parent.mkdir(exist_ok=True)
+        destination.write_bytes(source.read_bytes())
+    guide = (HERE / "Language.md").read_text()
+    (out / "Language.md").write_text(guide.replace("examples/", "guide-examples/"))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, required=True, help="new directory for a standalone build")
+    parser.add_argument("--generated", type=Path, action="append", default=[],
+                        help="schedcheck-emitted Lean module, repeat for dependencies")
+    parser.add_argument("--proof", type=Path, help="client Lean file importing SchedcheckMulticycle")
+    parser.add_argument("--claim", help="qualified theorem in the proof to audit")
+    parser.add_argument("--schedule", type=Path, action="append", default=[],
+                        help="public .sched contract with optional examples, repeatable")
+    args = parser.parse_args()
+    if args.out.exists() or args.out.is_symlink():
+        parser.error("--out must be a new path")
+    try:
+        data, graph, documents = collect(args)
+        with tempfile.TemporaryDirectory(dir=args.out.parent) as tmp:
+            staged = Path(tmp) / "project"
+            staged.mkdir()
+            write_project(staged, data, graph, documents)
+            staged.rename(args.out)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+    print(f"Prepared {len(graph)} modules in {args.out}. Run make -C {args.out} -j4 check")
+
+
+if __name__ == "__main__":
+    main()

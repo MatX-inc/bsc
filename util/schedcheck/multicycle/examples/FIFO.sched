@@ -1,0 +1,20 @@
+-- D chooses an order here. The full FIFO service law also controls head age.
+schedule FIFO(D)
+  method enq
+  method deq
+  enq conflicts enq
+  deq conflicts deq
+  case D
+    0
+      enq before deq, separate
+    positive
+      deq before enq, separate
+  endcase
+end
+
+expect allow  D=0 [enq@0] [deq@0]
+expect reject D=0 [deq@0] [enq@0]
+expect reject D=0 [enq@0 deq@0]
+expect allow  D=1 [deq@0] [enq@0]
+expect reject D=1 [enq@0] [deq@0]
+expect allow  D=3 [deq@3] [enq@3]

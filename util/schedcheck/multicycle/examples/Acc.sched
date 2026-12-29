@@ -1,0 +1,16 @@
+schedule Acc
+  method mac sample +0 result +3 through +3.end publish +4
+  method clear publish +0
+  mac conflicts mac
+  mac before mac @1..*
+  mac conflicts clear @0..4
+  mac separate clear @*
+  mac before clear @5..*
+  clear before mac @1..*
+  clear conflicts clear
+  clear before clear @1..*
+end
+
+expect allow  [mac@0] [mac@1]
+expect reject [mac@0] [clear@4]
+expect allow  [mac@0] [clear@5]
