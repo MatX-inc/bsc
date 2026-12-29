@@ -565,24 +565,36 @@ restoredTable n entries
 
 -- Shaped like aeson's derived encoding, one entry per line, ASCII so that no
 -- locale applies.  JSON reads a high then a low surrogate as one code point.
+--
+-- One pass, a batch of entries at a time: a snapshot of the table holds
+-- its spellings undecoded, and a batch is checked and written out before
+-- the next one is decoded.  Constant stack, as for spellingsFrom.
 renderInternTable :: InternSnapshot -> Either String BL.ByteString
-renderInternTable (InternSnapshot n entries) =
-    case [ (i, h, l) | (i, s) <- entries, (h, l) <- zip s (drop 1 s),
-                       h >= '\xD800' && h <= '\xDBFF',
-                       l >= '\xDC00' && l <= '\xDFFF' ] of
-      (i, h, l) : _ ->
-          Left ("entry " <> show i <> " holds " <> codePoint h <> " then " <>
-                codePoint l <> ", which JSON would read as " <>
-                codePoint (chr (0x10000 + (ord h - 0xD800) * 0x400 +
-                                (ord l - 0xDC00))))
-      [] -> Right (BB.toLazyByteString document)
+renderInternTable (InternSnapshot n entries) = go [bytes header] entries
   where
-    document = BB.string7 "{\"internNextId\":" <> BB.intDec n <>
-               BB.string7 ",\"internEntries\":[" <>
-               mconcat (intersperse (BB.char7 ',') (map entry entries)) <>
-               BB.string7 "\n]}\n"
+    go done [] = Right (BL.fromChunks (reverse (bytes (BB.string7 "\n]}\n") : done)))
+    go done es =
+        case [ (i, h, l) | (i, s) <- batch, (h, l) <- zip s (drop 1 s),
+                           h >= '\xD800' && h <= '\xDBFF',
+                           l >= '\xDC00' && l <= '\xDFFF' ] of
+          (i, h, l) : _ ->
+              Left ("entry " <> show i <> " holds " <> codePoint h <> " then " <>
+                    codePoint l <> ", which JSON would read as " <>
+                    codePoint (chr (0x10000 + (ord h - 0xD800) * 0x400 +
+                                    (ord l - 0xDC00))))
+          [] -> let !chunk = bytes (comma <> mconcat (intersperse (BB.char7 ',')
+                                                                  (map entry batch)))
+                in go (chunk : done) rest
+      where (batch, rest) = splitAt 512 es
+            -- every entry but the first of the table follows a comma
+            comma = case done of
+                      [_] -> mempty
+                      _   -> BB.char7 ','
+    header = BB.string7 "{\"internNextId\":" <> BB.intDec n <>
+             BB.string7 ",\"internEntries\":["
     entry (i, s) = BB.string7 "\n[" <> BB.intDec i <> BB.char7 ',' <>
                    jsonString s <> BB.char7 ']'
+    bytes = BL.toStrict . BB.toLazyByteString
     codePoint c = "U+" <> map toUpper (showHex (ord c) "")
 
 -- Control characters as aeson writes them.  A surrogate Char (from a non-UTF-8
