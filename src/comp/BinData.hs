@@ -14,6 +14,7 @@ module BinData ( Byte
                , encodeIO, encodeV2
                , decode, decodeStrict, decodeWithHash
                , binTypeStats
+               , encodeV2NoMemo
                ) where
 
 {- Routines for converting structures to/from byte strings.
@@ -2102,11 +2103,26 @@ encodeIO x = do
 -- whose children are already indices.
 
 encodeV2 :: (Bin a) => a -> IO B.ByteString
-encodeV2 x = do
-  st <- newW2
+encodeV2 = encodeV2With True
+
+-- The same encoding with the memos of type2 off, so that every
+-- occurrence of a Type is resolved through the key maps.  A memo only
+-- skips work, so the bytes must be those of encodeV2: the reference that
+-- -check-bin-roundtrip compares against.
+encodeV2NoMemo :: (Bin a) => a -> IO B.ByteString
+encodeV2NoMemo = encodeV2With False
+
+encodeV2With :: (Bin a) => Bool -> a -> IO B.ByteString
+encodeV2With memo x = do
+  st0 <- newW2
+  let st = st0 { w2Memo = memo }
   w <- newWWith (Just st)
   runOut (toBin x) w
   finishW2 w st
+
+-- Whether type2's memos are used (see encodeV2NoMemo)
+memoOn2 :: W2 -> IO Bool
+memoOn2 st = return (w2Memo st)
 
 apKey2 :: Int -> Int -> Int
 apKey2 na nb
@@ -2179,6 +2195,7 @@ data W2 = W2
   , w2Types    :: !Table2
   , w2ITypes   :: !Table2
   , w2Sorts    :: !Table2
+  , w2Memo     :: !Bool  -- see memoOn2
   }
 
 newW2 :: IO W2
@@ -2187,6 +2204,7 @@ newW2 =
      <*> newIORef M.empty <*> newIORef M.empty <*> newIORef M.empty
      <*> newIORef IM.empty <*> newIORef IM.empty <*> newIORef M.empty
      <*> newTable2 <*> newTable2 <*> newTable2 <*> newTable2 <*> newTable2
+     <*> pure True
 
 -- The bodies region is complete: add the five tables, the string table,
 -- the chunk index and the footer.  W's format 1 tables are not used.
@@ -2263,12 +2281,14 @@ itype2 w st t = do
 -- instead of a lookup per node; a type variable by its name; and a TCon
 -- node by its tycon's name.
 type2 :: W -> W2 -> Type -> IO Int
-type2 w st t =
+type2 w st t = do
+  on <- memoOn2 st
   let wd = typeCanonId t
-  in case t of
-       _ | wd >= 0 -> memo (w2WordMemo st) wd
-       TVar (TyVar i _ _) -> memo (w2VarMemo st) (fstringId (getIdBase i))
-       _ -> type2' w st t
+  case t of
+    _ | not on -> type2' w st t
+    _ | wd >= 0 -> memo (w2WordMemo st) wd
+    TVar (TyVar i _ _) -> memo (w2VarMemo st) (fstringId (getIdBase i))
+    _ -> type2' w st t
   where memo ref k = do
           memoM <- readIORef ref
           let cands = IM.findWithDefault [] k memoM
@@ -2297,8 +2317,9 @@ type2' w st t =
       let !na = fstringId (getIdBase i)
           !nq = fstringId (getIdQual i)
           name = (na, nq)
+      on <- memoOn2 st
       memoM <- readIORef (w2TyConMemo st)
-      let memo = M.findWithDefault [] name memoM
+      let memo = if on then M.findWithDefault [] name memoM else []
       case [ n | (tc', n) <- memo, sameTyCon tc tc' ] of
         (n : _) -> return n
         [] -> do
@@ -2309,7 +2330,8 @@ type2' w st t =
                  wbByte b 1; wbByte b 0; wbIdx b ni
                  runOut (writeBytes mk) w'
                  wbIdx b ns
-          modifyIORef' (w2TyConMemo st) (M.insert name (take 4 ((tc, n) : memo)))
+          when on $
+            modifyIORef' (w2TyConMemo st) (M.insert name (take 4 ((tc, n) : memo)))
           return n
     TDefMonad _ -> internalError "BinData.type2: TDefMonad"
     _ -> entry2 w (w2Types st) (w2TyKeys st) (writeBytes t)
