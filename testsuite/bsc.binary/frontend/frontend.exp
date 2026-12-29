@@ -345,6 +345,17 @@ front_end_pass FrontEndB.bs -check-only "-p frontend_paths/a -bdir frontend_path
 front_end_pass FrontEndB.bs -check-only "-p frontend_paths/b/c -bdir frontend_paths/out_b" 1
 compare_file frontend_paths/out_a/FrontEndB.btp frontend_paths/out_b/FrontEndB.btp
 
+# A .bup stores an imported position without line and column, so that a
+# line shift in an import leaves the importer's .bup as it is; that holds
+# for a definition in a file that the import includes too
+foreach v {one two} {
+    copy FrontEndIncDefs.bsv.$v FrontEndIncDefs.bsv
+    front_end_pass FrontEndIncA.bsv -signature-only "" 1
+    front_end_pass FrontEndIncB.bsv -signature-only "" 1
+    copy FrontEndIncB.bup FrontEndIncB.$v.bup
+}
+compare_bytes FrontEndIncB.two.bup FrontEndIncB.one.bup
+
 # -warn-redundant-provisos needs the package before context reduction,
 # which the check of a .bup does not have, so it needs -check-only
 # without -u

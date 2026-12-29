@@ -154,11 +154,18 @@ genBupFile errh fn inp = do
                      Nothing -> internalError ("genBupFile: no .bi hash: " ++ getIdString n)
         libs = [ if l then Just (biHash n) else Nothing
                | (l, CImpSign _ _ (CSignature n _ _ _)) <- zip isLib sigs ]
-        -- the files of the closure's non-library packages: a position in
-        -- one of them is an imported definition's (a package's own
-        -- positions, including its include files, are kept)
-        impFiles = IS.fromList [ fstringId (pos_file (getIdPosition n))
-                               | (False, CImpSign _ _ (CSignature n _ _ _)) <- zip isLib sigs ]
+        -- the files of the closure's non-library packages: the file of
+        -- each package name and of each entry (an entry can lie in a file
+        -- that its package includes).  A position in one of them is an
+        -- imported definition's, unless the file is one of this package's
+        -- own as well (its source file, or a file that it includes and an
+        -- import includes too): the package's own positions are kept
+        fileOf = fstringId . pos_file
+        sigFiles = IS.fromList [ fileOf p
+                               | (False, CImpSign _ _ (CSignature n _ _ sds)) <- zip isLib sigs
+                               , p <- getIdPosition n : map getPosition sds ]
+        ownFiles = IS.fromList (fileOf (getIdPosition pid) : map (fileOf . getPosition) ds)
+        impFiles = sigFiles `IS.difference` ownFiles
         sel p = not (pos_is_stdlib p) && pos_line p >= 0 &&
                 IS.member (fstringId (pos_file p)) impFiles
         msel = if bupi_keep_pos inp then Nothing else Just sel
