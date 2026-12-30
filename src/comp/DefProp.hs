@@ -36,6 +36,7 @@ data DefProp
       -- ^ the lifted dictionaries the evidence references, in slot order
   | DefP_DictTypes [IType]
       -- ^ the types the evidence references, in slot order
+  | DefP_PreSynth Id -- the module body before synthesis, in the same package
   deriving (Eq, Ord, Show)
 
 instance PPrint DefProp where
@@ -49,6 +50,7 @@ instance NFData DefProp where
   rnf (DefP_DictRendering s) = rnf s
   rnf (DefP_DictKids ks) = rnf ks
   rnf (DefP_DictTypes ts) = rnf ts
+  rnf (DefP_PreSynth i) = rnf i
 
 -- --------------------
 
