@@ -57,6 +57,7 @@ import IOUtil(getEnvDef)
 import Exceptions(bsCatch)
 import Flags(
         Flags(..),
+        storedFlagsPaths,
         DumpFlag(..),
         hasDump,
         verbose, extraVerbose, quiet)
@@ -334,8 +335,7 @@ compilePackage
     setSyntax (if hasDotSuf bscSrcSuffix name_orig then CLASSIC else BSV)
 
     -- Encode the file path for internal use
-    pwd <- getCurrentDirectory
-    let name = createEncodedFullFilePath name_orig pwd
+    let name = createEncodedFullFilePath name_orig
         dumpnames = (Just (baseName (dropSuf name)), Just (getIdString (unQualId pkgId)), Nothing)
 
     clkTime <- getClockTime
@@ -1038,7 +1038,8 @@ writeABin errh pps flags dumpnames t prefix modstr srcName oqt
            <- simCheckPackage errh (backend flags == Just Bluesim) amod
 
        -- generate the abin file
-       let afilename = mkAName (bdir flags) prefix modstr
+       let storedFlags = storedFlagsPaths (storedPath (bluespecDir flags)) flags
+           afilename = mkAName (bdir flags) prefix modstr
            afilename_rel = getRelativeFilePath afilename
            backend = apkg_backend amod_for_abin
            abinPrintPrefix =
@@ -1056,7 +1057,7 @@ writeABin errh pps flags dumpnames t prefix modstr srcName oqt
                           abmi_oqt         = oqt,
                           abmi_method_dump = methodConflict,
                           abmi_pathinfo = vPathInfo,
-                          abmi_flags       = flags,
+                          abmi_flags       = storedFlags,
                           abmi_vprogram    = if (genABinVerilog flags)
                                              then vprog else Nothing
                      }
@@ -1075,7 +1076,8 @@ writeABinSchedErr errh pps flags dumpnames t prefix modstr srcName oqt
        start flags DFwriteABin
 
        -- generate the abin file
-       let afilename = mkAName (bdir flags) prefix modstr
+       let storedFlags = storedFlagsPaths (storedPath (bluespecDir flags)) flags
+           afilename = mkAName (bdir flags) prefix modstr
            afilename_rel = getRelativeFilePath afilename
            abinPrintPrefix = "Elaborated error module file created: "
            modinfo = ABinModSchedErrInfo {
@@ -1085,7 +1087,7 @@ writeABinSchedErr errh pps flags dumpnames t prefix modstr srcName oqt
                           abmsei_aschederrinfo = sched_info,
                           abmsei_pps           = pps,
                           abmsei_oqt           = oqt,
-                          abmsei_flags         = flags
+                          abmsei_flags         = storedFlags
                      }
            abin = ABinModSchedErr modinfo (bscVersionStr True)
        genABinFile errh afilename abin
@@ -1326,8 +1328,7 @@ genModuleC :: ErrorHandle
            -> IO (TimeInfo, [String], [String], TimeInfo)
 genModuleC errh flags dumpnames time0 toplevel abis =
     do
-       pwd <- getCurrentDirectory
-       let name = createEncodedFullFilePath "placeholder" pwd
+       let name = createEncodedFullFilePath "placeholder"
            prefix = (dirName name) ++ "/"
 
        -- create SimSystem which contains SimPackages and SimSchedules
@@ -1781,8 +1782,7 @@ compileParallelCFiles errh flags forVerilog toplevel gen_cNames user_cNames = do
                      intercalate " " (gen_esc_oNames ++ user_esc_oNames)
 
     -- write the makefile
-    pwd <- getCurrentDirectory
-    let pwdpath = createEncodedFullFilePath "placeholder" pwd
+    let pwdpath = createEncodedFullFilePath "placeholder"
         prefix = (dirName pwdpath) ++ "/"
         basename = "compile_" ++ toplevel
     fname_init <- genFileName mkMakeName (cdir flags) prefix basename
@@ -2001,8 +2001,7 @@ vLink errh flags topmod_name vfilenames0 afilenames cfilenames = do
     -- XXX (file, package, module) names for %-substitution in dump filenames
     let dumpnames = (Nothing, Nothing, Nothing)
 
-    pwd <- getCurrentDirectory
-    let name = createEncodedFullFilePath "placeholder" pwd
+    let name = createEncodedFullFilePath "placeholder"
         prefix = (dirName name) ++ "/"
 
     -- in case the user listed the same file twice
@@ -2341,8 +2340,7 @@ vGenMods t0 flags abmis = do
             when (showCodeGen flags || verbose flags) $
                 putStrLnF ("Verilog generation for " ++ modstr ++ " starts")
             -- prepare directory info
-            pwd <- getCurrentDirectory
-            let filename' = createEncodedFullFilePath filename pwd
+            let filename' = createEncodedFullFilePath filename
                 prefix = dirName filename' ++ "/"
             -- call into the regular flow
             blurb <- mkGenFileHeader flags
