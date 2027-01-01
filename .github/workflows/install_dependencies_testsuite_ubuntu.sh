@@ -12,6 +12,7 @@ apt-get install -y \
     build-essential \
     lld \
     tcsh \
+    pkg-config \
     dejagnu \
     gtkwave \
     iverilog \
