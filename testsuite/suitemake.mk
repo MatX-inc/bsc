@@ -198,6 +198,14 @@ localcheck: $(LOCALCHECKPREREQUISITES)
 
 tool ?= bsc
 
+# TESTDIRS (space-separated directory prefixes, e.g. "bsc.mcd
+# bsc.lib/BRAM") restricts a parallel run (checkparallel, fullparallel)
+# to tests under those directories; empty runs everything.  Used by CI
+# to shard the suite across jobs.  A prefix that selects no test is an
+# error: scripts/filter-testdirs.pl reports it and run-tests-setup fails.
+TESTDIRS ?=
+export TESTDIRS
+
 # Publish the list only after discovery and duplicate checking succeed.
 .PHONY: run-tests-setup
 run-tests-setup: export TEST_TOOL = $(tool)
@@ -205,7 +213,8 @@ run-tests-setup:
 	@set -e; \
 	list="$(CONFDIR)/all_tests.mk"; \
 	trap 'rm -f "$$list.paths" "$$list.new"' EXIT; \
-	perl $(CONFDIR)/scripts/sort-by-time.pl "$$TEST_TOOL" > "$$list.paths"; \
+	perl $(CONFDIR)/scripts/sort-by-time.pl "$$TEST_TOOL" \
+		| perl $(CONFDIR)/scripts/filter-testdirs.pl > "$$list.paths"; \
 	perl $(CONFDIR)/scripts/double-directory.pl < "$$list.paths"; \
 	awk '{t=t " " $$0} END{if (!NR) exit 1; print "ALL_TESTS :=" t}' "$$list.paths" > "$$list.new"; \
 	mv "$$list.new" "$$list"
