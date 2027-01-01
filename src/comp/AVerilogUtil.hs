@@ -81,7 +81,7 @@ flagsToVco :: Flags -> VConvtOpts
 flagsToVco flags = VConvtOpts {
                                vco_unspec = unSpecTo flags,
                                vco_readableMux = readableMux flags,
-                               vco_sv_tasks = systemVerilogTasks flags,
+                               vco_sv_tasks = systemVerilogOutput flags,
                                vco_use_dpi = useDPI flags
                               }
 
