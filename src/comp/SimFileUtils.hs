@@ -41,7 +41,13 @@ codeGenOptionDescr :: Flags -> Bool -> String
 codeGenOptionDescr flags is_top =
     unwords $ [ "Generation options:" ] ++
               (if (keepFires flags) then ["keep-fires"] else []) ++
+              (if is_top then ["top"] else []) ++
               (if (is_top && (genSysC flags)) then ["sysc-top"] else []) ++
+              -- ASAny lowering happens at codegen time (SimPackageOpt and
+              -- SimBlocksToC read unSpecTo), so an object generated under
+              -- a different -unspecified-to must not be reused: its bytes
+              -- would silently dishonor the link's requested lowering
+              [ "unspec-" ++ unSpecTo flags ] ++
               -- with -dump-formats none the per-signal waveform dumping
               -- code is not generated, so such objects cannot be reused
               -- when dumping is enabled (or vice versa)
