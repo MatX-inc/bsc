@@ -37,7 +37,7 @@ import Data.Maybe
 
 import FStringCompat(FString, getFString)
 import ErrorUtil
-import Flags(Flags, readableMux, unSpecTo, systemVerilogTasks, useDPI)
+import Flags(Flags, readableMux, unSpecTo, systemVerilogOutput, useDPI)
 import PPrint
 import IntLit
 import Id
