@@ -1517,6 +1517,10 @@ externalFlags = [
          (Resource RFsimple,
           "reschedule on insufficient resources", Visible)),
 
+        ("remap-path-prefix",
+         (Arg "from=to" (\f _ -> Left f) Nothing,
+          "remap source path prefix (compatibility no-op)", Hidden)),
+
         ("remove-dollar",
          (Toggle (\f x -> f { removeVerilogDollar = x }) (showIfTrue removeVerilogDollar),
           "remove dollar signs from Verilog identifiers", Visible)),
