@@ -587,6 +587,10 @@ removeInlinedPositions flags
         -- the array cells are heap references, thus leaves
         ICLazyArray t arr (fmap (\ (e1, e2) -> (rmExpr e1, rmExpr e2)) mu)
     rmConInfo (ICPred t p) = ICPred t (rmPred p)
+    rmConInfo ic@(ICLazyPack {}) =
+        ic { lzOrig = rmExpr (lzOrig ic), lzApplied = rmExpr (lzApplied ic) }
+    rmConInfo ic@(ICLazyUnpack {}) =
+        ic { lzOrig = rmExpr (lzOrig ic), lzApplied = rmExpr (lzApplied ic) }
     rmConInfo ic@(ICPrim {}) = ic
     rmConInfo ic@(ICForeign {}) = ic
     rmConInfo ic@(ICCon {}) = ic
