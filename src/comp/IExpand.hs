@@ -78,7 +78,7 @@ import qualified IfcBetterInfo as BetterInfo
 import ITransform(iTransExpr)
 
 import IOUtil(progArgs)
-import ISyntaxXRef(mapIExprPosition)
+import ISyntaxXRef(mapIExprPositionConservative)
 import IStateLoc
 
 -----------------------------------------------------------------------------
@@ -689,7 +689,10 @@ eqPtrs heap ptrs =
                         case IM.lookup i ptrm of
                         Nothing -> e
                         -- hd_ref errors because we don't use it once we have the iheap
-                        Just i' -> IRefT t i' (internalError "eqPtrs ref") (internalError "eqPtrs ref")
+                        -- poss must be a real value (S.empty): the position
+                        -- readers and NFData force it.  The ref payload is
+                        -- genuinely never touched, so it stays an error.
+                        Just i' -> IRefT t i' S.empty (internalError "eqPtrs ref")
                     sub e = e
                 in  case M.lookup e dsm of
                     Nothing -> (M.insert e p dsm, ptrm)
@@ -3091,7 +3094,9 @@ data Arg = E HExpr | T IType deriving (Eq, Show)
 
 getArgPosition :: Arg -> Position
 getArgPosition (E e) = getIExprPosition e
-getArgPosition (T t) = getITypePosition t
+-- type arguments have no positions: Ids embedded in ITypes carry
+-- noPosition by construction (IType normalizes them on entry)
+getArgPosition (T _) = noPosition
 
 evalArgUH :: Arg -> G Arg
 evalArgUH (T t) = return (T t)
@@ -5491,7 +5496,7 @@ instance HeapToDef HExpr where
           _ -> internalError ("hToDef: uninitialized array")
     hToDef m r@(IRefT _ p _ _) =
         let value = case IM.lookup p m of
-                    Just e -> (mapIExprPosition True (r, e))
+                    Just e -> (mapIExprPositionConservative True (r, e))
                     Nothing -> internalError ("hToDef IRefT " ++ show p)
         in value
     hToDef m e = e
