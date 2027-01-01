@@ -565,7 +565,7 @@ instance Bin Flags where
        do wr_chunk0; wr_chunk1; wr_chunk2; wr_chunk3; wr_chunk4;
           wr_chunk5; wr_chunk6; wr_chunk7; wr_chunk8
       where
-        -- The 135-field serialization is split into NOINLINE chunks so
+        -- The 133-field serialization is split into NOINLINE chunks so
         -- that GHC optimizes bounded pieces: compiling it as a single
         -- monadic chain needs more than 15GB of heap.
         {-# NOINLINE wr_chunk0 #-}
@@ -610,7 +610,7 @@ instance Bin Flags where
              toBin a_115; toBin a_116; toBin a_117; toBin a_118; toBin a_119
         {-# NOINLINE wr_chunk8 #-}
         wr_chunk8 =
-          do toBin a_120; toBin a_121; toBin a_122; toBin a_123; toBin a_124;
+          do toBin a_120; toBin a_122; toBin a_123; toBin a_124;
              toBin a_125; toBin a_126; toBin a_127; toBin a_128; toBin a_129;
              toBin a_130; toBin a_131; toBin a_132; toBin a_133; toBin a_134
     readBytes =
@@ -706,7 +706,7 @@ instance Bin Flags where
                      a_113, a_114, a_115, a_116, a_117, a_118, a_119)
         {-# NOINLINE rd_chunk8 #-}
         rd_chunk8 =
-          do a_120 <- fromBin; a_121 <- fromBin; a_122 <- fromBin; a_123 <- fromBin; a_124 <- fromBin;
+          do a_120 <- fromBin; a_122 <- fromBin; a_123 <- fromBin; a_124 <- fromBin;
              a_125 <- fromBin; a_126 <- fromBin; a_127 <- fromBin; a_128 <- fromBin; a_129 <- fromBin;
              a_130 <- fromBin; a_131 <- fromBin; a_132 <- fromBin; a_133 <- fromBin; a_134 <- fromBin
              return (a_120, a_121, a_122, a_123, a_124, a_125, a_126, a_127,
