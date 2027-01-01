@@ -794,6 +794,9 @@ vExpr vco (APrim aid t p es) = VEOp (idToVId aid) (vExpr vco (APrim aid t p (ini
 -- vExpr vco (AMethCall t i m []) = VEVar (vMethId i m 1 MethodResult M.Empty)
 -- vExpr vco (AMethCall t i m _) = internalError "AVerilog.vExpr: AMethCall with args"
 -- vExpr vco (AMethValue t i m) = VEVar (vMethId i m 1 MethodResult M.Empty)
+-- Icarus Verilog ignores $signed of a plain parameter in a $display
+vExpr vco (AFunCall _ _ n@"$signed" _ [e@(ASParam {})]) =
+  VEFctCall (mkVId n) [VEConcat [vExpr vco e]]
 vExpr vco (AFunCall t _ n isC es) =
   let foreignName = if vco_use_dpi vco
                     then dpiMonoCallName vco n (Just (aSize t)) (map (aSize . aType) es)
