@@ -1159,6 +1159,8 @@ data ErrMsg =
         | EUnrecognizedCmdLineText String
         | EUnknownVerilogSim String [String] Bool
         | EMissingVPIWrapperFile String Bool
+        -- simulator, dump format, formats that it supports
+        | EUnsupportedDumpFormat String String [String]
 
         -- ABin (.ba) file issues
         | WExtraABinFiles [String]
@@ -4721,6 +4723,11 @@ getErrorText EGenVerilogNotSupported =
 getErrorText EGenWithSystemC =
     (System 99, empty,
      s2par ("The flag -c is not supported with -systemc; use -sim."))
+
+getErrorText (EUnsupportedDumpFormat sim fmt valids) =
+    (System 104, empty,
+     s2par (sim ++ " does not support waveform dump format " ++ quote fmt ++
+            " (supported: " ++ intercalate ", " valids ++ ")"))
 
 -- Runtime errors
 getErrorText (EMutuallyExclusiveRulesFire r1 r2) =

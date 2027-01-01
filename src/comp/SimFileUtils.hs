@@ -50,8 +50,10 @@ codeGenOptionDescr flags is_top =
               [ "unspec-" ++ unSpecTo flags ] ++
               -- with -dump-formats none the per-signal waveform dumping
               -- code is not generated, so such objects cannot be reused
-              -- when dumping is enabled (or vice versa)
-              (if ("vcd" `elem` dumpFormats flags)
+              -- when a format is enabled (or vice versa); the generated
+              -- code is the same for all formats, so which format does
+              -- not matter, only whether any is enabled
+              (if (any (`elem` ["vcd", "fst"]) (dumpFormats flags))
                then [] else ["no-wave-dump"])
 
 readCodeGenOptionDescr :: FilePath -> IO (Maybe String)
