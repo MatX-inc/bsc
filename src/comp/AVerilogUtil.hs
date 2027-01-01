@@ -219,7 +219,13 @@ vForeignCall vco f@(AForeignCall aid taskid (c:es) ids resets) ffmap =
   if aid==idSVA then fcall es
                   else foldr (Vif . mkNotEqualsReset . vExpr vco) fcall_body resets
   where
-    vtaskid = VId taskid aid Nothing
+    -- monomorphize the DPI call name by the concrete polymorphic-operand widths
+    dpiName = if vco_use_dpi vco
+              then dpiMonoCallName vco taskid retW (map (aSize . aType) es)
+              else taskid
+    retW = dpiActionRetWidth (vco_def_widths vco) ids
+    vtaskid = VId dpiName aid Nothing
+    call_es = dpiCallArgs vco taskid es
     (ids',es') = let lv = headOrErr "vForeignCall: missing return value" ids
                  in case isAForeignCallWithRetAsArg vco ffmap f of
                      (Just ty) -> ([], (ASDef ty lv) : call_es)
@@ -603,10 +609,15 @@ vDefMpd vco (ADef i_t t_t@(ATBit _) (ATaskValue {}) _) _ =
 
 vDefMpd vco (ADef i_t t_t@(ATBit _) fn@(AFunCall {}) _) ffmap
   | isAFunCallWithRetAsArg vco ffmap fn =
-    [ VMDecl $ VVDecl VDReg (vSize t_t) [VVar (vId i_t)]
-    , VMStmt { vi_translate_off = True, vi_body = body }
-    ]
-  where name = vNameToTask (vco_use_dpi vco) (ae_funname fn)
+    (if aSize t_t == 0 && vco_use_dpi vco
+     then []
+     else [ VMDecl $ VVDecl VDReg (vSize t_t) [VVar (vId i_t)] ]) ++
+    [ VMStmt { vi_translate_off = True, vi_body = body } ]
+  where name = if vco_use_dpi vco
+               then dpiMonoCallName vco (ae_funname fn)
+                                    (Just (aSize t_t))
+                                    (map (aSize . aType) (ae_args fn))
+               else vNameToTask False (ae_funname fn)
         vtaskid = VId name (ae_objid fn) Nothing
         call_args = dpiCallArgs vco (ae_funname fn) (ae_args fn)
         sensitivityList = nub (concatMap aIds call_args)
@@ -783,9 +794,13 @@ vExpr vco (APrim aid t p es) = VEOp (idToVId aid) (vExpr vco (APrim aid t p (ini
 -- vExpr vco (AMethCall t i m []) = VEVar (vMethId i m 1 MethodResult M.Empty)
 -- vExpr vco (AMethCall t i m _) = internalError "AVerilog.vExpr: AMethCall with args"
 -- vExpr vco (AMethValue t i m) = VEVar (vMethId i m 1 MethodResult M.Empty)
-vExpr vco (AFunCall _ _ n isC es) =
-  let name = if isC then vNameToTask (vco_use_dpi vco) n else n
-  in VEFctCall (mkVId name) (map (vExpr vco) es)
+vExpr vco (AFunCall t _ n isC es) =
+  let foreignName = if vco_use_dpi vco
+                    then dpiMonoCallName vco n (Just (aSize t)) (map (aSize . aType) es)
+                    else vNameToTask False n
+      name = if isC then foreignName else n
+      callEs = if isC then dpiCallArgs vco n es else es
+  in VEFctCall (mkVId name) (map (vExpr vco) callEs)
 vExpr vco (ASInt idt (ATBit w) (IntLit _ b i))  = VEWConst (idToVId idt) w b i
 vExpr vco (ASReal _ _ r)                        = VEReal r
 vExpr vco (ASStr _ _ s)                         = VEString s
